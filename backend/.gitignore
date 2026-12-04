@@ -1,0 +1,39 @@
+## .NET
+bin/
+obj/
+out/
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+TestResults/
+*.testlog
+*.trx
+*.coverage
+*.coveragexml
+_ReSharper*/
+*.DotSettings.user
+
+## Build / publish
+publish/
+artifacts/
+
+## Secrets — never commit
+*.pfx
+*.key
+*.pem
+appsettings.*.json
+!appsettings.Development.json
+secrets.json
+.env
+.env.*
+!.env.example
+
+## OS / editor
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+*.swp
+*~

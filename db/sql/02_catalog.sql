@@ -1,0 +1,233 @@
+-- ============================================================
+-- Anaya Platform — Catalog Service
+-- Module: Catalog & Tax (D2 Modules 02, 03, 14)
+-- Database: anaya_catalog
+-- Source docs: D5 Data Model; R1-R4 ecosystem revisions;
+--   M01 freeze draft (Option B, 2026-11-16); planning-steps PDF
+--   (distributed microservices direction, 2026-11-17)
+-- Ginesys: Unknown — to verify
+-- PostgreSQL 16. DDL only — no seed data.
+-- ============================================================
+
+CREATE SCHEMA IF NOT EXISTS catalog;
+SET search_path TO catalog;
+
+-- ------------------------------------------------------------
+-- categories
+-- ------------------------------------------------------------
+CREATE TABLE categories (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id   uuid NOT NULL,
+    code        text NOT NULL,
+    name        text NOT NULL,
+    parent_id   uuid REFERENCES categories (id),
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    updated_at  timestamptz NOT NULL DEFAULT now(),
+    created_by  uuid,
+    updated_by  uuid,
+    version     integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, code)
+);
+COMMENT ON TABLE categories IS 'Product groupings, arranged in a tree of parent and child groups.';
+CREATE INDEX idx_categories_tenant_id ON categories (tenant_id);
+CREATE INDEX idx_categories_parent_id ON categories (parent_id);
+
+-- ------------------------------------------------------------
+-- brands
+-- ------------------------------------------------------------
+CREATE TABLE brands (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id   uuid NOT NULL,
+    name        text NOT NULL,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    updated_at  timestamptz NOT NULL DEFAULT now(),
+    created_by  uuid,
+    updated_by  uuid,
+    version     integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, name)
+);
+COMMENT ON TABLE brands IS 'Product brands sold by the business.';
+CREATE INDEX idx_brands_tenant_id ON brands (tenant_id);
+
+-- ------------------------------------------------------------
+-- uoms
+-- ------------------------------------------------------------
+CREATE TABLE uoms (
+    id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id           uuid NOT NULL,
+    code                text NOT NULL,
+    name                text NOT NULL,
+    is_base             boolean NOT NULL DEFAULT false,
+    base_uom_id         uuid REFERENCES uoms (id),
+    conversion_factor   numeric(18,4),
+    created_at          timestamptz NOT NULL DEFAULT now(),
+    updated_at          timestamptz NOT NULL DEFAULT now(),
+    created_by          uuid,
+    updated_by          uuid,
+    version             integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, code)
+);
+-- TO CONFIRM: UoM per SKU values (RQ-08)
+COMMENT ON TABLE uoms IS 'Units of measure, with conversion to a base unit where one applies.';
+CREATE INDEX idx_uoms_tenant_id ON uoms (tenant_id);
+CREATE INDEX idx_uoms_base_uom_id ON uoms (base_uom_id);
+
+-- ------------------------------------------------------------
+-- skus
+-- ------------------------------------------------------------
+CREATE TABLE skus (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id   uuid NOT NULL,
+    sku_code    text NOT NULL,
+    name        text NOT NULL,
+    category_id uuid NOT NULL REFERENCES categories (id),
+    brand_id    uuid REFERENCES brands (id),
+    base_uom_id uuid NOT NULL REFERENCES uoms (id),
+    make_or_buy text NOT NULL CHECK (make_or_buy IN ('MAKE', 'BUY')),
+    hsn_code    text,
+    barcode     text,
+    is_active   boolean NOT NULL DEFAULT true,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    updated_at  timestamptz NOT NULL DEFAULT now(),
+    created_by  uuid,
+    updated_by  uuid,
+    version     integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, sku_code)
+);
+-- TO CONFIRM: HSN per SKU
+COMMENT ON TABLE skus IS 'One sellable or makeable product, bought finished or made in house.';
+CREATE INDEX idx_skus_tenant_id ON skus (tenant_id);
+CREATE INDEX idx_skus_category_id ON skus (category_id);
+CREATE INDEX idx_skus_brand_id ON skus (brand_id);
+CREATE INDEX idx_skus_base_uom_id ON skus (base_uom_id);
+
+-- ------------------------------------------------------------
+-- sku_uom_conversions (junction)
+-- ------------------------------------------------------------
+CREATE TABLE sku_uom_conversions (
+    id          uuid NOT NULL DEFAULT gen_random_uuid(),
+    tenant_id   uuid NOT NULL,
+    sku_id      uuid NOT NULL REFERENCES skus (id),
+    from_uom_id uuid NOT NULL REFERENCES uoms (id),
+    to_uom_id   uuid NOT NULL REFERENCES uoms (id),
+    factor      numeric(18,4) NOT NULL,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (sku_id, from_uom_id, to_uom_id)
+);
+COMMENT ON TABLE sku_uom_conversions IS 'How one unit of a product converts to another unit for that product.';
+CREATE INDEX idx_sku_uom_conversions_tenant_id ON sku_uom_conversions (tenant_id);
+CREATE INDEX idx_sku_uom_conversions_sku_id ON sku_uom_conversions (sku_id);
+
+-- ------------------------------------------------------------
+-- variant_groups
+-- ------------------------------------------------------------
+CREATE TABLE variant_groups (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id   uuid NOT NULL,
+    name        text NOT NULL,
+    description text,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    updated_at  timestamptz NOT NULL DEFAULT now(),
+    created_by  uuid,
+    updated_by  uuid,
+    version     integer NOT NULL DEFAULT 1
+);
+-- RQ-06: structure only, no variant SKUs in pilot range.
+COMMENT ON TABLE variant_groups IS 'A group of product variants, such as sizes or flavours of one product.';
+CREATE INDEX idx_variant_groups_tenant_id ON variant_groups (tenant_id);
+
+-- ------------------------------------------------------------
+-- sku_variants
+-- ------------------------------------------------------------
+CREATE TABLE sku_variants (
+    id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id         uuid NOT NULL,
+    variant_group_id  uuid NOT NULL REFERENCES variant_groups (id),
+    sku_id            uuid NOT NULL REFERENCES skus (id),
+    attribute_name    text NOT NULL,
+    attribute_value   text,
+    created_at        timestamptz NOT NULL DEFAULT now(),
+    updated_at        timestamptz NOT NULL DEFAULT now(),
+    created_by        uuid,
+    updated_by        uuid,
+    version           integer NOT NULL DEFAULT 1,
+    UNIQUE (variant_group_id, sku_id, attribute_name)
+);
+COMMENT ON TABLE sku_variants IS 'One variant of a product, with the attribute that makes it different.';
+CREATE INDEX idx_sku_variants_tenant_id ON sku_variants (tenant_id);
+CREATE INDEX idx_sku_variants_variant_group_id ON sku_variants (variant_group_id);
+CREATE INDEX idx_sku_variants_sku_id ON sku_variants (sku_id);
+
+-- ------------------------------------------------------------
+-- tax_slabs
+-- ------------------------------------------------------------
+CREATE TABLE tax_slabs (
+    id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id       uuid NOT NULL,
+    code            text NOT NULL,
+    cgst_rate       numeric(5,2),
+    sgst_rate       numeric(5,2),
+    igst_rate       numeric(5,2),
+    effective_from  date,
+    effective_to    date,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    updated_at      timestamptz NOT NULL DEFAULT now(),
+    created_by      uuid,
+    updated_by      uuid,
+    version         integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, code, effective_from)
+);
+COMMENT ON TABLE tax_slabs IS 'A tax rate set with the dates it applies from and to.';
+CREATE INDEX idx_tax_slabs_tenant_id ON tax_slabs (tenant_id);
+
+-- ------------------------------------------------------------
+-- hsn_masters
+-- ------------------------------------------------------------
+CREATE TABLE hsn_masters (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id   uuid NOT NULL,
+    hsn_code    text NOT NULL UNIQUE,
+    description text,
+    gst_rate    numeric(5,2),
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    updated_at  timestamptz NOT NULL DEFAULT now(),
+    created_by  uuid,
+    updated_by  uuid,
+    version     integer NOT NULL DEFAULT 1
+);
+-- TO CONFIRM: rates at implementation
+COMMENT ON TABLE hsn_masters IS 'HSN codes with their descriptions and GST rates.';
+CREATE INDEX idx_hsn_masters_tenant_id ON hsn_masters (tenant_id);
+
+-- ------------------------------------------------------------
+-- outbox_events (transactional outbox)
+-- ------------------------------------------------------------
+CREATE TABLE outbox_events (
+    id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id       uuid NOT NULL,
+    aggregate_type  text NOT NULL,
+    aggregate_id    uuid NOT NULL,
+    event_type      text NOT NULL,
+    payload         jsonb NOT NULL,
+    occurred_at     timestamptz NOT NULL DEFAULT now(),
+    published_at    timestamptz,
+    status          text NOT NULL CHECK (status IN ('PENDING', 'PUBLISHED', 'FAILED'))
+);
+COMMENT ON TABLE outbox_events IS 'Events waiting to be published to other services; written in the same transaction as the change.';
+CREATE INDEX idx_outbox_events_tenant_id ON outbox_events (tenant_id);
+CREATE INDEX idx_outbox_events_status ON outbox_events (status);
+CREATE INDEX idx_outbox_events_aggregate ON outbox_events (aggregate_type, aggregate_id);
+
+-- ------------------------------------------------------------
+-- inbox_events (idempotent consumer log)
+-- ------------------------------------------------------------
+CREATE TABLE inbox_events (
+    event_id     text PRIMARY KEY,
+    tenant_id    uuid NOT NULL,
+    received_at  timestamptz NOT NULL DEFAULT now(),
+    processed_at timestamptz,
+    status       text NOT NULL CHECK (status IN ('RECEIVED', 'PROCESSED', 'FAILED'))
+);
+COMMENT ON TABLE inbox_events IS 'Events received from other services, kept so each one is processed only once.';
+CREATE INDEX idx_inbox_events_tenant_id ON inbox_events (tenant_id);
+CREATE INDEX idx_inbox_events_status ON inbox_events (status);

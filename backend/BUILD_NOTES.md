@@ -1,0 +1,950 @@
+# Build notes — Anaya service template (Catalog)
+
+Verified 2026-11-17 on .NET SDK 8.0.428 (installed to `~/workspace/tools/dotnet`,
+not on the machine PATH — Babi's machine will have its own SDK).
+
+## What was verified here
+
+- `dotnet restore Anaya.sln` — OK (one transient NU1301 first attempt: api.nuget.org
+  unreachable for ~30 min during a VM restart; a retry restored all 4 package
+  projects in 23 s. If restore fails on your machine, check the network first
+  and retry before changing anything.)
+- `dotnet build Anaya.sln -c Release` — **0 warnings, 0 errors, all 7 projects**.
+- `dotnet test` — unit tests (Result + Domain, 11 tests) run without a database.
+  Database tests (SkuService + API, 9 tests) skip unless `CATALOG_TEST_CONNECTION`
+  is set. They were NOT run here — no PostgreSQL in this environment.
+  On your machine: createdb anaya_catalog, run `sql/02_catalog.sql`, set
+  `CATALOG_TEST_CONNECTION`, then `dotnet test`.
+- **Unit-test logic executed here another way:** `dotnet test` itself cannot run
+  in this environment — the vstest testhost connects back to the runner over a
+  localhost TCP socket, and this VM redirects .NET localhost TCP to the egress
+  proxy (proven: a plain .NET TcpClient to 127.0.0.1 got the proxy's refusal
+  while a Python socket to the same port worked). So the 11 unit assertions
+  were executed through a small console runner instead (`/tmp/verify`, not
+  part of the template): **ALL 11 CHECKS PASSED**. `dotnet test` on your machine
+  is unaffected — this is an environment limit here, not a code problem.
+- **API smoke-tested live here:** the Catalog API started on port 5002.
+  GET /health → 200 {"status":"ok"}; GET /health/ready → 503 (correct — no
+  Postgres here); Swagger JSON serves; GET /api/categories → 500 ProblemDetails
+  (correct — it tried Postgres and failed cleanly instead of crashing).
+  The OutboxRelayWorker polled outbox_events and retried RabbitMQ without
+  crashing the API, as designed.
+
+## Fixes applied during verification (already in the code)
+
+1. **Wrong relative paths** — the four Catalog `.csproj` files referenced
+   `..\..\..\..\Shared\...` (one level too many). Fixed to `..\..\..\Shared\...`.
+2. **Missing package** — `OutboxRelayWorker` (BackgroundService) needs
+   `Microsoft.Extensions.Hosting 8.0.1`, added to Infrastructure.
+3. **Missing package** — `AddDbContextCheck` needs
+   `Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore 8.0.10`,
+   added to the Api project.
+4. **DbContext generic helper** — `ConfigureAuditable<T>` used `e.Id` but
+   `IAuditable` has no `Id`. Fixed with string-based key config
+   (`HasKey("Id")`, `Property<Guid>("Id")`) and an overload that takes the
+   table check constraint.
+5. **Obsolete API** — `HasCheckConstraint` on the entity builder is obsolete
+   in EF Core 8; constraints now go through
+   `ToTable(name, schema, tb => tb.HasCheckConstraint(...))`.
+6. **Test signature mismatches** — the tests were written against assumed
+   signatures; fixed to the real ones: `Sku.Create` / `SkuUomConversion.Create`
+   take no tenant id (the DbContext stamps it), `SkuService.ListAsync` takes
+   `(PaginationParams, Guid? categoryId, string? search, CancellationToken)`,
+   service ctors take `(ICatalogDbContext, ITenantProvider, IOutboxWriter,
+   IDistributedCache?)`, `OutboxWriter` takes `(CatalogDbContext, ITenantProvider)`.
+7. **Nullability warnings** — 10 × CS8602 in tests; fixed with `!` after `.Value`
+   where success was already asserted.
+8. **Missing DI registration (found by the live smoke test, not the compiler)** —
+   services depend on `ICatalogDbContext` but Program.cs only registered the
+   concrete `CatalogDbContext`. Added
+   `AddScoped<ICatalogDbContext>(sp => sp.GetRequiredService<CatalogDbContext>())`.
+   The API then started and served /health correctly.
+
+## Not verified here
+
+- The API has not been started against a live `anaya_catalog` database
+  (no PostgreSQL here). First run on your machine: start Postgres, run
+  `sql/02_catalog.sql`, then `dotnet run --project
+  src/Services/Catalog/Anaya.Catalog.Api` and open http://localhost:5002/health
+  and http://localhost:5002/swagger.
+- RabbitMQ publishing has not been exercised end-to-end (no broker here).
+  Manual check in `tests/Anaya.Catalog.Tests/README.md`: create a SKU, watch the
+  outbox row flip to PUBLISHED.
+- `docker compose up` has not been run here (no Docker in this environment).
+
+## Fix 2026-11-20 — global.json SDK resolution (reported by Babi, VS 2026)
+
+- Symptom: `Unable to resolve the .NET SDK version as specified in the global.json` on a machine with Visual Studio 2026.
+- Cause: global.json pinned `"version": "8.0.400"` with `"rollForward": "latestFeature"`, which only allows 8.0.4xx. VS 2026 ships the .NET 10 SDK; with no 8.0.4xx SDK installed, resolution fails.
+- Fix: `"rollForward": "latestMajor"` — 8.0.400 is now the minimum, and any newer SDK (9, 10) may build the net8.0 projects. Verified: template still builds 0 warnings 0 errors with SDK 8.0.428.
+- Alternative if the pinned toolchain is wanted: install the .NET 8 SDK (8.0.4xx or later) instead of changing global.json.
+
+## Identity service (2026-11-21) — reference implementation of blueprint v2
+
+- Built by three parallel agents from `SERVICE_BLUEPRINT.md`: Domain +
+  Application (64 files, 0 warnings/errors), Infrastructure + Api +
+  Shared.Security (36 files created, 5 modified, 0 warnings/errors),
+  Tests (8 files, 45 tests, 0 warnings/errors). Full solution does NOT
+  build — see the Pricing note below; the 13 Identity/Catalog/Shared
+  projects build clean individually (verified 2026-11-21: Identity Api,
+  Identity Tests, Catalog Api, Catalog Tests all 0 warnings, 0 errors).
+- **Tests now: 52 total (49 unit + 3 DB-gated)** — reworked to OAuth (see
+  below); one extra validator test was added during verification
+  (`OAuthLogin_RelativeRedirectUri_FailsOnRedirectUri`).
+- **Auth is OAuth, not passwords (Babi's decision, 2026-11-21).** The
+  original build stored password hashes; Babi redirected to interface-based
+  OAuth the same day and the password slice was removed entirely:
+  `UserCredential`, `IPasswordService`/`PasswordService`,
+  `LoginCommand{Email,Password}`, `AdminPassword` — all deleted. Auth is
+  `IExternalAuthProvider` (`ExchangeCodeAsync` / `ValidateIdTokenAsync` →
+  `ExternalIdentity`), generic OIDC implementation (plain HttpClient +
+  `System.IdentityModel.Tokens.Jwt`, no extra package), `user_identities`
+  table links provider subject → user (JIT linking by email, no
+  auto-provisioning). Identity still mints its own platform JWT (perm
+  claims) + refresh tokens. `sql/01b_identity_auth.sql` was rewritten
+  accordingly (11 statements, parses clean) and also fixes
+  `permissions.code` to UNIQUE per tenant. Blueprint §7/§12 updated.
+- **Blueprint corrections found while building:** permission catalog is 38
+  codes, not 36 (16 modules × 2 + 6 identity); STORE_MANAGER = 34.
+  `Microsoft.AspNetCore.Identity` 8.0.10 does not exist on NuGet (that
+  package stops at 2.x) — the OAuth build needs no Identity package at
+  all. `FluentValidation.DependencyInjectionExtensions` 11.11.0 is required
+  for `AddValidatorsFromAssembly` (not in the original package list).
+- **Validator fix during verification (2026-11-21, found by Rio's own smoke
+  test):** `Uri.TryCreate("/callback", UriKind.Absolute, out _)` returns
+  TRUE in .NET, so the old "absolute URI" rule let a relative redirect URI
+  through (login returned 500 from the unconfigured provider instead of
+  400). The rule now requires an absolute http(s) URI, with a regression
+  test. Verified live: relative redirect URI → 400, absolute → 500
+  (OAuth unconfigured, by design), /health 200, /health/ready 503 without
+  DB, Swagger 200, anonymous GET /api/tenants 401.
+- **Catalog v1 bug to fix in the v2 alignment:** `SkuService` writes the
+  outbox row with `sku.Id` BEFORE `SaveChanges`, and the Sku factory does
+  not assign an Id (DB-generated) — so Catalog's `CatalogSkuCreated` rows
+  carry `Guid.Empty` as the aggregate id. Identity factories assign
+  `Guid.NewGuid()` so ids are real before the single SaveChanges.
+- **Smoke-test gotcha:** running the compiled DLL directly sets the content
+  root to the current folder, so appsettings are not found and the service
+  fails fast on the missing signing key. Run from the Api project folder
+  (or `dotnet run --project ...`).
+
+## Pricing in this folder — correction (2026-11-21 ~09:16 IST)
+
+- A Pricing service (Domain/Application/Infrastructure/Api/Tests, 5
+  projects) appeared in the template during 2026-11-21 02:43–02:59 UTC,
+  while the Identity agents were running. It was not built by any of them
+  and is not in the agreed order (blueprint §11: Catalog alignment first,
+  then Pricing).
+- **Correction to the earlier note here:** it does NOT have 26 compile
+  errors and does NOT follow a different pattern. Re-checked after the
+  files finished landing: `dotnet build Anaya.sln` fails with exactly 1
+  error (CS0234 — `using Anaya.Pricing.Application.Services;` in
+  `GetEffectivePriceHandler.cs`, a namespace that does not exist), and a
+  grep finds zero references to `ICurrentUser`, `IPermissionChecker`,
+  `IQueryHandler` or `ICommandHandler` (one comment in Dtos.cs mentions
+  ICurrentUser). Pricing IS built to the blueprint-v2 pattern: MediatR
+  `IRequestHandler`, FluentValidation, repository interfaces, a
+  `CatalogSkuCreated` consumer, Shared.Security checks; `sql/03_pricing.sql`
+  exists.
+- Six small edits repair it, verified in a scratch copy (real tree
+  untouched): (1) delete the bad using in GetEffectivePriceHandler.cs;
+  (2) call the real `EffectivePriceCalculator.Calculate(price, discounts)`
+  with (PromotionCode, DiscountAmount) tuples via
+  `s.DiscountOn(sellingPrice)` instead of the non-existent
+  `CalculateDiscount`; (3) `PriceChangeRequest.Create` takes 6 args —
+  pass (skuId, null oldPrice, newPrice, reason, requestedBy,
+  marginCheckPassed); (4) `Repositories.cs` line 120 — `InboxEvent` has no
+  such constructor/EventType; use an object initializer (EventId, TenantId,
+  ReceivedAt/ProcessedAt = UtcNow, Status = "PROCESSED"), drop the
+  "CatalogSkuCreated" string; (5) `Api/Program.cs` — add
+  `using Anaya.Pricing.Api;`; (6) `Tests/HandlerTests.cs` — add
+  `using Anaya.Pricing.Domain;`. After the edits the scratch copy builds
+  0 errors (remaining warnings are NU1900 offline-NuGet noise, not code).
+- NOT verified: Pricing tests could not run here (same VM `dotnet test`
+  limit as Catalog/Identity). No Pricing exit check written yet.
+- Decision pending with Babi: apply the 6 edits, remove Pricing from the
+  solution until its turn, or leave it untouched. Until then the Identity
+  exit check tells him to build the Identity projects directly.
+
+## Catalog alignment to blueprint v2 — built 2026-12-04
+
+Identity exit check went green on Babi's machine (2026-12-04), which unblocked
+this build per blueprint §11. Babi also decided: keep guarded hard deletes
+for Brand/Category/UoM (in-use → 409).
+
+- Domain: `Id = Guid.NewGuid()` in all 9 private ctors — the outbox fix.
+  Sku/Category/Uom creates now carry the real aggregate id, not Guid.Empty.
+- Application: 7 v1 services deleted (Services/ folder gone — verified on
+  disk; an agent report claiming they still exist was stale). Replaced by
+  17 commands + 14 queries (one file each: command + handler + validator),
+  `Cqrs/Mediator.cs` + ValidationBehavior copied from Identity,
+  `IRepository<T>` + 9 aggregate interfaces, `IUnitOfWork`,
+  `AddCatalogApplication()`. DTOs reused as-is. Sku 5-min read-through cache
+  stays in the Sku query handlers. No new outbox events; dead IOutboxWriter
+  injection dropped from Brand/TaxSlab/Hsn/Variant.
+- Infrastructure: `EfRepository<T>` + 9 thin aggregate repositories,
+  `AddCatalogInfrastructure()` (DbContext, ICatalogDbContext + IUnitOfWork
+  scoped-from-concrete, repositories, outbox writer). One-line change to
+  `CatalogDbContext` (now also implements `IUnitOfWork`, mirroring
+  IdentityDbContext).
+- Api: `Endpoints.cs` deleted; 7 controllers, all 31 v1 routes with identical
+  paths, `catalog.read` (list/get) / `catalog.write` split, ApiControllerBase
+  copied from Identity, HttpContextTenantProvider replaces FixedTenantProvider,
+  JwtBearer + AddPermissionAuthorization + fallback authenticated-user policy,
+  [AllowAnonymous] only on /health and /health/ready. Deletes return 204
+  (v1 returned 200). `appsettings.json` gains Jwt block (signing key empty,
+  fail fast); no OAuth:* in Catalog. Api csproj adds Shared.Security ref +
+  JwtBearer 8.0.10.
+- Tests: 176 total — 164 unit + 12 DB-gated. HandlerTests (67), ValidatorTests
+  (56), DomainTests (30, incl. Id-fix proof), CatalogApiTests (17: 5 unit +
+  12 gated), ResultTests (6). Api tests mint test JWTs with the test signing
+  key; no auth bypasses. `SkuServiceTests.cs` deleted (trashed).
+- Verified by Rio (not just the builders): all 7 projects build Release
+  0 warnings 0 errors (Catalog ×5 + Identity Api/Tests); live smoke test
+  /health 200, /health/ready 503 without DB, Swagger 200, anonymous
+  GET /api/categories and /api/skus → 401, 15 API paths in Swagger.
+  File checks: Services/ gone, 17 command + 14 query files, 7 controllers,
+  Endpoints.cs gone, 164 [Fact]/[Theory] counted by grep.
+- NOT verified: `dotnet test` cannot run here (VM vstest limit) — tests
+  compile, pass/fail unproven until Babi runs them. Authenticated calls,
+  outbox publish and DB-backed behavior need the v2 exit check on his machine.
+- `CATALOG_EXIT_CHECK.md` rewritten to v2 (2026-12-04): 164 unit + 12 DB
+  tests, token acquisition from Identity/Keycloak, 204 deletes, outbox
+  aggregate_id must equal the SKU id. Template zip refreshed.
+- Next: Pricing (5003) — still blocked on Babi's call (apply 6 edits /
+  remove from solution / leave untouched).
+
+## Pricing repair — 2026-12-04 (Babi: continue module-wise to the end)
+
+Babi's "continue module wise" (2026-12-04) was taken as the go-ahead for
+option 1 on the open Pricing decision: repair in place. The 6 edits were
+applied to the real tree, each re-verified against the actual files first:
+
+1. GetEffectivePriceHandler.cs — deleted the bad `using
+   Anaya.Pricing.Application.Services;` (namespace does not exist; the
+   calculator lives in `Anaya.Pricing.Application`).
+2. Same file — `CalculateDiscount(price, links)` does not exist. Rewritten to
+   the real `Calculate(price, (PromotionCode, DiscountAmount) tuples)`, built
+   from `PromotionSku.DiscountOn(sellingPrice)` with the code from the matched
+   active promotion; response now uses `discount.DiscountAmount` /
+   `discount.FinalPrice` (was the non-existent `discount.Amount` /
+   `discount.AppliedPromotionSku`).
+3. PriceChangeHandlers.cs — `PriceChangeRequest.Create` takes 6 args; the
+   call passed 4. Now passes (skuId, null oldPrice, newPrice, reason,
+   requestedBy, command.MarginCheckPassed).
+4. Infrastructure/Repositories.cs — `new InboxEvent(eventId,
+   "CatalogSkuCreated", tenantId, "PROCESSED")` has no such constructor.
+   Replaced with an object initializer (EventId, TenantId, ReceivedAt /
+   ProcessedAt = UtcNow, Status = "PROCESSED"); the event-type string is gone
+   (the inbox stores the event id, not its type).
+5. Api/Program.cs — added `using Anaya.Pricing.Api;`
+   (HttpContextTenantProvider lives there).
+6. Tests/HandlerTests.cs — added `using Anaya.Pricing.Domain;`
+   (PriceChangeRequest status constants used unqualified).
+7. Extra fix found during verification (not in the original 6):
+   PriceChangeRequestsController.Request hid ControllerBase.Request (CS0108).
+   Renamed to `RequestPriceChange` — route unchanged (attribute routing),
+   no callers reference the method name.
+
+- Verified by Rio: all 5 Pricing projects build 0 code warnings 0 errors
+  (remaining warnings are NU1900 offline-NuGet noise only); the whole
+  solution (18 projects) builds 0 errors; live smoke test /health 200,
+  /health/ready 503 without DB, Swagger 200, anonymous 401, 21 API paths
+  (PascalCase: /api/PriceLists, /api/Prices/set, /api/PriceChangeRequests…).
+  Note: with the fallback auth policy, even an unmatched path returns 401,
+  so a 401 proves auth is on, not that the route exists — routes were
+  confirmed from the Swagger path list, not the probe.
+- Tests: 23 total — 20 unit (DomainTests 13 + HandlerTests 7) + 3 DB-gated
+  (PricingDbTests, PRICING_TEST_CONNECTION; RequiresPostgresAttribute extends
+  FactAttribute, so the 3 methods are real tests). DB tests cover SetPrice →
+  PricingPriceChanged outbox row, GetEffectivePrice through real repos, and
+  CatalogSkuCreated recorded exactly once in the inbox.
+- Gaps (honest): no Api (HTTP) tests and no validator tests in the Pricing
+  test project, unlike Catalog v2 — the exit check's live Swagger steps are
+  the Api proof until backfilled.
+- `PRICING_EXIT_CHECK.md` written (2026-12-04): 9 tables, 20+3 tests, token
+  from Identity/Keycloak, price-list → activate → set price → effective price
+  flow, consumer leg (new Catalog SKU → inbox PROCESSED once), approval flow
+  optional. Compose has no pricing-api service yet — Path B (host run) until
+  one is added. Template zip refreshed.
+- Zip fix 2026-12-04 (after that refresh): `PRICING_EXIT_CHECK.md` told Babi
+  `sql/03_pricing.sql` was bundled in the zip, but the zip held only
+  01/01b/02 — a fresh extraction would have failed at `psql -f
+  sql/03_pricing.sql`. Fixed at source: `03_pricing.sql` copied verbatim
+  from the framework folder (md5 532c23d304a39dcbe8783c9bcb28e85e, 9 tables)
+  into `sql/`, `sql/README.md` updated (three exit checks now), zip
+  re-verified: 368 entries, testzip clean, `sql/03_pricing.sql` byte-identical.
+- Next: Procurement (5004) — build started 2026-12-04 on Babi's
+  continue-module-wise direction. Blueprint §11 gate (no service starts
+  until the previous check is green) is overridden by that direction:
+  Catalog v2 and Pricing checks are still unrun on his machine and queue
+  behind the builds.
+
+## Procurement (5004) — built 2026-12-04
+
+Greenfield build, 3 parallel tracks, on Babi's continue-module-wise direction
+(§11 gate overridden — Catalog v2 and Pricing checks still unrun on his machine).
+
+- Domain: 8 entities (Supplier, PurchaseOrder + Line, GoodsReceipt + Line,
+  SupplierInvoice, ThreeWayMatch, SupplierReturn); Id = Guid.NewGuid() in every
+  ctor; LineTotal / QtyRejected computed in factories.
+- Application: 24 commands + 12 queries (one file each), repositories + UoW,
+  validators, AddProcurementApplication(). 7 new outbox events appended to
+  Contracts (additive only): PurchaseOrderCreated/Approved, GoodsReceived
+  (with line items, so Inventory can post stock without a follow-up read),
+  InvoiceMatched/Mismatch/Approved, SupplierReturnCompleted.
+- Design rules the build settled: approve-then-submit (approval is a recorded
+  decision, not a status — no APPROVED value in the DDL); receipt progress is
+  driven by GRN posting, never by editing the PO; over-receipt strictly
+  disallowed (no tolerance policy exists in the schema); 3-way match expected
+  = Σ accepted qty × PO unit cost, variance = invoice − expected, zero →
+  MATCHED; mismatch approval needs a person to resolve it, variance never
+  rewritten; PO/GRN idempotency keys return the original document; document
+  numbers client-supplied per M01; cross-service ids (Store/Sku/Uom) NOT
+  validated in handlers; only Supplier has a delete (guarded, PO exists →
+  409); wrong-state → 400, uniqueness/in-use → 409.
+- Infrastructure: ProcurementDbContext (all 10 tables, ConfigureAuditable,
+  tenant filter incl. outbox/inbox), EfRepository + 8 aggregate repos,
+  OutboxWriter + RelayWorker, AddProcurementInfrastructure() (fail-fast on
+  short Jwt key).
+- Api: 6 controllers, 36 operations across 27 Swagger paths, hyphenated
+  routes (/api/purchase-orders, /api/goods-receipts, /api/supplier-invoices,
+  /api/three-way-matches, /api/supplier-returns), procurement.read/write
+  split, approver/resolver ids from the JWT sub claim (missing → 401),
+  match returns 201 pointing at the three-way-match, QC record takes
+  {"passed": true}. Port 5004; procurement-api added to docker-compose
+  (shares the existing postgres container, database anaya_procurement).
+- Tests: 283 total — 271 unit + 12 DB-gated (PROCUREMENT_TEST_CONNECTION).
+  HandlerTests 108, ValidatorTests 72, DomainTests 80, ProcurementApiTests 13
+  (5+8, auth enforced, fixed sub Guid so attribution is assertable),
+  ProcurementDbTests 4, ResultTests 6.
+- Verified by Rio: all 5 Procurement projects build 0 warnings 0 errors;
+  whole solution builds 0 errors (remaining warnings are NU1900 offline-NuGet
+  noise only); live smoke /health 200, /health/ready 503 without DB, Swagger
+  200, anonymous 401s, 27 API paths; file counts match the reports (8
+  entities, 24+12, 6 controllers, 271 [Fact]/[Theory] + 12 RequiresPostgres).
+- FRAMEWORK FIX (2026-12-04, found by the Infra agent, fixed at source):
+  the inbox_events status CHECK in 04–07 and 12–16 said ('PENDING',
+  'PROCESSED', 'FAILED') with default 'PENDING' — the Shared Kernel
+  InboxEvent default is "RECEIVED", so the first consumer write with the
+  default would have failed those CHECKs. Aligned all 9 files to
+  ('RECEIVED', 'PROCESSED', 'FAILED') + DEFAULT 'RECEIVED', matching 01/02/03
+  and the kernel; outbox CHECKs untouched (PENDING/PUBLISHED is correct
+  there). 08–11 have no inbox CHECK at all — no fix needed. All 9 files
+  re-parsed with pglast, 0 errors. ProcurementDbContext's check constraint +
+  comment updated to match. Babi has only ever run 01/01b, so no live DB
+  carries the old values.
+- Template zip: sql/04_procurement.sql bundled (md5-verified identical to the
+  framework copy) + sql/README.md updated. (Note: a background worker had
+  already bundled sql/03_pricing.sql at 07:34, after the Pricing handover
+  claimed it was there — the README records that fix.)
+- `PROCUREMENT_EXIT_CHECK.md` written (2026-12-04): 10 tables, 271+12 tests,
+  full PO → approve → submit → GRN → QC → post → invoice → match flow with
+  exact request bodies verified against the controllers/DTOs.
+- NOT verified: dotnet test (VM limit), authenticated/DB-backed behaviour,
+  outbox publish — Babi runs the exit check.
+- Next: Production (5005) — build started 2026-12-04, same 3-track pattern.
+
+## Production (5005) — built 2026-12-04
+
+Greenfield build, 3 parallel tracks, on Babi's continue-module-wise direction.
+
+- Domain: 12 entities (Bom, BomLine, WorkCentre, WorkOrder, RawMaterialIssue,
+  ProductionReceipt, QcInspection, ByProduct, ScrapRecord, Subcontractor,
+  SubcontractOrder, ProductionCost); Id = Guid.NewGuid() in every ctor.
+  **Bom deliberately does NOT implement IAuditable** — `boms.version` IS the
+  bill version per sql/05 (no separate row-version column); stamping the
+  audit Version would corrupt it. Documented on the entity.
+- Application: 31 commands + 24 queries (one file each; the Tests agent's
+  report said 26 queries — disk count is 24 query files / 24 query records,
+  and the 55 validator cases = 31 + 24, so 24 is the verified number).
+  6 new outbox events appended to Contracts (additive only):
+  BomCreated, WorkOrderCreated/Released/Completed, RawMaterialIssued,
+  ReceiptPosted. Receipt event is a single-SKU payload (one row in
+  production_receipts: wo_id, fg_sku_id, qty_received, batch_id) — no
+  line-items list; Inventory needs no follow-up read from it.
+- Design rules the build settled: WO lifecycle DRAFT → RELEASED →
+  IN_PROGRESS → QC_PENDING → COMPLETED → CLOSED, CANCELLED only from
+  DRAFT/RELEASED/IN_PROGRESS; first issue auto-starts a RELEASED WO;
+  Complete is the supervisor's explicit call (no auto-complete, covers
+  accepted short production); receipt requires QC_PENDING + a PASS
+  qc_inspection (reference_type WORK_ORDER) and caps at planned qty;
+  issue cap = qty_per_unit × qty_planned × (1 + scrap/100), raw SKU must be
+  on the BOM; one ACTIVE BOM per FG SKU (activate fails until the first is
+  archived); BOM lines change only while DRAFT, a change = new version;
+  costs recorded as entered, TotalCost computed (Material + Labour +
+  Overhead), basis defaults WEIGHTED_AVERAGE (G1), one cost record per WO
+  (second → 409); subcontractor = one row per (tenant, supplier), orders
+  DRAFT → SENT → RECEIVED → CLOSED, orders never move stock themselves.
+- Infrastructure: ProductionDbContext (all 14 tables; ConfigureBomExplicit —
+  same columns/tenant filter/key but WITHOUT ConfigureAuditable, and
+  SaveChangesAsync stamps UpdatedAt only for Bom, never Version — this was
+  the one build error, CS0311, fixed in Infrastructure, not by changing the
+  domain), EfRepository + 12 aggregate repos, OutboxWriter + RelayWorker,
+  AddProductionInfrastructure() (fail-fast on short Jwt key).
+- Api: 11 controllers, 55 operations across 40 routes, hyphenated paths
+  (/api/work-orders, /api/qc-inspections, /api/production-receipts…),
+  production.read/write split, port 5005; production-api added to
+  docker-compose (shared postgres, database anaya_production). One fix:
+  QcInspectionsController.List renamed the action's `result` query param to
+  `qcResult` with [FromQuery(Name = "result")] — the `?result=PASS` query
+  name is unchanged.
+- Tests: 197 total — 191 unit + 6 DB-gated (PRODUCTION_TEST_CONNECTION).
+  DomainTests 51, HandlerTests 73, ValidatorTests 55 cases (45 fact/theory +
+  13 InlineData across 3 Theories), ProductionApiTests 8 (6+2, auth enforced,
+  full flow BOM → activate → WO → release → issue → QC PASS → receipt →
+  complete), ProductionDbTests 4, ResultTests 6.
+- Verified by Rio: all 5 Production projects build 0 warnings 0 errors;
+  whole solution builds 0 errors (remaining warnings are NU1900 offline-NuGet
+  noise only); live smoke /health 200, /health/ready 503 without DB, Swagger
+  200, anonymous 401s, 40 API paths; file counts match the reports (12
+  entities, 31+24, 11 controllers, 191 unit cases incl. 13 InlineData rows +
+  6 RequiresPostgres).
+- `PRODUCTION_EXIT_CHECK.md` written (2026-12-04): 14 tables, 191+6 tests,
+  full BOM → WO → release → issue → QC → receipt → complete → cost flow with
+  exact request bodies verified against the controllers/DTOs.
+- NOT verified: dotnet test (VM limit), authenticated/DB-backed behaviour,
+  outbox publish — Babi runs the exit check.
+- Next: Inventory (5006) — build started 2026-12-04, same 3-track pattern.
+
+## Production store gap — fixed 2026-12-04 (found during the Inventory build)
+
+The Inventory D+A agent found a real gap: `ProductionReceiptPosted` and
+`ProductionRawMaterialIssued` carried no `StoreId`, and no `store_id` existed
+on `work_orders` in sql/05 — so Production itself could not say which store
+received the goods or issued the raw material, and the two Inventory consumers
+could not be wired (wiring them to a guessed/default store would silently
+mis-post stock in a multi-store deployment). Fixed at source, not worked
+around:
+- sql/05_production.sql (framework + template copy, md5-identical):
+  `store_id uuid NOT NULL` added to work_orders (references identity.stores,
+  no FK across services). Re-parsed with pglast, 0 errors.
+- WorkOrder gains StoreId (property, ctor, Create factory + validation),
+  CreateWorkOrderRequest + WorkOrderResponse gain StoreId, validator gains
+  the NotEmpty rule, both events gain StoreId, both emit sites pass
+  `workOrder.StoreId`, ProductionDbContext maps store_id.
+- Inventory's two consumer handlers now take the store from the event
+  (`evt.StoreId`); the STORE GAP doc comments are gone.
+- Production tests updated (DomainTests, HandlerTests, ValidatorTests,
+  ProductionDbTests, ProductionApiTests JSON body) — all 5 Production
+  projects + Inventory Application rebuild 0 warnings 0 errors; Production
+  Api re-smoke-tested live (/health 200, Swagger 200, anonymous 401).
+- PRODUCTION_EXIT_CHECK.md Step 2 updated: the WO create body now includes
+  `"storeId":"<store-id>"`.
+- Only 01/01b were ever run live, so no live DB carries the old work_orders
+  shape.
+
+## Inventory (5006) — built and verified 2026-12-04
+
+- Domain: 9 entities (Batch, InventoryLedger append-only, StockBalance with
+  DB-generated available_qty, StockReservation, StockAllocation,
+  StockAdjustment, CycleCount + Line, ReasonCode). ATP = Physical − Reserved
+  − Allocated − Quarantine; ledger quantities-only, balances are projections;
+  negative stock disallowed (G1); holds never break reservations.
+- Application: 28 commands + 18 queries (file counts verified on disk),
+  8 outbox event types (InventoryStockReceived/Adjusted,
+  ReservationCreated/Released/Consumed, TransferCompleted,
+  StockQuarantined, QuarantineReleased), 3 consumers
+  (ProcurementGoodsReceived, ProductionReceiptPosted,
+  ProductionRawMaterialIssued — idempotent via inbox_events, tenant + store
+  taken from the event, never the ambient provider).
+- Infrastructure: InventoryDbContext (all 11 tables), EfRepository + 9
+  aggregate repos — including StockBalanceRepository.GetBySkuStoreForTenantAsync,
+  which was missing (CS0535) at the D+A report; the Infra track added it —
+  OutboxWriter + RelayWorker, 3 consumer workers, AddInventoryInfrastructure().
+- Api: 9 controllers, 46 operations across 36 routes, hyphenated paths
+  (/api/stock-balances, /api/cycle-counts, /api/reason-codes…),
+  inventory.read/write split, port 5006; inventory-api added to
+  docker-compose (shared postgres, database anaya_inventory).
+- Tests: 163 total — all unit, 0 DB-gated (INVENTORY_TEST_CONNECTION does
+  not exist). DomainTests 51, HandlerTests 61, ValidatorTests 45,
+  ResultTests 6. No InventoryDbTests.cs, no InventoryApiTests.cs, no
+  TestFixture.cs — the DB leg (generated available_qty, transfer idempotency
+  unique key, inbox exactly-once) is proven only by the exit check, not by
+  the test run. Backfilling DB + Api tests is the known follow-up.
+- Verified by Rio: all 5 Inventory projects build 0 code warnings 0 errors;
+  whole solution builds 0 errors (4 NU1900 offline-NuGet warnings, Pricing
+  projects only); live smoke /health 200, /health/ready 503 without DB,
+  Swagger 200, anonymous 401, 36 Swagger paths.
+- `INVENTORY_EXIT_CHECK.md` written (2026-12-04): 11 tables, 163 unit tests,
+  GRN consumer leg → reserve 5 → allocate 3 → quarantine 2 → ATP 18 on the
+  canonical 28−5−3−2 example → idempotent transfer → approve-then-post
+  adjustment → cycle count, with exact request bodies verified against the
+  controllers/DTOs and Step 3 SQL verified against sql/06 column names
+  (ledger carries document_type/document_id, not source_*; reservations,
+  allocations and quarantine move balance buckets only, no ledger row).
+- sql/06_inventory.sql was missing from the template copy (framework copy
+  present all along) — copied 2026-12-04, md5-identical; sql/README.md
+  updated (seven files); template zip refreshed.
+- NOT verified: dotnet test (VM limit), authenticated/DB-backed behaviour,
+  outbox publish, consumer redelivery — Babi runs the exit check.
+- Next: Warehouse (5007) — not started. The queue on Babi's machine is now
+  five exit checks deep: Catalog v2, Pricing, Procurement, Production,
+  Inventory (ports 5002–5006).
+
+## Inventory (5006) — built and verified 2026-12-04
+
+Domain 9 entities; Application 28 commands + 18 queries; Infrastructure
+DbContext + EfRepository + 9 aggregate repos + 3 consumer workers;
+Api 9 controllers, 36 paths, 46 operations, port 5006; Tests 178
+(169 unit + 9 DB-gated, INVENTORY_TEST_CONNECTION).
+Verified here: all 5 projects build 0 warnings 0 errors; whole solution
+builds 0 errors (only 4 NU1900 offline-NuGet warnings, on Pricing, not
+code); Api smoke-tested live (/health 200, /health/ready 503 without a DB,
+Swagger 200, anonymous 401s, 36 paths / 46 ops).
+sql/06_inventory.sql bundled in the template (11 tables) + sql/README.md.
+INVENTORY_EXIT_CHECK.md written — corrected at verification time: the draft
+claimed 163 unit tests with no DB/Api tests, but the project has 178
+(169 + 9 DB-gated, incl. InventoryApiTests + InventoryDbTests); it also
+omitted the allocation approve step, without which the DRAFT allocation
+holds nothing and the ATP-18 check fails — the check now approves the
+allocation (hold commits at approval) and AddLine expects 200, not 201.
+
+### Consumer outbox tenant — fixed 2026-12-04 (found during verification)
+
+Inventory is the first service whose consumers emit outbox events
+(InventoryStockReceived). The OutboxWriter stamps the tenant from
+ITenantProvider, and a worker scope has no HTTP request, so those rows
+would have carried the default tenant_id in a multi-tenant deployment
+(the payload was always correct; only the column was wrong). Fixed with a
+new kernel interface `IOverrideableTenantProvider : ITenantProvider`
+(`OverrideTenantId`, Shared Kernel Tenancy.cs): each consumer worker sets
+it from the event's tenant right after `CreateScope()`, before resolving
+its handler. Inventory's HttpContextTenantProvider implements it, and the
+Api registers the concrete provider, ITenantProvider and
+IOverrideableTenantProvider from the same scoped instance. Pattern recorded
+in SERVICE_BLUEPRINT.md §7 — every future consumer service copies it.
+First attempt (resolving the concrete Api type from Infrastructure) broke
+the build with CS0234 — Infrastructure may never reference Api; that is
+why the override is a kernel interface. Pricing's consumer is unaffected
+(it emits no outbox events).
+
+## Warehouse (5007) — built and verified 2026-12-04
+
+Domain 8 entities; Application 23 commands + 13 queries, 36 validators;
+Infrastructure DbContext + EfRepository + 8 repos; Api 5 controllers,
+24 paths, 36 operations, port 5007; Tests 173 (163 unit + 10 DB-gated,
+WAREHOUSE_TEST_CONNECTION). No consumers by design — Warehouse publishes
+5 events (WarehouseCreated, PutawayCompleted, PickCompleted,
+StockTransferDispatched/Received) and consumes none; putaways are created
+through the API from a GRN id, not auto-created from ProcurementGoodsReceived.
+Verified here: all 5 projects build 0 warnings 0 errors; whole solution
+builds 0 errors (only 4 NU1900 offline-NuGet warnings, on Pricing, not
+code); Api smoke-tested live (/health 200, /health/ready 503 without a DB,
+Swagger 200, anonymous 401s, 24 paths / 36 ops).
+sql/07_warehouse.sql bundled in the template (10 tables) + sql/README.md.
+WAREHOUSE_EXIT_CHECK.md written (warehouse → location → putaway → pick →
+transfer, dispatch → short receipt 4 of 5, wrong-state + over-receipt 400s,
+delete guards 409/204/404).
+Verification fix: the D+A track did not create IInboxStore (no consumers,
+so it looked unneeded) — but Infrastructure's EfInboxStore implements it,
+so Infra + Api failed with CS0246. Added the one file
+(Application/Repositories/IInboxStore.cs, copied from Inventory) in the
+verification pass; both projects then built 0/0. It stays for the first
+consumer this service gets.
+Builder note: the entity `Warehouse` collides with the namespace
+`Anaya.Warehouse` (CS0118) — bare `Warehouse` must be qualified as
+`Domain.Warehouse` in any file under `Anaya.Warehouse.*`. Same will recur
+in any future service whose entity name matches a namespace segment.
+
+## POS (5008) — built and verified 2026-12-04
+
+Domain 7 entities; Application 17 commands + 12 queries, 29 validators;
+Infrastructure DbContext + EfRepository + 7 repos; Api 6 controllers,
+23 paths, 29 operations, port 5008; Tests 205 (191 unit + 14 DB-gated,
+POS_TEST_CONNECTION). No consumers by design — POS reads prices at sale
+time via the Pricing API, owns no stock, creates reservations through
+Inventory's API. Verified here: all 5 projects build 0 warnings 0 errors;
+whole solution builds 0 errors (only 4 NU1900 offline-NuGet warnings, on
+Pricing, not code); Api smoke-tested live (/health 200, /health/ready 503
+without a DB, Swagger 200, anonymous 401s, 23 paths / 29 ops).
+sql/08_pos.sql bundled in the template (9 tables) + sql/README.md.
+POS_EXIT_CHECK.md written (open day → sale → payment → close day with
+expected cash 5330, void with self-approval 400, offline conflict →
+resolve → retry → synced, idempotency replay 200 / duplicate invoice 409).
+No IInboxStore blocker this time — D+A created it up front (the Warehouse
+lesson landed).
+
+### Follow-up — Inventory consumer for PosSaleCompleted (owed, integration pass)
+
+PosSaleCompleted carries its lines specifically so Inventory can post the
+stock out and consume the reservation without a follow-up read, but
+Inventory (built before POS) has no such consumer yet. Until it is added,
+a completed POS sale does NOT move Inventory stock. Adding it is a small,
+deliberate change to Inventory (handler + worker + wiring). Same applies
+to PosSaleVoided (stock back). Recorded in POS_EXIT_CHECK.md §6; do not
+let it drift — it is the first cross-service consumer added after the
+fact, and the pattern to follow is the Procurement/Production consumers
+already in Inventory. RETURNED is DDL-only until Returns (5010) lands;
+its event will mark the sale RETURNED through a consumer.
+
+### Builder note (POS)
+
+The entity `Void` collides with `System.Void` — qualify as `Domain.Void`
+outside the Domain project. Same lesson as Warehouse's
+`Warehouse`/`Anaya.Warehouse` collision.
+
+## Orders (5009) — built and verified 2026-12-04
+
+Domain 8 entities; Application 32 commands + 14 queries, 46 validators;
+Infrastructure DbContext + EfRepository + 8 repos; Api 6 controllers,
+34 paths, 46 operations, port 5009; Tests 279 (263 unit + 16 DB-gated,
+ORDERS_TEST_CONNECTION). No consumers by design — the credit gate runs as
+a command before stock is reserved, fulfilment/delivery are driven through
+this API. Verified here: all 5 projects build 0 warnings 0 errors; whole
+solution builds 0 errors (only 4 NU1900 offline-NuGet warnings, on Pricing,
+not code); Api smoke-tested live (/health 200, /health/ready 503 without a
+DB, Swagger 200, anonymous 401s, 34 paths / 46 ops).
+sql/09_orders.sql bundled in the template (10 tables) + sql/README.md.
+ORDERS_EXIT_CHECK.md written (channel → customer → order → credit check →
+confirm → allocate → fulfil → dispatch → deliver → close; blocked-customer
+400, cancel releases credit, idempotency replay 200 / duplicate number 409).
+Verification check: CloseOrderCommand does NOT release the reserved credit
+— only CancelOrderCommand does (verified in code before writing the exit
+check's §5 expectation; invoice settlement against the reserve belongs to
+Finance). Command count note: 34 files in Commands/ = 32 command records +
+2 helpers (OrderLinesHelper, FulfilmentLinesHelper).
+
+### Follow-up — Inventory consumer for OrderConfirmed (owed, integration pass)
+
+Same gap class as the POS-sale one: OrderConfirmed carries its lines so
+Inventory can reserve the stock, but Inventory (built before Orders) has
+no such consumer yet. Until added, a confirmed order reserves nothing in
+Inventory. Owed in the integration pass after the services land, together
+with the PosSaleCompleted/PosSaleVoided consumers. Recorded in
+ORDERS_EXIT_CHECK.md §6 and the Tests README.
+
+## Returns (5010) — built and verified 2026-12-04
+
+Domain 5 entities; Application 14 commands + 9 queries, 23 validators;
+Infrastructure DbContext + EfRepository + 5 repos; Api 4 controllers,
+17 paths, 23 operations, port 5010; Tests 196 (180 unit + 16 DB-gated,
+RETURNS_TEST_CONNECTION). No consumers by design — a return is started by
+an operator through this API, referencing the source sale/order by plain
+uuid. Verified here: all 5 projects build 0 warnings 0 errors; whole
+solution builds 0 errors (only 4 NU1900 offline-NuGet warnings, on Pricing,
+not code); Api smoke-tested live (/health 200, /health/ready 503 without a
+DB, Swagger 200, anonymous 401s, 17 paths / 23 ops; DLL run needs
+ASPNETCORE_URLS=http://localhost:5010 — launchSettings does not apply to a
+DLL run).
+sql/10_returns.sql bundled in the template (7 tables) + sql/README.md.
+RETURNS_EXIT_CHECK.md written (receive → inspect → restock/refund/exchange/
+dispose → close; refund approve-before-process; refund cap against
+caller-declared ReturnedValue).
+
+### Fix applied during verification — idempotent replay now returns 200, not 201 (cross-service)
+
+Found by the Returns Tests agent: every create controller returned
+CreatedAtAction (201) unconditionally, so an idempotent replay returned
+201 while the POS/Orders Api tests asserted 200 — those assertions would
+have failed on Babi's machine. Fixed at the kernel: Result<T> gained
+IsReplay + SuccessReplay; the 7 idempotent creates (POS sale, Orders
+order, Returns return, Procurement PO + GRN, Production work order,
+Warehouse stock transfer) return SuccessReplay on the replay path and
+their controllers return Ok (200) for a replay, 201 for a fresh create.
+Inventory's transfer already returned 200 via ToActionResult and needed
+no change. Convention recorded in SERVICE_BLUEPRINT.md. All 14 affected
+projects build 0/0; whole solution 0 errors. The POS/Orders exit checks'
+replay claims (200) are now true, not just written. The Returns Api test
+was updated to assert 200.
+
+### Follow-up — integration pass, Returns legs
+
+The Returns events now exist, so INVENTORY_INTEGRATION_PASS_SPEC.md can be
+extended: Inventory quarantines on ReturnReceived, posts stock back on
+ReturnRestocked, writes off on ReturnDisposed, posts the replacement out
+on ReturnExchanged; POS marks the original sale RETURNED on
+ReturnReceived; Finance settles on ReturnRefunded. Owed with the other
+consumer legs, after the services land.
+
+### Design decision to confirm (refund cap)
+
+Return lines carry no price (DDL has none), so the cap is enforced against
+a caller-declared ReturnedValue per refund, cumulative across non-FAILED
+refunds. Storing the value on the return or reading it from the source
+sale needs a DDL change or a cross-service read — Babi's call.
+
+## Customer (5011) — built and verified 2026-12-04
+
+Domain 5 entities; Application 17 commands + 9 queries, 26 validators;
+Infrastructure DbContext + EfRepository + 5 repos; Api 4 controllers,
+18 paths, 26 operations, port 5011; Tests 169 (155 unit + 14 DB-gated,
+CUSTOMER_TEST_CONNECTION). No consumers by design — points are earned
+through this API by the till/POS, which passes the points to earn; no earn
+formula invented (the DDL carries multipliers but no earn rule). Verified
+here: all 5 projects build 0 warnings 0 errors; whole solution builds 0
+errors (only 4 NU1900 offline-NuGet warnings, on Pricing, not code); Api
+smoke-tested live (/health 200, /health/ready 503 without a DB, Swagger
+200, anonymous 401s, 18 paths / 26 ops; DLL run needs ASPNETCORE_URLS —
+and note the smoke-test kill: $! holds the shell wrapper, the real server
+PID must be found via ps and killed, then the port re-checked).
+sql/11_customer.sql bundled in the template (7 tables) + sql/README.md.
+CUSTOMER_EXIT_CHECK.md written (create → tier → enrol → earn 120 →
+over-redeem 400 → redeem → expire → adjust → transactions 4 →
+deactivate/earn-400/reactivate; addresses one-default; delete guards).
+No idempotency keys in this service, so no IsReplay handling applies.
+Tier names/thresholds/multipliers TO CONFIRM at Phase 5; D-3 deferred
+(identityKeyType defaults PHONE).
+
+### Builder note (Customer)
+
+The entity `Customer` collides with the namespace `Anaya.Customer`
+(CS0118) — qualified as `Domain.Customer` everywhere outside the Domain
+project, including in tests (the Tests agent hit it in 4 files). Same
+lesson as Warehouse and POS.
+
+## Finance (5012) — built and verified 2026-12-04
+
+Domain 9 entities; Application 32 commands + 17 queries, 47 validators
+(the two MarkOverdue sweeps have none by design); Infrastructure
+DbContext + EfRepository + 9 repos; Api 8 controllers, 30 paths, 49
+operations, port 5012; Tests 302 (288 unit + 14 DB-gated,
+FINANCE_TEST_CONNECTION). No consumers by design — the money legs arrive
+through this API; the three likely consumers (InvoiceMatched → payable,
+OrderConfirmed → receivable, PosSaleCompleted → sale leg) need the chart
+of accounts, structure only until the Phase 6 freeze (D-4 deferred).
+Verified here: all 5 projects build 0 warnings 0 errors; whole solution
+builds 0 errors (only 4 NU1900 offline-NuGet warnings, on Pricing, not
+code); Api smoke-tested live (/health 200, /health/ready 503 without a
+DB, Swagger 200, anonymous 401s, 30 paths / 49 ops; server killed by
+real PID, port confirmed free). sql/12_finance.sql bundled in the
+template (11 tables) + sql/README.md. FINANCE_EXIT_CHECK.md written
+(GL → journal → post → payable → payments → settlement → reconcile;
+unbalanced-post 400, overpayment 400, posted-entry edit/delete 400;
+replay 200, duplicate number 409). Only CreateJournalEntry carries an
+idempotency key. Settlement completion is a recorded decision, not a
+computed proof (DDL gives settlements no line items). Payment-cap race:
+read-then-write, two concurrent payments could both pass the cap — the
+DDL carries no guard. First Tests attempt ended after only the scaffold
+(7 facts) and was re-dispatched fresh against the landed surface; the
+re-run delivered all 302 tests.
+
+### Verification correction (Finance)
+
+The Infra agent flagged Finance's Domain-local `IAuditable` /
+`IHasTenant` / `IHasCreatedAt` as a deviation from the kernel pattern.
+Checked: the Shared Kernel carries NO audit interfaces at all, and
+every service's Domain defines them identically (Catalog, Customer,
+Finance, Identity, Inventory, Orders, Pos, Pricing, Procurement,
+Production, Returns, Warehouse). Finance follows the established
+pattern — the flag was a false alarm, nothing to fix. Recorded here so
+nobody "fixes" it later.
+
+## GST (5013) — built and verified 2026-12-04
+
+Domain 6 entities; Application 17 commands + 12 queries, 29 validators;
+Infrastructure DbContext + EfRepository + 6 repos; Api 6 controllers,
+20 paths, 29 operations, port 5013; Tests 186 (173 unit + 13 DB-gated,
+GST_TEST_CONNECTION). No consumers by design — the tax legs arrive
+through this API; the likely consumers (PosSaleCompleted/OrderConfirmed
+→ ledger entry, Finance JournalEntryPosted → reconciliation input) need
+the tax-computation rules the DDL does not carry (no rate table, no
+HSN-rate mapping, no place-of-supply rule). Verified here: all 5 projects
+build 0 warnings 0 errors; whole solution builds 0 errors (only 4 NU1900
+offline-NuGet warnings, on Pricing, not code); Api smoke-tested live
+(/health 200, /health/ready 503 without a DB, Swagger 200, anonymous
+401s, 20 paths / 29 ops; server killed by real PID, port confirmed free).
+sql/13_gst.sql bundled in the template (8 tables) + sql/README.md.
+GST_EXIT_CHECK.md written (filing → file → e-invoice → e-way bill →
+ledger → ITC → reconciliation → difference → resolve; over-ledger claim
+400, FILED edit/delete 400, cancel-again 400). No idempotency keys in
+this service (DDL has none), so no replay path; duplicates are 409s.
+ITC cap: cumulative CLAIMED + new ≤ ledger-stated, reversed claim frees
+its amount; read-then-write race, same class as Finance's payment-cap
+race. Reconciliation is a recorded decision, not a computed proof.
+
+### Verification corrections (GST)
+
+- The GST Domain + Application projects were missing from Anaya.sln —
+  the D+A agent did not add them and the Infra agent wrongly reported
+  they had. Rio added both and re-verified the whole solution builds
+  0 errors. (The Tests agent caught it; the Infra agent's claim was
+  wrong.) Lesson: verify sln membership in the verification pass, do not
+  trust the track report.
+- The Infra agent's report said 11 events and the Tests agent's said 18
+  Api paths — both wrong, verified on disk: 13 events, 20 paths / 29 ops.
+
+## Planning (5014) — built and verified 2026-12-04
+
+Domain 6 entities; Application 23 commands + 12 queries, 35 validators;
+Infrastructure DbContext + EfRepository + 6 repos; Api 6 controllers,
+20 paths, 35 operations, port 5014; Tests 201 (187 unit + 14 DB-gated,
+PLANNING_TEST_CONNECTION). No consumers by design — actual quantities
+arrive through this API via record-actual; the likely consumer
+(PosSaleCompleted → record/accumulate actuals) needs the
+actuals-aggregation rule the DDL does not carry. Verified here: all 5
+projects build 0 warnings 0 errors; whole solution builds 0 errors
+(only 4 NU1900 offline-NuGet warnings, on Pricing, not code); Api
+smoke-tested live (/health 200, /health/ready 503 without a DB, Swagger
+200, anonymous 401s, 20 paths / 35 ops; server killed by real PID, port
+confirmed free). sql/14_planning.sql bundled in the template (8 tables)
++ sql/README.md. PLANNING_EXIT_CHECK.md written (plan → approve →
+forecast → record actual → evaluate → suggestion → approve →
+mark-ordered → OTB → assortment → delist → relist; K47 worked example
+WAPE 25 / Bias 25 on forecast 120 / actual 96). No idempotency keys in
+this service (DDL has none), so no replay path; duplicates are 409s.
+No forecasting model, no replenishment algorithm, no WAPE/Bias
+computation invented — the caller states quantities and computes
+WAPE/Bias; this service records them. A suggestion never orders stock
+by itself. OTB is a planning figure only (no cap). D+A registered its
+own projects in the solution this time (the GST lesson landed); both
+tracks confirmed all 4 Planning src projects listed.
+
+### Verification note (Planning)
+
+The Tests agent's report said "35 routes" for the Api surface — that
+counts operations, not paths; verified on disk: 20 paths / 35 operations.
+
+## Exceptions (5015) — built and verified 2026-12-04
+
+Domain 6 entities; Application 17 commands + 12 queries, 29 validators;
+Infrastructure DbContext + EfRepository + 6 repos; Api 6 controllers,
+23 paths, 29 operations, port 5015; Tests 183 (169 unit + 14 DB-gated,
+EXCEPTIONS_TEST_CONNECTION). No consumers by design — anomalies arrive
+through this API from whatever detector raises them; a consumer would
+need the detection rule itself and the DDL carries no rule definitions.
+Verified here: all 5 projects build 0 warnings 0 errors; whole solution
+builds 0 errors (only 4 NU1900 offline-NuGet warnings, on Pricing, not
+code); Api smoke-tested live (/health 200, /health/ready 503 without a
+DB, Swagger 200, anonymous 401s, 23 paths / 29 ops; server killed by
+real PID, port confirmed free). sql/15_exceptions.sql bundled in the
+template (8 tables) + sql/README.md. EXCEPTIONS_EXIT_CHECK.md written
+(anomaly → investigate → resolve → case → assign → note → recommendation
+→ approve → mark-executed → audit; approve-after-reject 400,
+mark-executed-from-PENDING 400, close-from-OPEN 400). No idempotency
+keys in this service (DDL has none), so no replay path; duplicates
+(case number) are 409s. Human approval is the core rule: a recommendation
+is a proposal only, approval writes the AiApproval row in the same unit
+of work, approval does NOT apply the recommendation, EXECUTED is
+recorded by the system that created the follow-on document. Babi's
+decision (2026-12-04): the AI layer — anomaly detection, recommendation
+workflows, RAG search, NLP chatbot — is planned later, Python-based;
+it plugs in here as the caller.
+
+### Docker-compose fix (Exceptions Infra track, verified by Rio)
+
+The `gst-api`, `planning-api` and `exceptions-api` blocks had been placed
+*after* the `volumes:` header in docker/docker-compose.yml, so they
+parsed as volume definitions, not services — `docker compose up -d
+gst-api` / `planning-api` / `exceptions-api` would have failed with
+"no such service". All three blocks now sit under `services:` (19
+services total; volumes only pgdata, pgdata-identity, kcdata), verified
+by YAML parse. The GST and Planning agents' earlier "YAML parse-verified"
+claims evidently only checked that the file parses, not that their
+service was under `services:`. Lesson: verify compose structure by
+parsing and checking membership under `services:`, not by parse alone.
+Recorded in EXCEPTIONS_EXIT_CHECK.md §5; the GST/Planning exit checks'
+compose instructions now work as written.
+
+## Reporting (5016) — built and verified 2026-12-04
+
+MongoDB, not PostgreSQL: database `anaya_reporting`, 8 collections
+(kpi_definitions + report_definitions seeded from D8, kpi_values,
+report_snapshots, dashboards, dashlets, outbox_events, inbox_events).
+Domain document classes; Application 8 commands + 11 queries, 19
+validators; 12 consumers (18 event types, 18 workers); Infrastructure
+Mongo repositories + relay; Api 6 controllers, 15 paths, 19 operations,
+port 5016; Tests 137 (124 unit + 13 DB-gated, REPORTING_TEST_CONNECTION).
+Verified here: all 5 projects build 0 warnings 0 errors; whole solution
+builds 0 errors (only 4 NU1900 offline-NuGet warnings, on Pricing, not
+code); Api smoke-tested live (/health 200, /health/ready 503 without
+Mongo, Swagger 200, anonymous 401s, 15 paths / 19 ops; server killed by
+real PID, port confirmed free). docker-compose has mongodb (mongo:8,
+volume mongodbdata, 27017 localhost-only) + reporting-api, verified by
+YAML parse AND membership under `services:` (21 services total).
+REPORTING_EXIT_CHECK.md written (seed 52+24 → POS sale through the
+consumer → K01 330 → recompute R01 → dashboard → dashlet →
+with-dashlets). No SQL file for this service (MongoDB). Design spec:
+REPORTING_DESIGN_SPEC.md; D8 extract: REPORTING_D8_EXTRACT.md (full
+columns). No idempotency keys, no replay path; duplicates are 409s.
+No new KPI formula invented; D8's formulas are the definitions.
+
+### Verification corrections (Reporting)
+
+- The first seed left KPI Owner/Priority, report Purpose and the real
+  KPI Definition text null — the D+A agent said the extract did not carry
+  those columns. The D8 workbook DOES carry them (my working extract had
+  dropped the columns), so the seed was regenerated from the workbook
+  with all columns, the seeder now passes Owner/Priority/Purpose, the
+  doc comments were fixed, and all 5 projects rebuilt 0/0. The extract
+  file was regenerated with full columns too.
+- The design spec's §3 shorthand event names (GoodsReceived,
+  InvoiceMatched, InvoiceMismatch) corrected to the real contract record
+  names (ProcurementGoodsReceived, ProcurementInvoiceMatched,
+  ProcurementInvoiceMismatch) — queues and routing keys use the real names.
+- Known gaps recorded in the exit check, not hidden: K27/K36/K42 not fed
+  (sale event lacks discount/tender/customer); K11/K13/K15 values null
+  (stock event lacks unit cost/on-hand/available); K22–K26 not cut by
+  supplier (Procurement events lack supplier id); K13 null in practice
+  (K09 rows per-store, not per-SKU); K47 collision (evaluation replace
+  wipes the sale-written actualQty on the same key; value still WAPE);
+  voids reverse into the void's period (no sale date in the event).
+
+## Integration (5017) — 2026-12-04
+
+- Built + verified: Domain 6 entities (all IAuditable), Application 25 commands + 12
+  queries + 37 validators, Infrastructure (DbContext 8 tables, EfRepository + 6 repos,
+  EfInboxStore, OutboxWriter + relay on "anaya.events"), Api 6 controllers, 25 /api
+  paths + /health = 26 paths, 37 ops + health = 38, port 5017, integration.read/write.
+  Tests 206 (192 unit + 14 DB-gated, INTEGRATION_TEST_CONNECTION). Events: 11 new
+  (ExternalSystemRegistered, WebhookRegistered, WebhookDeliveryRecorded/Delivered/Failed,
+  ImportJobStarted/Completed/Failed, ExportJobStarted/Completed/Failed) — 128 total
+  in Events.cs. No consumers by design; no idempotency keys (DDL none).
+- Placeholder rule (Babi 2026-12-04): no live vendor calls. Deliveries recorded via
+  API, never re-sent (retry = new row); jobs tracked, not run; config values never
+  parsed, secrets as vault references only. IWebhookDispatcher is the swappable seam;
+  the log-only default (Infrastructure/Services/LogOnlyWebhookDispatcher.cs) logs the
+  would-be dispatch and reports Delivered:false, StatusCode:0 — no HTTP call. No
+  handler calls it yet; the dispatcher worker does not exist yet.
+- Verified by Rio: all 5 projects 0/0, whole solution 0 errors (only 4 NU1900
+  offline-NuGet warnings on Pricing). Live smoke: /health 200, /health/ready 503
+  without DB, Swagger 200, anonymous 401. Swagger path list dumped: 26 paths = 25
+  /api + /health (the Infra agent's 25/37 was the /api-only count — both correct).
+  Compose: integration-api under services:, 22 services, volumes only pgdata,
+  pgdata-identity, kcdata, mongodbdata.
+- INTEGRATION_EXIT_CHECK.md written (register → config → webhook → record delivery →
+  mark delivered → import → export; outbox table; delete guards; no-consumer and
+  no-idempotency positions stated). sql/16_integration.sql bundled (md5-identical to
+  framework); sql/README.md updated (17 files, sixteen exit checks needing SQL).
+- Smoke-test trap, same as before: killing the server by a ps-found PID in the same
+  exec that started it can SIGTERM the exec shell itself — the server stays up. Kill
+  by direct PID in a separate exec and re-check the port.
+
+## Gateway (5000) — 2026-12-04 — LAST SERVICE, BACKEND COMPLETE
+
+- Built + verified: one project only, `src/Services/Gateway/Anaya.Gateway/` (net8.0),
+  YARP reverse proxy, single entry point for all 17 services. No database, no SQL,
+  no layers, no events, no consumers. Tests 48 (14 Facts + 34 InlineData cases,
+  all unit, 0 DB-gated) in `tests/Anaya.Gateway.Tests/`.
+- **Package correction:** the brief said `Microsoft.ReverseProxy` 2.x — that package
+  ID only ever existed as 1.0.0-previews (2.x nupkgs 404). The released package is
+  **`Yarp.ReverseProxy` 2.3.0**, restored from nuget.org; same on Babi's machine.
+- Routes: **19 routes, 17 clusters** — one prefix per service, prefix stripped so
+  downstream sees its own routes unchanged (e.g. `/catalog/api/brands` →
+  `http://catalog-api:5002/api/brands`). Cluster addresses are compose DNS names,
+  never localhost. All 17 ports verified against each service's own launchSettings
+  + Dockerfile, 5001–5017, no mismatch.
+- Two anonymous Identity routes, listed FIRST in config order (otherwise the
+  authenticated `/identity/{**catch-all}` would swallow them): `POST
+  /identity/api/auth/*` (login/refresh/logout) and `POST /identity/api/tenants`
+  (tenant self-registration). All other 17 prefixes require `AuthorizationPolicy:
+  AuthenticatedUser`. **No fallback authorization policy** (unlike the services) —
+  a fallback would challenge the anonymous routes too. Authorization header
+  forwarded downstream unchanged; the gateway never checks `perm` claims — each
+  service enforces its own.
+- Verified by Rio: gateway project 0/0, tests 0/0, whole solution 0 errors (only 4
+  NU1900 offline-NuGet warnings on Pricing). Live smoke: /health 200, /health/ready
+  200, anonymous GET /catalog/api/brands → 401, anonymous POST
+  /identity/api/auth/login → 502 (route matched as anonymous, forward attempted to
+  identity-api:5001 which does not run here — proves the anonymous exception works),
+  unknown path → 404, root → 404. Compose: 24 services (22 + gateway + pricing-api),
+  both under `services:`, volumes unchanged.
+- Compose change: `pricing-api` NEWLY ADDED (Pricing previously had no compose
+  service, ran from host) so the /pricing route resolves inside the docker network.
+  Unproven: pricing-api starting clean in docker — Babi should confirm
+  `docker compose up -d pricing-api` then `GET http://localhost:5003/health` → 200
+  before relying on /pricing. Authenticated forwarding to a live downstream also
+  unproven here (no downstream runs in this VM) — GATEWAY_ROUTES.md carries the
+  proof steps (sign in through the gateway, then GET /catalog/api/brands with the
+  token). GATEWAY_ROUTES.md at template root: prefix table, auth rule, client
+  example, known limits.

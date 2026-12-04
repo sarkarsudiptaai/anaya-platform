@@ -1,0 +1,25 @@
+# .NET build outputs
+bin/
+obj/
+out/
+# Visual Studio
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+# Rider
+.idea/
+# OS
+.DS_Store
+Thumbs.db
+# NuGet
+*.nupkg
+*.snupkg
+# Test results / coverage
+TestResults/
+*.trx
+*.coverage
+*.coveragexml
+# Publish
+publish/

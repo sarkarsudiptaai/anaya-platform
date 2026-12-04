@@ -1,0 +1,646 @@
+# Anaya local stack — Catalog (5002), Identity (5001) and Keycloak (8080).
+#
+# SCHEMA IS NOT RUN BY THIS FILE. Run the SQL first, against your own PostgreSQL:
+#   psql -d anaya_catalog -f ../../anaya-backend-framework/sql/02_catalog.sql
+#   psql -d anaya_identity -f ../../anaya-backend-framework/sql/01_identity.sql
+#   psql -d anaya_identity -f ../../anaya-backend-framework/sql/01b_identity_auth.sql
+# or mount the SQL files under each postgres container at
+# /docker-entrypoint-initdb.d/ (runs once, on first start of an empty volume).
+# Schema is managed by Babi from the SQL files — never by EF migrations.
+#
+# Dev-only credentials below. Never use them outside local development.
+#
+# One postgres container per service (DB per service), even locally:
+# postgres (anaya_catalog, host port 5432) and postgres-identity
+# (anaya_identity, host port 5433). RabbitMQ and Redis are shared.
+# Keycloak runs on host port 8080 (realm `anaya`, Admin Console admin /
+# admin_dev_only, embedded dev database). For the OAuth login step the
+# Identity API runs from the host (dotnet run), not in compose, so API and
+# browser both reach Keycloak at http://localhost:8080 — see
+# KEYCLOAK_SETUP.md (it also covers the API-in-compose variant).
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: anaya_catalog
+      POSTGRES_USER: anaya
+      POSTGRES_PASSWORD: anaya_dev_only
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U anaya -d anaya_catalog"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  postgres-identity:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: anaya_identity
+      POSTGRES_USER: anaya
+      POSTGRES_PASSWORD: anaya_dev_only
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata-identity:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U anaya -d anaya_identity"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: anaya
+      RABBITMQ_DEFAULT_PASS: anaya_dev_only
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8
+    command: start-dev
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin_dev_only
+      KC_HOSTNAME: localhost
+    ports:
+      - "8080:8080"
+    volumes:
+      - kcdata:/opt/keycloak/data
+
+  catalog-api:
+    build:
+      context: ../src/Services/Catalog/Anaya.Catalog.Api
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:5002
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__Catalog: Host=postgres;Database=anaya_catalog;Username=anaya;Password=anaya_dev_only
+      RabbitMQ__Host: rabbitmq
+      RabbitMQ__Username: anaya
+      RabbitMQ__Password: anaya_dev_only
+      Redis__ConnectionString: redis:6379
+    ports:
+      - "5002:5002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  identity-api:
+    build:
+      context: ../src/Services/Identity/Anaya.Identity.Api
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:5001
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__Identity: Host=postgres-identity;Database=anaya_identity;Username=anaya;Password=anaya_dev_only
+      # DEV ONLY signing key — must match appsettings.Development.json.
+      # A real deployment takes Jwt__SigningKey from environment/config.
+      Jwt__SigningKey: dev-only-signing-key-do-not-use-in-production-000000
+      Jwt__Issuer: anaya-identity
+      Jwt__Audience: anaya-services
+      RabbitMQ__Host: rabbitmq
+      RabbitMQ__Username: anaya
+      RabbitMQ__Password: anaya_dev_only
+      Redis__ConnectionString: redis:6379
+    ports:
+      - "5001:5001"
+    depends_on:
+      postgres-identity:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  procurement-api:
+    build:
+      context: ../src/Services/Procurement/Anaya.Procurement.Api
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:5004
+      ASPNETCORE_ENVIRONMENT: Development
+      # Shares the postgres container (database anaya_procurement — create it
+      # in that container and run sql/04_procurement.sql against it). No
+      # separate postgres container for this service.
+      ConnectionStrings__Procurement: Host=postgres;Database=anaya_procurement;Username=anaya;Password=anaya_dev_only
+      # DEV ONLY signing key — must match appsettings.Development.json.
+      # A real deployment takes Jwt__SigningKey from environment/config.
+      Jwt__SigningKey: dev-only-signing-key-do-not-use-in-production-000000
+      Jwt__Issuer: anaya-identity
+      Jwt__Audience: anaya-services
+      RabbitMQ__Host: rabbitmq
+      RabbitMQ__Username: anaya
+      RabbitMQ__Password: anaya_dev_only
+      Redis__ConnectionString: redis:6379
+    ports:
+      - "5004:5004"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  production-api:
+    build:
+      context: ../src/Services/Production/Anaya.Production.Api
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:5005
+      ASPNETCORE_ENVIRONMENT: Development
+      # Shares the postgres container (database anaya_production — create it
+      # in that container and run sql/05_production.sql against it). No
+      # separate postgres container for this service.
+      ConnectionStrings__Production: Host=postgres;Database=anaya_production;Username=anaya;Password=<redacted>
+      # DEV ONLY signing key — must match appsettings.Development.json.
+      # A real deployment takes Jwt__SigningKey from environment/config.
+      Jwt__SigningKey: dev-only-signing-key-do-not-use-in-production-000000
+      Jwt__Issuer: anaya-identity
+      Jwt__Audience: anaya-services
+      RabbitMQ__Host: rabbitmq
+      RabbitMQ__Username: anaya
+      RabbitMQ__Password: <redacted>
+      Redis__ConnectionString: redis:6379
+    ports:
+      - "5005:5005"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  inventory-api:
+    build:
+      context: ../src/Services/Inventory/Anaya.Inventory.Api
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:5006
+      ASPNETCORE_ENVIRONMENT: Development
+      # Shares the postgres container (database anaya_inventory — create it
+      # in that container and run sql/06_inventory.sql against it). No
+      # separate postgres container for this service.
+      ConnectionStrings__Inventory: Host=postgres;Database=anaya_inventory;Username=anaya;Password=<redacted>
+      # DEV ONLY signing key — must match appsettings.Development.json.
+      # A real deployment takes Jwt__SigningKey from environment/config.
+      Jwt__SigningKey: dev-only-signing-key-do-not-use-in-production-000000
+      Jwt__Issuer: anaya-identity
+      Jwt__Audience: anaya-services
+      RabbitMQ__Host: rabbitmq
+      RabbitMQ__Username: anaya
+      RabbitMQ__Password: <redacted>
+      Redis__ConnectionString: redis:6379
+    ports:
+      - "5006:5006"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  warehouse-api:
+    build:
+      context: ../src/Services/Warehouse/Anaya.Warehouse.Api
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:5007
+      ASPNETCORE_ENVIRONMENT: Development
+      # Shares the postgres container (database anaya_warehouse — create it
+      # in that container and run sql/07_warehouse.sql against it). No
+      # separate postgres container for this service.
+      ConnectionStrings__Warehouse: Host=postgres;Database=anaya_warehouse;Username=anaya;Password=<redacted>
+      # DEV ONLY signing key — must match appsettings.Development.json.
+      # A real deployment takes Jwt__SigningKey from environment/config.
+      Jwt__SigningKey: dev-only-signing-key-do-not-use-in-production-000000
+      Jwt__Issuer: anaya-identity
+      Jwt__Audience: anaya-services
+      RabbitMQ__Host: rabbitmq
+      RabbitMQ__Username: anaya
+      RabbitMQ__Password: <redacted>
+      Redis__ConnectionString: redis:6379
+    ports:
+      - "5007:5007"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  pos-api:
+    build:
+      context: ../src/Services/Pos/Anaya.Pos.Api
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:5008
+      ASPNETCORE_ENVIRONMENT: Development
+      # Shares the postgres container (database anaya_pos — create it
+      # in that container and run sql/08_pos.sql against it). No
+      # separate postgres container for this service.
+      ConnectionStrings__Pos: Host=postgres;Database=anaya_pos;Username=anaya;Password=<redacted>
+      # DEV ONLY signing key — must match appsettings.Development.json.
+      # A real deployment takes Jwt__SigningKey from environment/config.
+      Jwt__SigningKey: dev-only-signing-key-do-not-use-in-production-000000
+      Jwt__Issuer: anaya-identity
+      Jwt__Audience: anaya-services
+      RabbitMQ__Host: rabbitmq
+      RabbitMQ__Username: anaya
+      RabbitMQ__Password: <redacted>
+      Redis__ConnectionString: redis:6379
+    ports:
+      - "5008:5008"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  orders-api:
+    build:
+      context: ../src/Services/Orders/Anaya.Orders.Api
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:5009
+      ASPNETCORE_ENVIRONMENT: Development
+      # Shares the postgres container (database anaya_orders — create it
+      # in that container and run sql/09_orders.sql against it). No
+      # separate postgres container for this service.
+      ConnectionStrings__Orders: Host=postgres;Database=anaya_orders;Username=anaya;Password=<redacted>
+      # DEV ONLY signing key — must match appsettings.Development.json.
+      # A real deployment takes Jwt__SigningKey from environment/config.
+      Jwt__SigningKey: dev-only-signing-key-do-not-use-in-production-000000
+      Jwt__Issuer: anaya-identity
+      Jwt__Audience: anaya-services
+      RabbitMQ__Host: rabbitmq
+      RabbitMQ__Username: anaya
+      RabbitMQ__Password: <redacted>
+      Redis__ConnectionString: redis:6379
+    ports:
+      - "5009:5009"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  returns-api:
+    build:
+      context: ../src/Services/Returns/Anaya.Returns.Api
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:5010
+      ASPNETCORE_ENVIRONMENT: Development
+      # Shares the postgres container (database anaya_returns — create it
+      # in that container and run sql/10_returns.sql against it). No
+      # separate postgres container for this service.
+      ConnectionStrings__Returns: Host=postgres;Database=anaya_returns;Username=anaya;Password=<redacted>
+      # DEV ONLY signing key — must match appsettings.Development.json.
+      # A real deployment takes Jwt__SigningKey from environment/config.
+      Jwt__SigningKey: dev-only-signing-key-do-not-use-in-production-000000
+      Jwt__Issuer: anaya-identity
+      Jwt__Audience: anaya-services
+      RabbitMQ__Host: rabbitmq
+      RabbitMQ__Username: anaya
+      RabbitMQ__Password: <redacted>
+      Redis__ConnectionString: redis:6379
+    ports:
+      - "5010:5010"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  customer-api:
+    build:
+      context: ../src/Services/Customer/Anaya.Customer.Api
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:5011
+      ASPNETCORE_ENVIRONMENT: Development
+      # Shares the postgres container (database anaya_customer — create it
+      # in that container and run sql/11_customer.sql against it). No
+      # separate postgres container for this service.
+      ConnectionStrings__Customer: Host=postgres;Database=anaya_customer;Username=anaya;Password=<redacted>
+      # DEV ONLY signing key — must match appsettings.Development.json.
+      # A real deployment takes Jwt__SigningKey from environment/config.
+      Jwt__SigningKey: dev-only-signing-key-do-not-use-in-production-000000
+      Jwt__Issuer: anaya-identity
+      Jwt__Audience: anaya-services
+      RabbitMQ__Host: rabbitmq
+      RabbitMQ__Username: anaya
+      RabbitMQ__Password: anaya
+      Redis__ConnectionString: redis:6379
+    ports:
+      - "5011:5011"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  finance-api:
+    build:
+      context: ../src/Services/Finance/Anaya.Finance.Api
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:5012
+      ASPNETCORE_ENVIRONMENT: Development
+      # Shares the postgres container (database anaya_finance — create it
+      # in that container and run sql/12_finance.sql against it). No
+      # separate postgres container for this service.
+      ConnectionStrings__Finance: Host=postgres;Database=anaya_finance;Username=anaya;Password=<redacted>
+      # DEV ONLY signing key — must match appsettings.Development.json.
+      # A real deployment takes Jwt__SigningKey from environment/config.
+      Jwt__SigningKey: dev-only-signing-key-do-not-use-in-production-000000
+      Jwt__Issuer: anaya-identity
+      Jwt__Audience: anaya-services
+      RabbitMQ__Host: rabbitmq
+      RabbitMQ__Username: anaya
+      RabbitMQ__Password: <redacted>
+      Redis__ConnectionString: redis:6379
+    ports:
+      - "5012:5012"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  gst-api:
+    build:
+      context: ../src/Services/GST/Anaya.GST.Api
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:5013
+      ASPNETCORE_ENVIRONMENT: Development
+      # Shares the postgres container (database anaya_gst — create it
+      # in that container and run sql/13_gst.sql against it). No
+      # separate postgres container for this service.
+      ConnectionStrings__Gst: Host=postgres;Database=anaya_gst;Username=anaya;Password=<redacted>
+      # DEV ONLY signing key — must match appsettings.Development.json.
+      # A real deployment takes Jwt__SigningKey from environment/config.
+      Jwt__SigningKey: dev-only-signing-key-do-not-use-in-production-000000
+      Jwt__Issuer: anaya-identity
+      Jwt__Audience: anaya-services
+      RabbitMQ__Host: rabbitmq
+      RabbitMQ__Username: anaya
+      RabbitMQ__Password: <redacted>
+      Redis__ConnectionString: redis:6379
+    ports:
+      - "5013:5013"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  planning-api:
+    build:
+      context: ../src/Services/Planning/Anaya.Planning.Api
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:5014
+      ASPNETCORE_ENVIRONMENT: Development
+      # Shares the postgres container (database anaya_planning — create it
+      # in that container and run sql/14_planning.sql against it). No
+      # separate postgres container for this service.
+      ConnectionStrings__Planning: Host=postgres;Database=anaya_planning;Username=anaya;Password=<redacted>
+      # DEV ONLY signing key — must match appsettings.Development.json.
+      # A real deployment takes Jwt__SigningKey from environment/config.
+      Jwt__SigningKey: dev-only-signing-key-do-not-use-in-production-000000
+      Jwt__Issuer: anaya-identity
+      Jwt__Audience: anaya-services
+      RabbitMQ__Host: rabbitmq
+      RabbitMQ__Username: anaya
+      RabbitMQ__Password: <redacted>
+      Redis__ConnectionString: redis:6379
+    ports:
+      - "5014:5014"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  exceptions-api:
+    build:
+      context: ../src/Services/Exceptions/Anaya.Exceptions.Api
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:5015
+      ASPNETCORE_ENVIRONMENT: Development
+      # Shares the postgres container (database anaya_exceptions — create it
+      # in that container and run sql/15_exceptions.sql against it). No
+      # separate postgres container for this service.
+      ConnectionStrings__Exceptions: Host=postgres;Database=anaya_exceptions;Username=anaya;Password=<redacted>
+      # DEV ONLY signing key — must match appsettings.Development.json.
+      # A real deployment takes Jwt__SigningKey from environment/config.
+      Jwt__SigningKey: dev-only-signing-key-do-not-use-in-production-000000
+      Jwt__Issuer: anaya-identity
+      Jwt__Audience: anaya-services
+      RabbitMQ__Host: rabbitmq
+      RabbitMQ__Username: anaya
+      RabbitMQ__Password: <redacted>
+      Redis__ConnectionString: redis:6379
+    ports:
+      - "5015:5015"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  integration-api:
+    build:
+      context: ../src/Services/Integration/Anaya.Integration.Api
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:5017
+      ASPNETCORE_ENVIRONMENT: Development
+      # Shares the postgres container (database anaya_integration — create it
+      # in that container and run sql/16_integration.sql against it). No
+      # separate postgres container for this service.
+      ConnectionStrings__Integration: Host=postgres;Database=anaya_integration;Username=anaya;Password=<redacted>
+      # DEV ONLY signing key — must match appsettings.Development.json.
+      # A real deployment takes Jwt__SigningKey from environment/config.
+      Jwt__SigningKey: dev-only-signing-key-do-not-use-in-production-000000
+      Jwt__Issuer: anaya-identity
+      Jwt__Audience: anaya-services
+      RabbitMQ__Host: rabbitmq
+      RabbitMQ__Username: anaya
+      RabbitMQ__Password: <redacted>
+      Redis__ConnectionString: redis:6379
+    ports:
+      - "5017:5017"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  mongodb:
+    # Reporting (5016) is MongoDB, not PostgreSQL — the only Mongo database
+    # in the platform (database anaya_reporting). No SQL file, no seed
+    # script: the D8 catalog (52 KPIs, 24 reports) is seeded by the service
+    # itself on first use. Port 27017 is localhost-only.
+    image: mongo:8
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - mongodbdata:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  reporting-api:
+    build:
+      context: ../src/Services/Reporting/Anaya.Reporting.Api
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:5016
+      ASPNETCORE_ENVIRONMENT: Development
+      # MongoDB, not the shared postgres container.
+      ConnectionStrings__Reporting: mongodb://mongodb:27017/anaya_reporting
+      # DEV ONLY signing key — must match appsettings.Development.json.
+      # A real deployment takes Jwt__SigningKey from environment/config.
+      Jwt__SigningKey: dev-only-signing-key-do-not-use-in-production-000000
+      Jwt__Issuer: anaya-identity
+      Jwt__Audience: anaya-services
+      RabbitMQ__Host: rabbitmq
+      RabbitMQ__Username: anaya
+      RabbitMQ__Password: <redacted>
+      Redis__ConnectionString: redis:6379
+    ports:
+      - "5016:5016"
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Pricing had no compose service (it ran from host). Added 2026-12-04 with
+  # the Gateway so the gateway's /pricing route resolves inside the docker
+  # network. Mirrors the other *-api services; database anaya_pricing on the
+  # shared postgres container.
+  pricing-api:
+    build:
+      context: ../src/Services/Pricing/Anaya.Pricing.Api
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:5003
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__Pricing: Host=postgres;Database=anaya_pricing;Username=anaya;Password=<redacted>
+      # DEV ONLY signing key — must match appsettings.Development.json.
+      # A real deployment takes Jwt__SigningKey from environment/config.
+      Jwt__SigningKey: dev-only-signing-key-do-not-use-in-production-000000
+      Jwt__Issuer: anaya-identity
+      Jwt__Audience: anaya-services
+      RabbitMQ__Host: rabbitmq
+      RabbitMQ__Username: anaya
+      RabbitMQ__Password: <redacted>
+      Redis__ConnectionString: redis:6379
+    ports:
+      - "5003:5003"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Single entry point for all 17 services (YARP reverse proxy, port 5000).
+  # No database, no queue, no cache — only the services below.
+  gateway:
+    build:
+      context: ../src/Services/Gateway/Anaya.Gateway
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:5000
+      ASPNETCORE_ENVIRONMENT: Development
+      # DEV ONLY signing key — must match appsettings.Development.json.
+      # A real deployment takes Jwt__SigningKey from environment/config.
+      Jwt__SigningKey: dev-only-signing-key-do-not-use-in-production-000000
+      Jwt__Issuer: anaya-identity
+      Jwt__Audience: anaya-services
+    ports:
+      - "5000:5000"
+    depends_on:
+      - identity-api
+      - catalog-api
+      - pricing-api
+      - procurement-api
+      - production-api
+      - inventory-api
+      - warehouse-api
+      - pos-api
+      - orders-api
+      - returns-api
+      - customer-api
+      - finance-api
+      - gst-api
+      - planning-api
+      - exceptions-api
+      - reporting-api
+      - integration-api
+
+
+volumes:
+
+  pgdata:
+  pgdata-identity:
+  kcdata:
+  mongodbdata:

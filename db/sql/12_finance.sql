@@ -1,0 +1,275 @@
+-- ============================================================================
+-- Service: Finance
+-- Module: Finance & Accounting (Module 12 / D9 Phase 6)
+-- Database: anaya_finance
+-- Source docs: D5 Data Model (financial ledger: money only, no stock
+--   quantities), D8 Reporting & KPI Catalog, R4 Settle/Analyze/Learn
+--   (Finance & Reconciliation F01-F10), D9 Roadmap (RQ-24-RQ-27).
+-- Ginesys: Unknown — to verify.
+-- Conventions: snake_case, plural table names; PK id uuid DEFAULT
+--   gen_random_uuid(); money numeric(18,2); quantities numeric(18,4);
+--   rates numeric(5,2); timestamps timestamptz. Foreign keys only within
+--   this file. Cross-service references are plain uuid columns.
+-- ============================================================================
+
+CREATE SCHEMA IF NOT EXISTS finance;
+SET search_path TO finance;
+
+-- ---------------------------------------------------------------------------
+-- gl_accounts: chart of accounts (money only; no stock quantities).
+-- D-4: built-in GL vs external accounting deferred to Phase 6 entry.
+-- This file defines the structure only; the decision is not made here.
+-- ---------------------------------------------------------------------------
+CREATE TABLE gl_accounts (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    code text NOT NULL,
+    name text NOT NULL,
+    account_type text NOT NULL CHECK (account_type IN ('ASSET', 'LIABILITY', 'EQUITY', 'REVENUE', 'EXPENSE')),
+    parent_id uuid REFERENCES gl_accounts (id),
+    status text NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'INACTIVE')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid,
+    updated_by uuid,
+    version integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, code)
+);
+COMMENT ON TABLE gl_accounts IS 'Chart of accounts; money only, no stock quantities.';
+
+CREATE INDEX idx_gl_accounts_tenant_id ON gl_accounts (tenant_id);
+CREATE INDEX idx_gl_accounts_parent_id ON gl_accounts (parent_id);
+
+-- ---------------------------------------------------------------------------
+-- journal_entries: header of a journal entry (double-entry posting).
+-- ---------------------------------------------------------------------------
+CREATE TABLE journal_entries (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    entry_number text NOT NULL,
+    entry_date date NOT NULL,
+    source_type text NOT NULL,
+    source_id uuid NOT NULL,
+    status text NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'POSTED', 'REVERSED')),
+    narration text,
+    idempotency_key text UNIQUE,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid,
+    updated_by uuid,
+    version integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, entry_number)
+);
+COMMENT ON TABLE journal_entries IS 'Journal entry header; one entry per posted document.';
+
+CREATE INDEX idx_journal_entries_tenant_id ON journal_entries (tenant_id);
+CREATE INDEX idx_journal_entries_source_id ON journal_entries (source_id);
+
+-- ---------------------------------------------------------------------------
+-- journal_lines: debit/credit lines of a journal entry.
+-- ---------------------------------------------------------------------------
+CREATE TABLE journal_lines (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    journal_entry_id uuid NOT NULL REFERENCES journal_entries (id),
+    gl_account_id uuid NOT NULL REFERENCES gl_accounts (id),
+    debit numeric(18,2) NOT NULL DEFAULT 0,
+    credit numeric(18,2) NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid,
+    updated_by uuid,
+    version integer NOT NULL DEFAULT 1,
+    CHECK (debit = 0 OR credit = 0)
+);
+COMMENT ON TABLE journal_lines IS 'Debit or credit line of a journal entry; a line is never both.';
+
+CREATE INDEX idx_journal_lines_tenant_id ON journal_lines (tenant_id);
+CREATE INDEX idx_journal_lines_journal_entry_id ON journal_lines (journal_entry_id);
+CREATE INDEX idx_journal_lines_gl_account_id ON journal_lines (gl_account_id);
+
+-- ---------------------------------------------------------------------------
+-- payables: amounts owed to suppliers (supplier_id / invoice_id live in
+-- the procurement service; no FK across services).
+-- ---------------------------------------------------------------------------
+CREATE TABLE payables (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    supplier_id uuid NOT NULL, -- references procurement.suppliers, no FK across services
+    invoice_id uuid NOT NULL, -- references procurement.supplier_invoices, no FK across services
+    amount numeric(18,2) NOT NULL,
+    due_date date NOT NULL,
+    status text NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'PARTIAL', 'PAID', 'OVERDUE')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid,
+    updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE payables IS 'Amounts owed to suppliers, with due date and payment status.';
+
+CREATE INDEX idx_payables_tenant_id ON payables (tenant_id);
+CREATE INDEX idx_payables_supplier_id ON payables (supplier_id);
+CREATE INDEX idx_payables_invoice_id ON payables (invoice_id);
+
+-- ---------------------------------------------------------------------------
+-- receivables: amounts owed by B2B customers (customer / order live in
+-- the sales service; no FK across services).
+-- ---------------------------------------------------------------------------
+CREATE TABLE receivables (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    b2b_customer_id uuid, -- references sales.b2b_customers, no FK across services
+    order_id uuid, -- references sales.b2b_orders, no FK across services
+    amount numeric(18,2) NOT NULL,
+    due_date date NOT NULL,
+    status text NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'PARTIAL', 'PAID', 'OVERDUE')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid,
+    updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE receivables IS 'Amounts owed by B2B customers, with due date and payment status.';
+
+CREATE INDEX idx_receivables_tenant_id ON receivables (tenant_id);
+CREATE INDEX idx_receivables_b2b_customer_id ON receivables (b2b_customer_id);
+CREATE INDEX idx_receivables_order_id ON receivables (order_id);
+
+-- ---------------------------------------------------------------------------
+-- payments: a payment against one payable or one receivable.
+-- ---------------------------------------------------------------------------
+CREATE TABLE payments (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    payable_id uuid REFERENCES payables (id),
+    receivable_id uuid REFERENCES receivables (id),
+    amount numeric(18,2) NOT NULL,
+    method text NOT NULL CHECK (method IN ('CASH', 'BANK', 'UPI', 'CARD')),
+    paid_at timestamptz NOT NULL,
+    reference text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid,
+    updated_by uuid,
+    version integer NOT NULL DEFAULT 1,
+    CHECK (payable_id IS NOT NULL OR receivable_id IS NOT NULL)
+);
+COMMENT ON TABLE payments IS 'A payment against one payable or one receivable.';
+
+CREATE INDEX idx_payments_tenant_id ON payments (tenant_id);
+CREATE INDEX idx_payments_payable_id ON payments (payable_id);
+CREATE INDEX idx_payments_receivable_id ON payments (receivable_id);
+
+-- ---------------------------------------------------------------------------
+-- settlements: day-end / payment settlement runs.
+-- ---------------------------------------------------------------------------
+CREATE TABLE settlements (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    settlement_date date NOT NULL,
+    method text NOT NULL,
+    amount numeric(18,2) NOT NULL,
+    status text NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'COMPLETED', 'FAILED')),
+    reconciled boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid,
+    updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE settlements IS 'Day-end or payment settlement runs and their outcome.';
+
+CREATE INDEX idx_settlements_tenant_id ON settlements (tenant_id);
+
+-- ---------------------------------------------------------------------------
+-- bank_accounts: bank accounts used for settlement and reconciliation.
+-- -- TO CONFIRM: bank names, account numbers and IFSC values come from the
+--    master-data freeze; nothing is seeded here.
+-- ---------------------------------------------------------------------------
+CREATE TABLE bank_accounts (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    bank_name text NOT NULL,
+    account_number_masked text NOT NULL,
+    ifsc text,
+    status text NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'INACTIVE')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid,
+    updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE bank_accounts IS 'Bank accounts used for settlement and reconciliation.';
+
+CREATE INDEX idx_bank_accounts_tenant_id ON bank_accounts (tenant_id);
+
+-- ---------------------------------------------------------------------------
+-- budgets: approved or draft budgets per fiscal year and module.
+-- -- TO CONFIRM: fiscal year naming and module list come from the
+--    master-data freeze; nothing is seeded here.
+-- ---------------------------------------------------------------------------
+CREATE TABLE budgets (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    fiscal_year text NOT NULL,
+    module text NOT NULL,
+    amount numeric(18,2) NOT NULL,
+    status text NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'APPROVED')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid,
+    updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE budgets IS 'Budgets per fiscal year and module.';
+
+CREATE INDEX idx_budgets_tenant_id ON budgets (tenant_id);
+
+-- ---------------------------------------------------------------------------
+-- outbox_events: transactional outbox; events published to other services.
+-- ---------------------------------------------------------------------------
+CREATE TABLE outbox_events (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    aggregate_type text NOT NULL,
+    aggregate_id uuid NOT NULL,
+    event_type text NOT NULL,
+    payload jsonb NOT NULL,
+    occurred_at timestamptz NOT NULL DEFAULT now(),
+    published_at timestamptz,
+    status text NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'PUBLISHED', 'FAILED')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid,
+    updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE outbox_events IS 'Events this service publishes to other services.';
+
+CREATE INDEX idx_outbox_events_tenant_id ON outbox_events (tenant_id);
+CREATE INDEX idx_outbox_events_status ON outbox_events (status);
+
+-- ---------------------------------------------------------------------------
+-- inbox_events: received events, processed exactly once.
+-- ---------------------------------------------------------------------------
+CREATE TABLE inbox_events (
+    event_id text PRIMARY KEY,
+    tenant_id uuid NOT NULL,
+    aggregate_type text,
+    aggregate_id uuid,
+    event_type text,
+    payload jsonb,
+    received_at timestamptz NOT NULL DEFAULT now(),
+    processed_at timestamptz,
+    status text CHECK (status IN ('RECEIVED', 'PROCESSED', 'FAILED')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid,
+    updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE inbox_events IS 'Events received from other services, processed exactly once.';
+
+CREATE INDEX idx_inbox_events_tenant_id ON inbox_events (tenant_id);
+CREATE INDEX idx_inbox_events_status ON inbox_events (status);

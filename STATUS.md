@@ -1,0 +1,102 @@
+# Anaya — where we are now (2026-12-04)
+
+One package with the three layers as they stand today. Open `STATUS.md`
+(this file) first, then the layer you want.
+
+## What's in this zip
+
+- `db/` — the database schema: 16 PostgreSQL files + 1 auth delta
+  (`01`–`16`, `01b`), 155 tables, 17 services, 16 databases.
+  Conventions and run instructions are in `db/CONVENTIONS.md`,
+  `db/README.md`, `db/RUN_AND_VERIFY.md`.
+- `backend/` — the .NET service template: solution, Shared Kernel,
+  Shared.Security, all services built so far, exit checks, the service
+  blueprint, Keycloak setup, build notes. Ports 5000–5017.
+- `frontend/` — two pure-HTML click-through journeys, no JavaScript, no
+  CDN, no external references. Open `index.html` from the unzipped
+  folder (single files opened from a viewer break the relative links):
+  - `frontend/anaya-pure-html-journey/` — the developer journey: 207
+    pages (entry + 182 screens + 12 flows), with technical detail.
+  - `frontend/anaya-user-journey-clean/` — the clean user journey:
+    62 pages, no development guidelines or technical information.
+    **Rebuilt 2026-12-04 in the Somnetics ERP style** (dark theme, top
+    bar with tenant / company / role switchers, grouped left nav, KPI
+    cards, dashlets) — same content, same links, same plain words.
+
+## Database — state
+
+All 17 SQL files parse clean (705 statements, 0 errors, 0 INSERTs).
+Only Identity's `01` + `01b` have been run against a live Postgres and
+proven green — the rest are designed and parsed, not yet run. That run
+is yours: `db/RUN_AND_VERIFY.md` has the order. Open flags: `skus.base_uom_id`
+is NOT NULL while the UoM values are unconfirmed (M01); the GL is structure
+only (built-in GL vs external accounting deferred to Phase 5/6); the
+customer master is structure only (Phase 5).
+
+## Backend — state
+
+Built and verified here (each service: builds 0 warnings 0 errors,
+live Api smoke test green, exit check written). The exit checks queue
+on your machine — run them in order, they prove each service end to end:
+
+| Service | Port | Status |
+|---|---|---|
+| Identity (5001) | 5001 | **Green on your machine** — the reference implementation |
+| Catalog (5002) | 5002 | Built + verified here, exit check written |
+| Pricing (5003) | 5003 | Repaired + verified here, exit check written |
+| Procurement (5004) | 5004 | Built + verified here, exit check written |
+| Production (5005) | 5005 | Built + verified here, exit check written |
+| Inventory (5006) | 5006 | Built + verified here, exit check written |
+| Warehouse (5007) | 5007 | Built + verified here, exit check written |
+| POS (5008) | 5008 | Built + verified here, exit check written |
+| Orders (5009) | 5009 | Built + verified here, exit check written |
+| Returns (5010) | 5010 | Built + verified here, exit check written |
+| Customer (5011) | 5011 | Built + verified here, exit check written |
+| Finance (5012) | 5012 | Built + verified here, exit check written |
+| GST (5013) | 5013 | Built + verified here, exit check written |
+| Planning (5014) | 5014 | Built + verified here, exit check written |
+| Exceptions (5015) | 5015 | Built + verified here, exit check written |
+| Reporting (5016) | 5016 | Built + verified here, exit check written (MongoDB) |
+| Integration (5017) | 5017 | Built + verified here, exit check written |
+| Planning (5014) | 5014 | Not started — SQL ready |
+| Exceptions (5015) | 5015 | Not started — SQL ready |
+| Reporting (5016) | 5016 | Built + verified here, exit check written (MongoDB) |
+| Integration (5017) | 5017 | Built + verified here, exit check written |
+| Gateway (5000) | 5000 | Built + verified here, routes doc written |
+
+Finance note: the first Tests attempt ended after writing only the
+scaffold, so it was re-run fresh against the finished surface and
+delivered all 302 tests (288 unit + 14 DB-gated). The complete Finance
+service, tests included, is in `backend/`.
+
+Known gaps, all recorded in the exit checks and `backend/BUILD_NOTES.md`:
+- Inventory still needs 5 consumer legs (POS sale, POS void, order
+  confirm/cancel/dispatch) plus the Returns legs — blocked on one
+  decision: which store an `OrderConfirmed` reservation belongs to.
+- Pricing has no Api (HTTP) tests and no validator tests.
+- `dotnet test` cannot run in this sandbox (vstest localhost TCP hangs);
+  run the tests on your machine.
+- External integrations are placeholders only — interfaces + config,
+  no live vendor calls.
+
+## Frontend — state
+
+The two HTML journeys above are the file-based frontends. The clickable
+web previews (Retail POS MVP v4, the 182-screen complete web UI, the
+user entry journey, the module integration & sync map) live in Muse's
+Library, not in this zip — open them from the app. The 182-screen
+inventory, the M01 freeze draft, the 25-slide deck and the PlantUML
+diagrams are separate deliverables, not in this zip.
+
+## Decisions still open (yours)
+
+- Inventory integration pass, §4: which store an `OrderConfirmed`
+  reservation belongs to (Options: Orders makes StoreId non-nullable at
+  confirm / defer reservation to fulfilment time / per-channel default
+  store — not recommended).
+- Returns refund cap: enforced against a caller-declared ReturnedValue;
+  storing the value on the return needs a DDL change — your call.
+- M01 sign-off: UoM values for the 5 named SKUs, RQ-06 Variants
+  disposition, 17.8 Subcontracting disposition.
+- Ginesys fold-in: fold the verified Part 2 findings into R1/R6, fold
+  only some sections, or hold.

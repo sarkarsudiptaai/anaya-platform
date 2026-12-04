@@ -1,0 +1,238 @@
+-- ============================================================================
+-- Anaya Platform — POS microservice
+-- Service : pos
+-- Module  : POS & Store Ops (D2 module 08)
+-- Database: anaya_pos  (database name noted here only; create it separately)
+-- Source  : D5 Data Model, R3 Allocate/Sell/Fulfil (ATP, Process T, OFF-01–OFF-10),
+--           R4 Settle/Analyze/Learn (anomaly rules A01–A09), M01 freeze (Option B),
+--           Phase 1 PlantUML (Detail 2 — Allocate-to-Fulfil)
+-- Ginesys: Unknown — to verify
+-- Notes   : PostgreSQL 16. DDL only, no seed data. Cross-service references are
+--           plain uuid columns with no FK across services (see comments).
+-- ============================================================================
+
+CREATE SCHEMA IF NOT EXISTS pos;
+SET search_path TO pos;
+
+-- ----------------------------------------------------------------------------
+-- Day sessions: one open/close cycle per till per day (Process E, day-end G).
+-- ----------------------------------------------------------------------------
+CREATE TABLE day_sessions (
+    id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id       uuid NOT NULL,
+    store_id        uuid NOT NULL, -- references master.organisation store, no FK across services
+    till_id         uuid NOT NULL, -- references master.tills, no FK across services
+    opened_by       uuid NOT NULL,
+    opened_at       timestamptz NOT NULL DEFAULT now(),
+    opening_cash    numeric(18,2) NOT NULL,
+    status          text NOT NULL CHECK (status IN ('OPEN', 'CLOSED')),
+    closed_at       timestamptz,
+    closing_cash    numeric(18,2),
+    expected_cash   numeric(18,2),
+    variance        numeric(18,2),
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    updated_at      timestamptz NOT NULL DEFAULT now(),
+    created_by      uuid,
+    updated_by      uuid,
+    version         integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE day_sessions IS 'One till day: open with cash, close with counted cash and variance.';
+
+CREATE INDEX idx_day_sessions_tenant ON day_sessions (tenant_id);
+CREATE INDEX idx_day_sessions_store ON day_sessions (store_id);
+CREATE INDEX idx_day_sessions_till ON day_sessions (till_id);
+CREATE INDEX idx_day_sessions_status ON day_sessions (status);
+
+-- ----------------------------------------------------------------------------
+-- Sales: one POS invoice. Charged price stands even if the master price
+-- changes later (R3 OFF-01–OFF-10, server-wins for masters only).
+-- ----------------------------------------------------------------------------
+CREATE TABLE sales (
+    id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id       uuid NOT NULL,
+    invoice_number  text NOT NULL UNIQUE,
+    store_id        uuid NOT NULL, -- references master.organisation store, no FK across services
+    till_id         uuid NOT NULL, -- references master.tills, no FK across services
+    day_session_id  uuid REFERENCES day_sessions (id),
+    customer_id     uuid, -- references customer.customers, no FK across services
+    status          text NOT NULL CHECK (status IN ('DRAFT', 'COMPLETED', 'VOIDED', 'RETURNED')),
+    subtotal        numeric(18,2) NOT NULL,
+    discount_total  numeric(18,2) NOT NULL DEFAULT 0,
+    tax_total       numeric(18,2) NOT NULL,
+    grand_total     numeric(18,2) NOT NULL,
+    offline_created boolean NOT NULL DEFAULT false,
+    synced_at       timestamptz,
+    idempotency_key text NOT NULL UNIQUE,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    updated_at      timestamptz NOT NULL DEFAULT now(),
+    created_by      uuid,
+    updated_by      uuid,
+    version         integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE sales IS 'One POS sale and its invoice; offline sales sync up with an idempotency key.';
+
+CREATE INDEX idx_sales_tenant ON sales (tenant_id);
+CREATE INDEX idx_sales_store ON sales (store_id);
+CREATE INDEX idx_sales_day_session ON sales (day_session_id);
+CREATE INDEX idx_sales_customer ON sales (customer_id);
+CREATE INDEX idx_sales_status ON sales (status);
+
+-- ----------------------------------------------------------------------------
+-- Sale lines: one SKU per line, with batch when the item is batch-tracked.
+-- ----------------------------------------------------------------------------
+CREATE TABLE sale_lines (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id   uuid NOT NULL,
+    sale_id     uuid NOT NULL REFERENCES sales (id),
+    sku_id      uuid NOT NULL, -- references catalog.skus, no FK across services
+    qty         numeric(18,4) NOT NULL,
+    unit_price  numeric(18,2) NOT NULL,
+    discount    numeric(18,2) NOT NULL DEFAULT 0,
+    tax_rate    numeric(5,2) NOT NULL,
+    tax_amount  numeric(18,2) NOT NULL,
+    line_total  numeric(18,2) NOT NULL,
+    batch_id    uuid, -- references inventory.batches, no FK across services
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    updated_at  timestamptz NOT NULL DEFAULT now(),
+    created_by  uuid,
+    updated_by  uuid,
+    version     integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE sale_lines IS 'Items sold on one sale, with price, tax and batch where tracked.';
+
+CREATE INDEX idx_sale_lines_tenant ON sale_lines (tenant_id);
+CREATE INDEX idx_sale_lines_sale ON sale_lines (sale_id);
+CREATE INDEX idx_sale_lines_sku ON sale_lines (sku_id);
+
+-- ----------------------------------------------------------------------------
+-- Sale payments: one row per payment method used on a sale.
+-- ----------------------------------------------------------------------------
+CREATE TABLE sale_payments (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id   uuid NOT NULL,
+    sale_id     uuid NOT NULL REFERENCES sales (id),
+    method      text NOT NULL CHECK (method IN ('CASH', 'UPI', 'CARD', 'VOUCHER', 'CREDIT')),
+    amount      numeric(18,2) NOT NULL,
+    reference   text,
+    status      text NOT NULL CHECK (status IN ('AUTHORISED', 'CAPTURED', 'FAILED', 'REFUNDED')),
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    updated_at  timestamptz NOT NULL DEFAULT now(),
+    created_by  uuid,
+    updated_by  uuid,
+    version     integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE sale_payments IS 'How a sale was paid, one row per payment method.';
+
+CREATE INDEX idx_sale_payments_tenant ON sale_payments (tenant_id);
+CREATE INDEX idx_sale_payments_sale ON sale_payments (sale_id);
+
+-- ----------------------------------------------------------------------------
+-- Voids: a voided sale is recorded, never deleted.
+-- A02 void/discount abuse: a void needs approval (approved_by).
+-- ----------------------------------------------------------------------------
+CREATE TABLE voids (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id   uuid NOT NULL,
+    sale_id     uuid NOT NULL REFERENCES sales (id),
+    reason_code text NOT NULL, -- TO CONFIRM: void reason-code set (M01 ORG-12–14)
+    voided_by   uuid NOT NULL,
+    approved_by uuid NOT NULL,
+    voided_at   timestamptz NOT NULL DEFAULT now(),
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    updated_at  timestamptz NOT NULL DEFAULT now(),
+    created_by  uuid,
+    updated_by  uuid,
+    version     integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE voids IS 'Record of a voided sale, with who voided it and who approved it.';
+
+CREATE INDEX idx_voids_tenant ON voids (tenant_id);
+CREATE INDEX idx_voids_sale ON voids (sale_id);
+
+-- ----------------------------------------------------------------------------
+-- Offline sync queue: documents created offline wait here until the
+-- store is back online (R3 OFF-01–OFF-10).
+-- ----------------------------------------------------------------------------
+CREATE TABLE offline_sync_queue (
+    id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id       uuid NOT NULL,
+    document_type   text NOT NULL,
+    document_id     uuid NOT NULL,
+    payload         jsonb NOT NULL,
+    status          text NOT NULL CHECK (status IN ('QUEUED', 'SYNCED', 'FAILED', 'CONFLICT')),
+    attempts        integer NOT NULL DEFAULT 0,
+    last_error      text,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    updated_at      timestamptz NOT NULL DEFAULT now(),
+    created_by      uuid,
+    updated_by      uuid,
+    version         integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE offline_sync_queue IS 'Offline documents waiting to sync up to head office.';
+
+CREATE INDEX idx_offline_sync_queue_tenant ON offline_sync_queue (tenant_id);
+CREATE INDEX idx_offline_sync_queue_status ON offline_sync_queue (status);
+CREATE INDEX idx_offline_sync_queue_document ON offline_sync_queue (document_type, document_id);
+
+-- ----------------------------------------------------------------------------
+-- Sync conflicts: where local and server copies disagree, a person decides.
+-- Server wins for masters; the charged price on a bill never changes.
+-- ----------------------------------------------------------------------------
+CREATE TABLE sync_conflicts (
+    id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id       uuid NOT NULL,
+    document_type   text NOT NULL,
+    document_id     uuid NOT NULL,
+    local_payload   jsonb,
+    server_payload  jsonb,
+    status          text NOT NULL CHECK (status IN ('OPEN', 'RESOLVED')),
+    resolved_by     uuid,
+    resolution      text,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    updated_at      timestamptz NOT NULL DEFAULT now(),
+    created_by      uuid,
+    updated_by      uuid,
+    version         integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE sync_conflicts IS 'Sync disagreements between till and server, resolved by a person.';
+
+CREATE INDEX idx_sync_conflicts_tenant ON sync_conflicts (tenant_id);
+CREATE INDEX idx_sync_conflicts_status ON sync_conflicts (status);
+CREATE INDEX idx_sync_conflicts_document ON sync_conflicts (document_type, document_id);
+
+-- ----------------------------------------------------------------------------
+-- Outbox: events this service publishes to other services (transactional
+-- outbox pattern). A relay reads PENDING rows and publishes them.
+-- ----------------------------------------------------------------------------
+CREATE TABLE outbox_events (
+    id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id       uuid NOT NULL,
+    aggregate_type  text NOT NULL,
+    aggregate_id    uuid NOT NULL,
+    event_type      text NOT NULL,
+    payload         jsonb NOT NULL,
+    occurred_at     timestamptz NOT NULL DEFAULT now(),
+    published_at    timestamptz,
+    status          text NOT NULL CHECK (status IN ('PENDING', 'PUBLISHED', 'FAILED'))
+);
+COMMENT ON TABLE outbox_events IS 'Events this service has to publish to other services.';
+
+CREATE INDEX idx_outbox_events_tenant ON outbox_events (tenant_id);
+CREATE INDEX idx_outbox_events_status ON outbox_events (status);
+CREATE INDEX idx_outbox_events_aggregate ON outbox_events (aggregate_type, aggregate_id);
+
+-- ----------------------------------------------------------------------------
+-- Inbox: events received from other services, processed once (event_id is
+-- the idempotency key for incoming events).
+-- ----------------------------------------------------------------------------
+CREATE TABLE inbox_events (
+    event_id    text PRIMARY KEY,
+    tenant_id   uuid NOT NULL,
+    received_at timestamptz NOT NULL DEFAULT now(),
+    processed_at timestamptz,
+    status      text NOT NULL
+);
+COMMENT ON TABLE inbox_events IS 'Events received from other services, each processed once.';
+
+CREATE INDEX idx_inbox_events_tenant ON inbox_events (tenant_id);
+CREATE INDEX idx_inbox_events_status ON inbox_events (status);

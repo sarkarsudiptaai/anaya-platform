@@ -1,0 +1,259 @@
+-- ============================================================
+-- Anaya Platform — Backend Framework
+-- Service: Inventory (06)
+-- Module: Inventory / Stock Ledger & Availability
+-- Database: anaya_inventory (PostgreSQL 16)
+-- Sources: D2/D3 module & process matrices, D5 data model,
+--          R1 re-baseline, R3 allocate/sell/fulfil (ATP rules
+--          ATP-01–ATP-16, offline sync OFF-01–OFF-10),
+--          M01 freeze draft (retail masters)
+-- Ginesys: Unknown — to verify
+-- Notes:
+--   * One database per service. No foreign keys across services;
+--     cross-service references are plain uuid columns (see comments).
+--   * Quantities = numeric(18,4). This service holds quantities
+--     ONLY — never money columns (see inventory_ledger).
+--   * Every table is tenant-scoped (tenant_id).
+--   * DDL only — no seed data in this file.
+-- ============================================================
+
+CREATE SCHEMA IF NOT EXISTS inventory;
+SET search_path TO inventory;
+
+-- ------------------------------------------------------------
+-- batches
+-- ------------------------------------------------------------
+CREATE TABLE batches (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    sku_id uuid NOT NULL, -- references catalog.skus, no FK across services
+    batch_code text NOT NULL,
+    manufacturing_date date,
+    expiry_date date,
+    status text NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'EXPIRED', 'RECALLED', 'DISPOSED')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid,
+    updated_by uuid,
+    version integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, sku_id, batch_code)
+);
+COMMENT ON TABLE batches IS 'Product batches for traceability, with manufacturing and expiry dates where the product needs them.';
+CREATE INDEX idx_batches_tenant_id ON batches (tenant_id);
+CREATE INDEX idx_batches_sku_id ON batches (sku_id);
+CREATE INDEX idx_batches_status ON batches (tenant_id, status);
+
+-- ------------------------------------------------------------
+-- inventory_ledger (append-only)
+-- ------------------------------------------------------------
+CREATE TABLE inventory_ledger (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    sku_id uuid NOT NULL, -- references catalog.skus, no FK across services
+    store_id uuid NOT NULL, -- references identity.stores, no FK across services
+    document_type text NOT NULL,
+    document_id uuid NOT NULL,
+    document_number text,
+    movement_type text NOT NULL CHECK (movement_type IN ('IN', 'OUT', 'TRANSFER_IN', 'TRANSFER_OUT', 'ADJUSTMENT')),
+    qty numeric(18,4) NOT NULL,
+    uom_id uuid, -- references catalog.uoms, no FK across services
+    batch_id uuid, -- references inventory.batches, no FK across services
+    idempotency_key text UNIQUE,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE inventory_ledger IS 'Append-only ledger of every stock movement. Quantities only, never money columns. Rows are never updated or deleted; a correction is a new reversing movement.';
+CREATE INDEX idx_inventory_ledger_tenant_id ON inventory_ledger (tenant_id);
+CREATE INDEX idx_inventory_ledger_sku_store ON inventory_ledger (sku_id, store_id);
+CREATE INDEX idx_inventory_ledger_document ON inventory_ledger (document_type, document_id);
+CREATE INDEX idx_inventory_ledger_batch_id ON inventory_ledger (batch_id);
+
+-- ------------------------------------------------------------
+-- stock_balances
+-- ------------------------------------------------------------
+CREATE TABLE stock_balances (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    sku_id uuid NOT NULL, -- references catalog.skus, no FK across services
+    store_id uuid NOT NULL, -- references identity.stores, no FK across services
+    physical_qty numeric(18,4) NOT NULL DEFAULT 0,
+    reserved_qty numeric(18,4) NOT NULL DEFAULT 0,
+    allocated_qty numeric(18,4) NOT NULL DEFAULT 0,
+    quarantined_qty numeric(18,4) NOT NULL DEFAULT 0,
+    available_qty numeric(18,4) GENERATED ALWAYS AS (physical_qty - reserved_qty - allocated_qty - quarantined_qty) STORED,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid,
+    updated_by uuid,
+    version integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, sku_id, store_id)
+);
+COMMENT ON TABLE stock_balances IS 'Current stock per product per store, projected from the ledger. Available stock is physical stock less reserved, allocated and quarantined stock.';
+CREATE INDEX idx_stock_balances_tenant_id ON stock_balances (tenant_id);
+CREATE INDEX idx_stock_balances_sku_id ON stock_balances (sku_id);
+
+-- ------------------------------------------------------------
+-- stock_reservations
+-- ------------------------------------------------------------
+CREATE TABLE stock_reservations (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    sku_id uuid NOT NULL, -- references catalog.skus, no FK across services
+    store_id uuid NOT NULL, -- references identity.stores, no FK across services
+    source_type text NOT NULL CHECK (source_type IN ('POS', 'B2B', 'OMS')),
+    source_id uuid NOT NULL,
+    qty numeric(18,4) NOT NULL,
+    status text NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'RELEASED', 'CONSUMED', 'EXPIRED')),
+    expires_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid,
+    updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE stock_reservations IS 'Stock held for a sale or order until it is completed or the hold runs out. First confirmed reservation wins.';
+CREATE INDEX idx_stock_reservations_tenant_id ON stock_reservations (tenant_id);
+CREATE INDEX idx_stock_reservations_sku_store ON stock_reservations (sku_id, store_id);
+CREATE INDEX idx_stock_reservations_source ON stock_reservations (source_type, source_id);
+CREATE INDEX idx_stock_reservations_status ON stock_reservations (tenant_id, status);
+
+-- ------------------------------------------------------------
+-- stock_allocations
+-- ------------------------------------------------------------
+CREATE TABLE stock_allocations (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    sku_id uuid NOT NULL, -- references catalog.skus, no FK across services
+    from_store_id uuid NOT NULL, -- references identity.stores, no FK across services
+    to_store_id uuid, -- references identity.stores, no FK across services
+    channel text,
+    qty numeric(18,4) NOT NULL,
+    status text NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'APPROVED', 'COMPLETED', 'CANCELLED')),
+    atp_rule_ref text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid,
+    updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE stock_allocations IS 'Stock allocated from one store or warehouse to another store or sales channel, checked against available stock.';
+CREATE INDEX idx_stock_allocations_tenant_id ON stock_allocations (tenant_id);
+CREATE INDEX idx_stock_allocations_sku_id ON stock_allocations (sku_id);
+CREATE INDEX idx_stock_allocations_status ON stock_allocations (tenant_id, status);
+
+-- ------------------------------------------------------------
+-- stock_adjustments
+-- ------------------------------------------------------------
+CREATE TABLE stock_adjustments (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    sku_id uuid NOT NULL, -- references catalog.skus, no FK across services
+    store_id uuid NOT NULL, -- references identity.stores, no FK across services
+    qty_delta numeric(18,4) NOT NULL,
+    reason_code text NOT NULL,
+    status text NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'POSTED', 'REJECTED')),
+    approved_by uuid,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid,
+    updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE stock_adjustments IS 'Manual stock corrections. Adjustments need approval and post to the ledger, they never edit past ledger rows.';
+CREATE INDEX idx_stock_adjustments_tenant_id ON stock_adjustments (tenant_id);
+CREATE INDEX idx_stock_adjustments_sku_store ON stock_adjustments (sku_id, store_id);
+CREATE INDEX idx_stock_adjustments_status ON stock_adjustments (tenant_id, status);
+
+-- ------------------------------------------------------------
+-- cycle_counts
+-- ------------------------------------------------------------
+CREATE TABLE cycle_counts (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    store_id uuid NOT NULL, -- references identity.stores, no FK across services
+    count_date date NOT NULL,
+    status text NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'IN_PROGRESS', 'COMPLETED', 'POSTED')),
+    counted_by uuid,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid,
+    updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE cycle_counts IS 'Planned physical stock counts for a store on a date.';
+CREATE INDEX idx_cycle_counts_tenant_id ON cycle_counts (tenant_id);
+CREATE INDEX idx_cycle_counts_store_id ON cycle_counts (store_id);
+CREATE INDEX idx_cycle_counts_status ON cycle_counts (tenant_id, status);
+
+-- ------------------------------------------------------------
+-- cycle_count_lines
+-- ------------------------------------------------------------
+CREATE TABLE cycle_count_lines (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    cycle_count_id uuid NOT NULL REFERENCES cycle_counts (id),
+    sku_id uuid NOT NULL, -- references catalog.skus, no FK across services
+    system_qty numeric(18,4) NOT NULL,
+    counted_qty numeric(18,4) NOT NULL,
+    variance_qty numeric(18,4) GENERATED ALWAYS AS (counted_qty - system_qty) STORED,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid,
+    updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE cycle_count_lines IS 'One line per product in a physical stock count, comparing counted stock with system stock.';
+CREATE INDEX idx_cycle_count_lines_tenant_id ON cycle_count_lines (tenant_id);
+CREATE INDEX idx_cycle_count_lines_cycle_count_id ON cycle_count_lines (cycle_count_id);
+CREATE INDEX idx_cycle_count_lines_sku_id ON cycle_count_lines (sku_id);
+
+-- ------------------------------------------------------------
+-- reason_codes
+-- ------------------------------------------------------------
+CREATE TABLE reason_codes (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    code text NOT NULL,
+    category text NOT NULL CHECK (category IN ('RETURN', 'ADJUSTMENT', 'SCRAP', 'DAMAGE')),
+    description text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid,
+    updated_by uuid,
+    version integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, code)
+);
+COMMENT ON TABLE reason_codes IS 'Reason codes used on returns, adjustments, scrap and damage so every stock change has a stated reason.';
+CREATE INDEX idx_reason_codes_tenant_id ON reason_codes (tenant_id);
+CREATE INDEX idx_reason_codes_category ON reason_codes (tenant_id, category);
+
+-- ------------------------------------------------------------
+-- outbox_events (transactional outbox for reliable event publishing)
+-- ------------------------------------------------------------
+CREATE TABLE outbox_events (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    aggregate_type text NOT NULL,
+    aggregate_id uuid NOT NULL,
+    event_type text NOT NULL,
+    payload jsonb NOT NULL,
+    occurred_at timestamptz NOT NULL DEFAULT now(),
+    published_at timestamptz,
+    status text NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'PUBLISHED', 'FAILED'))
+);
+COMMENT ON TABLE outbox_events IS 'Outbox for reliable events. A relay publishes pending rows to the event bus.';
+CREATE INDEX idx_outbox_events_tenant_id ON outbox_events (tenant_id);
+CREATE INDEX idx_outbox_events_status ON outbox_events (tenant_id, status, occurred_at);
+
+-- ------------------------------------------------------------
+-- inbox_events (inbox for idempotent event consumption)
+-- ------------------------------------------------------------
+CREATE TABLE inbox_events (
+    event_id text PRIMARY KEY,
+    tenant_id uuid NOT NULL,
+    received_at timestamptz NOT NULL DEFAULT now(),
+    processed_at timestamptz,
+    status text NOT NULL DEFAULT 'RECEIVED' CHECK (status IN ('RECEIVED', 'PROCESSED', 'FAILED'))
+);
+COMMENT ON TABLE inbox_events IS 'Inbox of events received from other services. An event id is processed only once.';
+CREATE INDEX idx_inbox_events_tenant_id ON inbox_events (tenant_id);
+CREATE INDEX idx_inbox_events_status ON inbox_events (tenant_id, status);
