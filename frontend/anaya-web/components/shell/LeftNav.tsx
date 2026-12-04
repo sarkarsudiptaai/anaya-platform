@@ -34,6 +34,13 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    heading: "Till",
+    items: [
+      { label: "Sell at POS", href: "/app/pos/sell" },
+      { label: "Handle a return", href: "/app/pos/return" },
+    ],
+  },
+  {
     heading: "Data & Insight",
     items: [
       { label: "Master data", href: "#", placeholder: true },

@@ -14,8 +14,8 @@ machine with the stack up.
 
 Pass = all of 1–5 below:
 
-1. `npm install` then `npm run build` → 0 errors, 17/17 pages generated.
-2. `npm run lint` → clean. `npm test` (`vitest run`) → 11/11 pass.
+1. `npm install` then `npm run build` → 0 errors, 19/19 pages generated.
+2. `npm run lint` → clean. `npm test` (`vitest run`) → 43/43 pass (5 files).
 3. `npm run dev`, every route answers (Step 3 table) with the demo badge on
    the dashboards while the backend is down.
 4. With the stack up (`docker compose up -d` in anaya-service-template):
@@ -30,9 +30,9 @@ Pass = all of 1–5 below:
 ```bash
 cd frontend/anaya-web
 npm install
-npm run build   # expect: Compiled successfully, 17/17 pages, 0 errors
+npm run build   # expect: Compiled successfully, 19/19 pages, 0 errors
 npm run lint    # expect: clean
-npm test        # expect: 2 files, 11 tests, all pass
+npm test        # expect: 5 files, 43 tests, all pass
 ```
 
 Route table from the build (verified):
@@ -45,6 +45,8 @@ Route table from the build (verified):
 | `/auth/callback` | Dynamic (Keycloak code exchange) |
 | `/app` | Redirects to `/app/dashboard/owner` |
 | `/app/dashboard/owner`, `/manager`, `/cashier`, `/stockkeeper` | Partial prerender (shell static, figures stream in) |
+| `/app/pos/sell` | Partial prerender — Sell at POS (day step 2) |
+| `/app/pos/return` | Partial prerender — Handle a return (day step 3) |
 
 ## Step 2 — Run it (no backend needed)
 
@@ -118,6 +120,43 @@ With the stack up and signed in as Owner:
 3. Stock Keeper dashboard: Colgate / Toor Dal / Amul Milk balances come
    from the live Inventory stock-balances endpoint.
 
+## POS day steps 2–3 — Sell + Handle a return (proven here, 2026-12-04, backend down)
+
+**Sell (`/app/pos/sell`):** session gate with an inline open-day form (Till 1,
+opening cash default ₹5,000 — no separate open-day page), product search by
+name, lines with the price read from Pricing at sale time, derived totals
+(tax formula implemented, rate 0 in v1), Cash/UPI/Card, complete + receipt,
+void with a different approver, bills-today list. Typed client
+`lib/pos-api.ts` (19 tests with `lib/pos-totals.test.ts`).
+
+**Handle a return (`/app/pos/return`):** find the bill by invoice number,
+create the return with its lines in one call, inspect per line
+(RESTOCK/REFURBISH/DISPOSE), then exactly one outcome — restock, refund
+(create → approve → process), exchange, or dispose — with the backend
+guards shown in plain words. Typed client `lib/returns-api.ts` (13 tests).
+
+Verified here: build 0 errors 19/19 pages; lint clean; tests 43/43; dev
+smoke — both routes 307 without a cookie and 200 with one, each showing the
+demo badge and its session/bill-lookup step. Live proof (with the stack up)
+is the same as Steps 4–5: sign in, open a day, sell a real bill, then return
+against it.
+
+**Missing in v1 — deliberately left out, not hidden:**
+- Tax rate is 0 (no per-SKU rate lookup exists yet; GST wiring is a later step).
+- No customer linking — sales are walk-in; Meera Joshi's loyalty needs a
+  customer picker on the till.
+- VOUCHER and CREDIT payment methods are not on the till (Cash/UPI/Card only).
+- No barcode scan — search by name only; "scan" in the journey wording is
+  not implemented.
+- No true offline mode — no sale queueing + sync + conflict resolution in
+  the app; the demo fallback is not offline. The backend queue exists.
+- Store/till are fixed placeholder Guids — no shops/tills master screen yet.
+- Payments stay AUTHORISED; no capture step. Receipt shows on screen;
+  no print.
+- Exchange records the price difference as entered (no SKU price lookup);
+  refund cap uses the caller-declared ReturnedValue, defaulted to the value
+  of the goods coming back at the prices charged on the bill.
+
 ## What is demo / placeholder in v1 (not hidden)
 
 - **Demo fallback:** when any live call fails, the dashboards render the
@@ -178,9 +217,8 @@ With the stack up and signed in as Owner:
 
 ## After this passes
 
-The next frontend step is the working screens behind the dashboards, in the
-order the business needs them — the POS day flow first (open day → sell →
-close day), then Catalog masters, then the remaining 182-screen inventory
-one module at a time. Each screen follows this foundation's pattern: server
-component, typed client in `lib/api.ts`, live-first with the labelled demo
-fallback.
+The next frontend steps are the remaining POS day screens in day order —
+close the day (step 6), then receive stock and check stock (steps 4–5) —
+then Catalog masters, then the remaining 182-screen inventory one module at
+a time. Each screen follows this foundation's pattern: server component,
+typed client, live-first with the labelled demo fallback.

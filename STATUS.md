@@ -91,16 +91,23 @@ Library, not in this zip — open them from the app. The 182-screen
 inventory, the M01 freeze draft, the 25-slide deck and the PlantUML
 diagrams are separate deliverables, not in this zip.
 
-**anaya-web (NEW 2026-12-04) — the real web app, foundation built and
-verified here:** Next.js 16.5.0 + React 19 + TypeScript, port 3000.
-`npm run build` 0 errors (17/17 pages), `npm run lint` clean, `npm test`
-11/11 pass, dev-server smoke green (entry pages 200, `/app/*` 307 →
+**anaya-web (2026-12-04) — the real web app, foundation + POS day steps 2–3
+built and verified here:** Next.js 16.5.0 + React 19 + TypeScript, port 3000.
+`npm run build` 0 errors (19/19 pages), `npm run lint` clean, `npm test`
+43/43 pass, dev-server smoke green (entry pages 200, `/app/*` 307 →
 `/login` without a token, all four dashboards 200 with the demo badge
-while the backend is down). Real Keycloak sign-in (realm `anaya`, client
-`anaya-web`, callback `/auth/callback`) and a typed API client to the
-Gateway — live when the stack is up, labelled demo figures when it is
-not. Not yet proven live here (no backend runs in this sandbox) — the
-live proof is `FRONTEND_EXIT_CHECK.md` Steps 4–5, on your machine.
+while the backend is down; `/app/pos/sell` and `/app/pos/return` 200 with
+the badge, session gate + bill lookup in the HTML). Real Keycloak sign-in
+(realm `anaya`, client `anaya-web`, callback `/auth/callback`) and a typed
+API client to the Gateway — live when the stack is up, labelled demo figures
+when it is not. Sell at POS (day step 2: session gate, search, lines, live
+pricing, Cash/UPI/Card, receipt, void) and Handle a return (day step 3:
+find bill, receive, inspect, one outcome — restock/refund/exchange/dispose)
+are built; known v1 gaps are listed in `FRONTEND_EXIT_CHECK.md` (tax rate 0,
+no customer linking, no VOUCHER/CREDIT, no barcode scan, no offline
+queue/sync, placeholder store/till ids, payments stay AUTHORISED). Not yet
+proven live here (no backend runs in this sandbox) — the live proof is
+`FRONTEND_EXIT_CHECK.md` Steps 4–5, on your machine.
 
 ## Decisions still open (yours)
 
