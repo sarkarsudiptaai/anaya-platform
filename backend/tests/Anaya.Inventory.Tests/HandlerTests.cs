@@ -1,0 +1,1988 @@
+using System.Linq.Expressions;
+using Anaya.Inventory.Application;
+using Anaya.Inventory.Application.Commands.Adjustments;
+using Anaya.Inventory.Application.Commands.Allocations;
+using Anaya.Inventory.Application.Commands.Batches;
+using Anaya.Inventory.Application.Commands.CycleCounts;
+using Anaya.Inventory.Application.Commands.ReasonCodes;
+using Anaya.Inventory.Application.Commands.Reservations;
+using Anaya.Inventory.Application.Commands.Stock;
+using Anaya.Inventory.Application.Consumers;
+using Anaya.Inventory.Application.Queries.Adjustments;
+using Anaya.Inventory.Application.Queries.Allocations;
+using Anaya.Inventory.Application.Queries.Balances;
+using Anaya.Inventory.Application.Queries.Batches;
+using Anaya.Inventory.Application.Queries.CycleCounts;
+using Anaya.Inventory.Application.Queries.Ledger;
+using Anaya.Inventory.Application.Queries.ReasonCodes;
+using Anaya.Inventory.Application.Queries.Reservations;
+using Anaya.Inventory.Application.Repositories;
+using Anaya.Inventory.Application.Services;
+using Anaya.Inventory.Domain;
+using Anaya.Shared.Contracts;
+using Anaya.Shared.Kernel;
+using FluentAssertions;
+using Xunit;
+
+namespace Anaya.Inventory.Tests;
+
+/// <summary>
+/// Handler tests for the Inventory service, against hand-written in-memory
+/// fake repositories — no Moq, no database. The ValidationBehavior pipeline
+/// is NOT exercised here (see ValidatorTests); these tests prove handler
+/// logic: ATP guards, wrong-state transitions, over-reservation and
+/// over-issue caps, idempotency replays, and that every outbox write
+/// forwards the entity's real id (the Catalog v1 Guid.Empty bug must not
+/// recur).
+///
+/// VERIFIED handler surface (read from Anaya.Inventory.Application on
+/// 2026-12-04 — commands wrap *Request records; handlers take aggregate
+/// repository interfaces, never DbSets; StockPostingService is the one place
+/// that writes stock):
+///   Commands (28): CreateBatch, UpdateBatchStatus, DeleteBatch;
+///     CreateReservation, ReleaseReservation, ConsumeReservation,
+///     ExpireReservations; CreateAllocation, ApproveAllocation,
+///     CompleteAllocation, CancelAllocation; CreateAdjustment,
+///     SubmitAdjustmentForApproval, ApproveAdjustment, RejectAdjustment,
+///     PostAdjustment; CreateCycleCount, StartCycleCount, AddCycleCountLine,
+///     CompleteCycleCount, PostCycleCount; CreateReasonCode,
+///     UpdateReasonCode, DeleteReasonCode; TransferStock, QuarantineStock,
+///     ReleaseQuarantine, DisposeQuarantinedStock.
+///   Queries (18): GetBatchById, ListBatches; GetLedgerEntryById,
+///     ListLedgerEntries; GetStockBalance, GetAvailableToPromise,
+///     ListStockBalances; GetReservationById, ListReservations;
+///     GetAllocationById, ListAllocations; GetAdjustmentById,
+///     ListAdjustments; GetCycleCountById, ListCycleCounts,
+///     ListCycleCountLines; GetReasonCodeById, ListReasonCodes.
+///   Consumers (3): ProcurementGoodsReceived, ProductionReceiptPosted,
+///     ProductionRawMaterialIssued — idempotent via IInboxStore; tenant and
+///     store both come from the event (Production puts the work order's
+///     store on its events — store_id on work_orders, added 2026-12-04,
+///     which closed the store gap the D+A agent had flagged).
+///   Outbox events (8, Shared.Contracts): InventoryStockReceived (per GRN
+///     line / production receipt, aggregate "InventoryLedger"),
+///     InventoryStockAdjusted (adjustment post + cycle-count post,
+///     aggregate "StockAdjustment" / "CycleCount"),
+///     InventoryReservationCreated / Released / Consumed (aggregate
+///     "StockReservation"), InventoryTransferCompleted (transfer + allocation
+///     completion, aggregate "StockBalance" / "StockAllocation"),
+///     InventoryStockQuarantined / InventoryQuarantineReleased (aggregate
+///     "StockBalance"). Batch, reason-code and allocation creates are silent.
+///   Two in-memory-only caveats, both documented where they bite:
+///   (a) StockBalance.AvailableQty and CycleCountLine.VarianceQty are
+///     database-generated columns — in memory they stay 0. Tests assert
+///     balance.Available() / computed variance instead; the columns
+///     themselves are proven by the database-gated tests.
+///   (b) Handlers mutate entities in memory before a failure return, and
+///     the fake unit of work has no transaction to roll that back — so a
+///     test must NOT assert an entity's status after a failed handler call.
+///     It asserts the failure result and that no rows were written instead.
+/// </summary>
+public sealed class HandlerTests
+{
+    private static readonly DateOnly Today = DateOnly.FromDateTime(DateTime.UtcNow);
+
+    // ------------------------------------------------------------------
+    // Batches.
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task CreateBatch_Succeeds_NoOutboxEvent()
+    {
+        var world = new World();
+        var skuId = Guid.NewGuid();
+
+        var result = await world.CreateBatchHandler().Handle(
+            new CreateBatchCommand(new CreateBatchRequest(skuId, "B-001", null, null)),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.SkuId.Should().Be(skuId);
+        result.Value.BatchCode.Should().Be("B-001");
+        result.Value.Status.Should().Be(Batch.Active);
+        world.Outbox.Written.Should().BeEmpty();
+        world.Uow.SaveChangesCalls.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task CreateBatch_DuplicateCodeForSameSku_ReturnsConflict_DifferentSku_Succeeds()
+    {
+        var world = new World();
+        var skuId = Guid.NewGuid();
+        world.SeedBatch(skuId, "B-001");
+
+        var duplicate = await world.CreateBatchHandler().Handle(
+            new CreateBatchCommand(new CreateBatchRequest(skuId, "B-001", null, null)),
+            CancellationToken.None);
+        duplicate.IsFailure.Should().BeTrue();
+        duplicate.Error!.Code.Should().Be("conflict");
+
+        var otherSku = await world.CreateBatchHandler().Handle(
+            new CreateBatchCommand(new CreateBatchRequest(Guid.NewGuid(), "B-001", null, null)),
+            CancellationToken.None);
+        otherSku.IsSuccess.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task UpdateBatchStatus_ToExpired_Succeeds()
+    {
+        var world = new World();
+        var batch = world.SeedBatch(Guid.NewGuid(), "B-001");
+
+        var result = await world.UpdateBatchStatusHandler().Handle(
+            new UpdateBatchStatusCommand(batch.Id, new UpdateBatchStatusRequest(Batch.Expired)),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Status.Should().Be(Batch.Expired);
+    }
+
+    [Fact]
+    public async Task UpdateBatchStatus_UnknownBatch_ReturnsNotFound_AndTerminalBatch_ReturnsValidation()
+    {
+        var world = new World();
+
+        var unknown = await world.UpdateBatchStatusHandler().Handle(
+            new UpdateBatchStatusCommand(Guid.NewGuid(), new UpdateBatchStatusRequest(Batch.Expired)),
+            CancellationToken.None);
+        unknown.IsFailure.Should().BeTrue();
+        unknown.Error!.Code.Should().Be("not_found");
+
+        var batch = world.SeedBatch(Guid.NewGuid(), "B-001");
+        batch.MarkStatus(Batch.Recalled).IsSuccess.Should().BeTrue();
+        var terminal = await world.UpdateBatchStatusHandler().Handle(
+            new UpdateBatchStatusCommand(batch.Id, new UpdateBatchStatusRequest(Batch.Expired)),
+            CancellationToken.None);
+        terminal.IsFailure.Should().BeTrue();
+        terminal.Error!.Code.Should().Be("validation");
+    }
+
+    [Fact]
+    public async Task DeleteBatch_Unused_Succeeds_Used_ReturnsConflict()
+    {
+        var world = new World();
+        var skuId = Guid.NewGuid();
+        var free = world.SeedBatch(skuId, "B-FREE");
+        var used = world.SeedBatch(skuId, "B-USED");
+        world.SeedLedgerRow(skuId, Guid.NewGuid(), "GRN", Guid.NewGuid(), null,
+            InventoryLedger.In, 5m, used.Id);
+
+        var deleted = await world.DeleteBatchHandler().Handle(
+            new DeleteBatchCommand(free.Id), CancellationToken.None);
+        deleted.IsSuccess.Should().BeTrue();
+        world.Db.Batches.Should().NotContain(b => b.Id == free.Id);
+
+        var blocked = await world.DeleteBatchHandler().Handle(
+            new DeleteBatchCommand(used.Id), CancellationToken.None);
+        blocked.IsFailure.Should().BeTrue();
+        blocked.Error!.Code.Should().Be("conflict");
+
+        var unknown = await world.DeleteBatchHandler().Handle(
+            new DeleteBatchCommand(Guid.NewGuid()), CancellationToken.None);
+        unknown.IsFailure.Should().BeTrue();
+        unknown.Error!.Code.Should().Be("not_found");
+    }
+
+    // ------------------------------------------------------------------
+    // Reservations.
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task CreateReservation_Succeeds_ReservesStock_AndOutboxCarriesReservationId()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(28m);
+        var sourceId = Guid.NewGuid();
+
+        var result = await world.CreateReservationHandler().Handle(
+            new CreateReservationCommand(new CreateReservationRequest(skuId, storeId,
+                StockReservation.Pos, sourceId, 5m, null)),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Status.Should().Be(StockReservation.Active);
+        world.Balance(skuId, storeId).ReservedQty.Should().Be(5m);
+        world.Balance(skuId, storeId).Available().Should().Be(23m);
+
+        world.Outbox.Written.Should().ContainSingle();
+        var (aggregateType, aggregateId, eventType, payload) = world.Outbox.Written[0];
+        aggregateType.Should().Be("StockReservation");
+        aggregateId.Should().Be(result.Value.Id);
+        eventType.Should().Be(nameof(InventoryReservationCreated));
+        ((InventoryReservationCreated)payload).ReservationId.Should().Be(result.Value.Id);
+        ((InventoryReservationCreated)payload).Qty.Should().Be(5m);
+    }
+
+    [Fact]
+    public async Task CreateReservation_OverAvailable_ReturnsValidation_NoRowWritten()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m);
+
+        var result = await world.CreateReservationHandler().Handle(
+            new CreateReservationCommand(new CreateReservationRequest(skuId, storeId,
+                StockReservation.Pos, Guid.NewGuid(), 11m, null)),
+            CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("validation");
+        world.Db.Reservations.Should().BeEmpty();
+        world.Outbox.Written.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ReleaseReservation_Succeeds_LiftsHold_AndEmitsReleased()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m);
+        var reservation = await world.SeedReservationAsync(skuId, storeId, 4m);
+
+        var result = await world.ReleaseReservationHandler().Handle(
+            new ReleaseReservationCommand(reservation.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Status.Should().Be(StockReservation.Released);
+        world.Balance(skuId, storeId).ReservedQty.Should().Be(0m);
+        world.Balance(skuId, storeId).Available().Should().Be(10m);
+        world.Outbox.Written.Should().ContainSingle();
+        world.Outbox.Written[0].EventType.Should().Be(nameof(InventoryReservationReleased));
+    }
+
+    [Fact]
+    public async Task ReleaseReservation_Unknown_ReturnsNotFound_AndReleasedTwice_ReturnsValidation()
+    {
+        var world = new World();
+
+        var unknown = await world.ReleaseReservationHandler().Handle(
+            new ReleaseReservationCommand(Guid.NewGuid()), CancellationToken.None);
+        unknown.IsFailure.Should().BeTrue();
+        unknown.Error!.Code.Should().Be("not_found");
+
+        var (skuId, storeId) = world.SeedStock(10m);
+        var reservation = await world.SeedReservationAsync(skuId, storeId, 2m);
+        await world.ReleaseReservationHandler().Handle(
+            new ReleaseReservationCommand(reservation.Id), CancellationToken.None);
+        var twice = await world.ReleaseReservationHandler().Handle(
+            new ReleaseReservationCommand(reservation.Id), CancellationToken.None);
+        twice.IsFailure.Should().BeTrue();
+        twice.Error!.Code.Should().Be("validation");
+    }
+
+    [Fact]
+    public async Task ConsumeReservation_Succeeds_WritesOutLedgerRow_AndEmitsConsumed()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m);
+        var sourceId = Guid.NewGuid();
+        var reservation = await world.SeedReservationAsync(skuId, storeId, 4m,
+            StockReservation.Pos, sourceId);
+
+        var result = await world.ConsumeReservationHandler().Handle(
+            new ConsumeReservationCommand(reservation.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Status.Should().Be(StockReservation.Consumed);
+        var balance = world.Balance(skuId, storeId);
+        balance.ReservedQty.Should().Be(0m);
+        balance.PhysicalQty.Should().Be(6m);
+
+        var row = world.Db.Ledger.Should().ContainSingle(
+            l => l.MovementType == InventoryLedger.Out).Subject;
+        row.DocumentType.Should().Be(StockReservation.Pos);
+        row.DocumentId.Should().Be(sourceId);
+        row.Qty.Should().Be(4m);
+
+        world.Outbox.Written.Should().ContainSingle(
+            w => w.EventType == nameof(InventoryReservationConsumed));
+        world.Outbox.Written.Should().HaveCount(2); // created + consumed
+    }
+
+    [Fact]
+    public async Task ConsumeReservation_Unknown_ReturnsNotFound_AndConsumedTwice_ReturnsValidation()
+    {
+        var world = new World();
+
+        var unknown = await world.ConsumeReservationHandler().Handle(
+            new ConsumeReservationCommand(Guid.NewGuid()), CancellationToken.None);
+        unknown.IsFailure.Should().BeTrue();
+        unknown.Error!.Code.Should().Be("not_found");
+
+        var (skuId, storeId) = world.SeedStock(10m);
+        var reservation = await world.SeedReservationAsync(skuId, storeId, 2m);
+        await world.ConsumeReservationHandler().Handle(
+            new ConsumeReservationCommand(reservation.Id), CancellationToken.None);
+        var twice = await world.ConsumeReservationHandler().Handle(
+            new ConsumeReservationCommand(reservation.Id), CancellationToken.None);
+        twice.IsFailure.Should().BeTrue();
+        twice.Error!.Code.Should().Be("validation");
+    }
+
+    [Fact]
+    public async Task ConsumeReservation_NoBalance_ReturnsNotFound()
+    {
+        // A reservation seeded directly (no balance row) — the handler cannot
+        // lift a hold that has no balance behind it.
+        var world = new World();
+        var reservation = StockReservation.Create(Guid.NewGuid(), Guid.NewGuid(),
+            StockReservation.Pos, Guid.NewGuid(), 2m, null).Value!;
+        world.Db.Reservations.Add(reservation);
+
+        var result = await world.ConsumeReservationHandler().Handle(
+            new ConsumeReservationCommand(reservation.Id), CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("not_found");
+    }
+
+    [Fact]
+    public async Task ExpireReservations_ExpiresDue_ReleasesHold_ReturnsCount()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m);
+        var due = await world.SeedReservationAsync(skuId, storeId, 3m);
+        world.SetReservationExpiry(due, DateTimeOffset.UtcNow.AddMinutes(-5));
+        var live = await world.SeedReservationAsync(skuId, storeId, 2m,
+            StockReservation.Pos, Guid.NewGuid(), DateTimeOffset.UtcNow.AddHours(2));
+
+        var result = await world.ExpireReservationsHandler().Handle(
+            new ExpireReservationsCommand(), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Should().Be(1);
+        due.Status.Should().Be(StockReservation.Expired);
+        live.Status.Should().Be(StockReservation.Active);
+        world.Balance(skuId, storeId).ReservedQty.Should().Be(2m);
+        world.Outbox.Written.Should().ContainSingle(
+            w => w.EventType == nameof(InventoryReservationReleased));
+        world.Uow.SaveChangesCalls.Should().BeGreaterThan(0);
+    }
+
+    [Fact]
+    public async Task ExpireReservations_NoneDue_ReturnsZero_AndDoesNotSave()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m);
+        await world.SeedReservationAsync(skuId, storeId, 2m,
+            StockReservation.Pos, Guid.NewGuid(), DateTimeOffset.UtcNow.AddHours(2));
+        var savesBefore = world.Uow.SaveChangesCalls;
+
+        var result = await world.ExpireReservationsHandler().Handle(
+            new ExpireReservationsCommand(), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Should().Be(0);
+        world.Outbox.Written.Should().BeEmpty();
+        world.Uow.SaveChangesCalls.Should().Be(savesBefore);
+    }
+
+    // ------------------------------------------------------------------
+    // Allocations.
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task CreateAllocation_Succeeds_Draft_NoHold_NoEvent()
+    {
+        var world = new World();
+        var (skuId, fromStore) = world.SeedStock(10m);
+        var toStore = Guid.NewGuid();
+
+        var result = await world.CreateAllocationHandler().Handle(
+            new CreateAllocationCommand(new CreateAllocationRequest(skuId, fromStore,
+                toStore, "B2B", 4m, "ATP-04")),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Status.Should().Be(StockAllocation.Draft);
+        world.Balance(skuId, fromStore).AllocatedQty.Should().Be(0m);
+        world.Balance(skuId, fromStore).Available().Should().Be(10m);
+        world.Outbox.Written.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task CreateAllocation_OverAvailable_ReturnsValidation_AndSameStore_ReturnsValidation()
+    {
+        var world = new World();
+        var (skuId, fromStore) = world.SeedStock(10m);
+
+        var over = await world.CreateAllocationHandler().Handle(
+            new CreateAllocationCommand(new CreateAllocationRequest(skuId, fromStore,
+                Guid.NewGuid(), null, 11m, null)),
+            CancellationToken.None);
+        over.IsFailure.Should().BeTrue();
+        over.Error!.Code.Should().Be("validation");
+        world.Db.Allocations.Should().BeEmpty();
+
+        var sameStore = await world.CreateAllocationHandler().Handle(
+            new CreateAllocationCommand(new CreateAllocationRequest(skuId, fromStore,
+                fromStore, null, 1m, null)),
+            CancellationToken.None);
+        sameStore.IsFailure.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ApproveAllocation_CommitsHold()
+    {
+        var world = new World();
+        var (skuId, fromStore) = world.SeedStock(10m);
+        var allocation = await world.SeedAllocationAsync(skuId, fromStore, Guid.NewGuid(), 4m);
+
+        var result = await world.ApproveAllocationHandler().Handle(
+            new ApproveAllocationCommand(allocation.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Status.Should().Be(StockAllocation.Approved);
+        world.Balance(skuId, fromStore).AllocatedQty.Should().Be(4m);
+        world.Balance(skuId, fromStore).Available().Should().Be(6m);
+
+        var twice = await world.ApproveAllocationHandler().Handle(
+            new ApproveAllocationCommand(allocation.Id), CancellationToken.None);
+        twice.IsFailure.Should().BeTrue();
+        twice.Error!.Code.Should().Be("validation");
+    }
+
+    [Fact]
+    public async Task CompleteAllocation_MovesStock_EmitsTransferCompleted()
+    {
+        var world = new World();
+        var (skuId, fromStore) = world.SeedStock(10m);
+        var toStore = Guid.NewGuid();
+        var allocation = await world.SeedApprovedAllocationAsync(skuId, fromStore, toStore, 4m);
+
+        var result = await world.CompleteAllocationHandler().Handle(
+            new CompleteAllocationCommand(allocation.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Status.Should().Be(StockAllocation.Completed);
+        world.Balance(skuId, fromStore).AllocatedQty.Should().Be(0m);
+        world.Balance(skuId, fromStore).PhysicalQty.Should().Be(6m);
+        world.Balance(skuId, toStore).PhysicalQty.Should().Be(4m);
+
+        world.Db.Ledger.Should().ContainSingle(l => l.MovementType == InventoryLedger.TransferOut);
+        world.Db.Ledger.Should().ContainSingle(l => l.MovementType == InventoryLedger.TransferIn);
+
+        world.Outbox.Written.Should().ContainSingle();
+        var (aggregateType, aggregateId, eventType, payload) = world.Outbox.Written[0];
+        aggregateType.Should().Be("StockAllocation");
+        aggregateId.Should().Be(allocation.Id);
+        eventType.Should().Be(nameof(InventoryTransferCompleted));
+        ((InventoryTransferCompleted)payload).Qty.Should().Be(4m);
+        ((InventoryTransferCompleted)payload).ToStoreId.Should().Be(toStore);
+    }
+
+    [Fact]
+    public async Task CompleteAllocation_ChannelEarmark_ReturnsValidation_AndDraft_ReturnsValidation()
+    {
+        var world = new World();
+        var (skuId, fromStore) = world.SeedStock(10m);
+        var earmark = await world.SeedApprovedAllocationAsync(skuId, fromStore, null, 2m);
+
+        var earmarkResult = await world.CompleteAllocationHandler().Handle(
+            new CompleteAllocationCommand(earmark.Id), CancellationToken.None);
+        earmarkResult.IsFailure.Should().BeTrue();
+        earmarkResult.Error!.Code.Should().Be("validation");
+
+        var draft = await world.SeedAllocationAsync(skuId, fromStore, Guid.NewGuid(), 2m);
+        var draftResult = await world.CompleteAllocationHandler().Handle(
+            new CompleteAllocationCommand(draft.Id), CancellationToken.None);
+        draftResult.IsFailure.Should().BeTrue();
+        draftResult.Error!.Code.Should().Be("validation");
+    }
+
+    [Fact]
+    public async Task CancelAllocation_FromDraft_NoHoldReleased_AndFromApproved_ReleasesHold()
+    {
+        var world = new World();
+        var (skuId, fromStore) = world.SeedStock(10m);
+
+        var draft = await world.SeedAllocationAsync(skuId, fromStore, Guid.NewGuid(), 2m);
+        var cancelledDraft = await world.CancelAllocationHandler().Handle(
+            new CancelAllocationCommand(draft.Id), CancellationToken.None);
+        cancelledDraft.IsSuccess.Should().BeTrue();
+        cancelledDraft.Value!.Status.Should().Be(StockAllocation.Cancelled);
+        world.Balance(skuId, fromStore).AllocatedQty.Should().Be(0m);
+
+        var approved = await world.SeedApprovedAllocationAsync(skuId, fromStore, Guid.NewGuid(), 3m);
+        world.Balance(skuId, fromStore).AllocatedQty.Should().Be(3m);
+        var cancelledApproved = await world.CancelAllocationHandler().Handle(
+            new CancelAllocationCommand(approved.Id), CancellationToken.None);
+        cancelledApproved.IsSuccess.Should().BeTrue();
+        world.Balance(skuId, fromStore).AllocatedQty.Should().Be(0m);
+
+        var again = await world.CancelAllocationHandler().Handle(
+            new CancelAllocationCommand(approved.Id), CancellationToken.None);
+        again.IsFailure.Should().BeTrue();
+        again.Error!.Code.Should().Be("validation");
+    }
+
+    // ------------------------------------------------------------------
+    // Stock: transfer and quarantine.
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task TransferStock_Succeeds_TwoLedgerRows_AndEmitsTransferCompleted()
+    {
+        var world = new World();
+        var (skuId, fromStore) = world.SeedStock(10m);
+        var toStore = Guid.NewGuid();
+
+        var result = await world.TransferStockHandler().Handle(
+            new TransferStockCommand(new TransferStockRequest(fromStore, toStore, skuId, 4m, null, null)),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Qty.Should().Be(4m);
+        result.Value.FromStoreId.Should().Be(fromStore);
+        result.Value.ToStoreId.Should().Be(toStore);
+        world.Balance(skuId, fromStore).PhysicalQty.Should().Be(6m);
+        world.Balance(skuId, toStore).PhysicalQty.Should().Be(4m);
+
+        var outRow = world.Db.Ledger.Should().ContainSingle(
+            l => l.MovementType == InventoryLedger.TransferOut).Subject;
+        var inRow = world.Db.Ledger.Should().ContainSingle(
+            l => l.MovementType == InventoryLedger.TransferIn).Subject;
+        outRow.DocumentId.Should().Be(inRow.DocumentId);
+        result.Value.OutLedgerId.Should().Be(outRow.Id);
+        result.Value.InLedgerId.Should().Be(inRow.Id);
+
+        world.Outbox.Written.Should().ContainSingle();
+        world.Outbox.Written[0].EventType.Should().Be(nameof(InventoryTransferCompleted));
+        world.Outbox.Written[0].AggregateType.Should().Be("StockBalance");
+    }
+
+    [Fact]
+    public async Task TransferStock_OverAvailable_ReturnsValidation_NothingSaved()
+    {
+        var world = new World();
+        var (skuId, fromStore) = world.SeedStock(10m);
+
+        var result = await world.TransferStockHandler().Handle(
+            new TransferStockCommand(new TransferStockRequest(fromStore, Guid.NewGuid(), skuId, 11m, null, null)),
+            CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("validation");
+        world.Db.Ledger.Should().BeEmpty();
+        world.Outbox.Written.Should().BeEmpty();
+        world.Balance(skuId, fromStore).PhysicalQty.Should().Be(10m);
+    }
+
+    [Fact]
+    public async Task TransferStock_IdempotencyKey_Replay_ReturnsOriginal_NoSecondMovement()
+    {
+        var world = new World();
+        var (skuId, fromStore) = world.SeedStock(10m);
+        var toStore = Guid.NewGuid();
+
+        var first = await world.TransferStockHandler().Handle(
+            new TransferStockCommand(new TransferStockRequest(fromStore, toStore, skuId, 4m, null, "key-1")),
+            CancellationToken.None);
+        first.IsSuccess.Should().BeTrue();
+
+        var replay = await world.TransferStockHandler().Handle(
+            new TransferStockCommand(new TransferStockRequest(fromStore, toStore, skuId, 4m, null, "key-1")),
+            CancellationToken.None);
+        replay.IsSuccess.Should().BeTrue();
+        replay.Value!.OutLedgerId.Should().Be(first.Value!.OutLedgerId);
+        replay.Value.InLedgerId.Should().Be(first.Value!.InLedgerId);
+
+        world.Db.Ledger.Should().HaveCount(2);
+        world.Balance(skuId, fromStore).PhysicalQty.Should().Be(6m);
+        world.Balance(skuId, toStore).PhysicalQty.Should().Be(4m);
+        world.Outbox.Written.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task QuarantineStock_Succeeds_NoLedgerRow_EmitsQuarantined()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m);
+        world.SeedReasonCode("RC-DMG-01", ReasonCode.Damage);
+
+        var result = await world.QuarantineStockHandler().Handle(
+            new QuarantineStockCommand(new QuarantineStockRequest(skuId, storeId, 2m, "RC-DMG-01", null)),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        world.Balance(skuId, storeId).QuarantinedQty.Should().Be(2m);
+        world.Balance(skuId, storeId).Available().Should().Be(8m);
+        world.Db.Ledger.Should().BeEmpty(); // a hold, not a movement
+        world.Outbox.Written.Should().ContainSingle();
+        world.Outbox.Written[0].EventType.Should().Be(nameof(InventoryStockQuarantined));
+    }
+
+    [Fact]
+    public async Task QuarantineStock_UnknownReasonCode_ReturnsValidation_AndOverAvailable_ReturnsValidation()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m);
+
+        var unknownReason = await world.QuarantineStockHandler().Handle(
+            new QuarantineStockCommand(new QuarantineStockRequest(skuId, storeId, 1m, "NOPE", null)),
+            CancellationToken.None);
+        unknownReason.IsFailure.Should().BeTrue();
+        unknownReason.Error!.Code.Should().Be("validation");
+
+        var over = await world.QuarantineStockHandler().Handle(
+            new QuarantineStockCommand(new QuarantineStockRequest(skuId, storeId, 11m, null, null)),
+            CancellationToken.None);
+        over.IsFailure.Should().BeTrue();
+        over.Error!.Code.Should().Be("validation");
+        world.Balance(skuId, storeId).QuarantinedQty.Should().Be(0m);
+    }
+
+    [Fact]
+    public async Task ReleaseQuarantine_Succeeds_EmitsReleased()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m);
+        await world.QuarantineStockHandler().Handle(
+            new QuarantineStockCommand(new QuarantineStockRequest(skuId, storeId, 3m, null, null)),
+            CancellationToken.None);
+
+        var result = await world.ReleaseQuarantineHandler().Handle(
+            new ReleaseQuarantineCommand(new ReleaseQuarantineRequest(skuId, storeId, 3m)),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        world.Balance(skuId, storeId).QuarantinedQty.Should().Be(0m);
+        world.Balance(skuId, storeId).Available().Should().Be(10m);
+        world.Outbox.Written.Should().HaveCount(2); // quarantined + released
+        world.Outbox.Written[1].EventType.Should().Be(nameof(InventoryQuarantineReleased));
+    }
+
+    [Fact]
+    public async Task ReleaseQuarantine_NoBalance_ReturnsNotFound_AndOverQuarantined_ReturnsValidation()
+    {
+        var world = new World();
+        var skuId = Guid.NewGuid();
+        var storeId = Guid.NewGuid();
+
+        var noBalance = await world.ReleaseQuarantineHandler().Handle(
+            new ReleaseQuarantineCommand(new ReleaseQuarantineRequest(skuId, storeId, 1m)),
+            CancellationToken.None);
+        noBalance.IsFailure.Should().BeTrue();
+        noBalance.Error!.Code.Should().Be("not_found");
+
+        world.SeedStock(10m, skuId, storeId);
+        await world.QuarantineStockHandler().Handle(
+            new QuarantineStockCommand(new QuarantineStockRequest(skuId, storeId, 2m, null, null)),
+            CancellationToken.None);
+        var over = await world.ReleaseQuarantineHandler().Handle(
+            new ReleaseQuarantineCommand(new ReleaseQuarantineRequest(skuId, storeId, 3m)),
+            CancellationToken.None);
+        over.IsFailure.Should().BeTrue();
+        over.Error!.Code.Should().Be("validation");
+    }
+
+    [Fact]
+    public async Task DisposeQuarantinedStock_Succeeds_WritesOutRow_EmitsReleased()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m);
+        world.SeedReasonCode("RC-DMG-01", ReasonCode.Damage);
+        await world.QuarantineStockHandler().Handle(
+            new QuarantineStockCommand(new QuarantineStockRequest(skuId, storeId, 3m, "RC-DMG-01", null)),
+            CancellationToken.None);
+
+        var result = await world.DisposeQuarantinedStockHandler().Handle(
+            new DisposeQuarantinedStockCommand(new DisposeQuarantinedStockRequest(skuId, storeId, 3m, "RC-DMG-01")),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        world.Balance(skuId, storeId).QuarantinedQty.Should().Be(0m);
+        world.Balance(skuId, storeId).PhysicalQty.Should().Be(7m);
+        var row = world.Db.Ledger.Should().ContainSingle().Subject;
+        row.MovementType.Should().Be(InventoryLedger.Out);
+        row.DocumentType.Should().Be("QUARANTINE_DISPOSAL");
+        world.Outbox.Written.Should().HaveCount(2); // quarantined + released
+        world.Outbox.Written[1].EventType.Should().Be(nameof(InventoryQuarantineReleased));
+    }
+
+    [Fact]
+    public async Task DisposeQuarantinedStock_UnknownReasonCode_ReturnsValidation()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m);
+
+        var result = await world.DisposeQuarantinedStockHandler().Handle(
+            new DisposeQuarantinedStockCommand(new DisposeQuarantinedStockRequest(skuId, storeId, 1m, "NOPE")),
+            CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("validation");
+    }
+
+    // ------------------------------------------------------------------
+    // Adjustments.
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task CreateAdjustment_Succeeds_Draft()
+    {
+        var world = new World();
+        world.SeedReasonCode("RC-ADJ-01", ReasonCode.Adjustment);
+        var skuId = Guid.NewGuid();
+        var storeId = Guid.NewGuid();
+
+        var result = await world.CreateAdjustmentHandler().Handle(
+            new CreateAdjustmentCommand(new CreateAdjustmentRequest(skuId, storeId, -2m, "RC-ADJ-01")),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Status.Should().Be(StockAdjustment.Draft);
+        result.Value.QtyDelta.Should().Be(-2m);
+        world.Outbox.Written.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task CreateAdjustment_UnknownOrWrongCategoryReasonCode_ReturnsValidation()
+    {
+        var world = new World();
+        world.SeedReasonCode("RC-RET-01", ReasonCode.Return);
+        var skuId = Guid.NewGuid();
+        var storeId = Guid.NewGuid();
+
+        var unknown = await world.CreateAdjustmentHandler().Handle(
+            new CreateAdjustmentCommand(new CreateAdjustmentRequest(skuId, storeId, 1m, "NOPE")),
+            CancellationToken.None);
+        unknown.IsFailure.Should().BeTrue();
+        unknown.Error!.Code.Should().Be("validation");
+
+        var wrongCategory = await world.CreateAdjustmentHandler().Handle(
+            new CreateAdjustmentCommand(new CreateAdjustmentRequest(skuId, storeId, 1m, "RC-RET-01")),
+            CancellationToken.None);
+        wrongCategory.IsFailure.Should().BeTrue();
+        wrongCategory.Error!.Code.Should().Be("validation");
+    }
+
+    [Fact]
+    public async Task PostAdjustment_Succeeds_MovesBalance_EmitsAdjusted()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m);
+        var adjustment = await world.SeedApprovedAdjustmentAsync(skuId, storeId, -2m);
+
+        var result = await world.PostAdjustmentHandler().Handle(
+            new PostAdjustmentCommand(adjustment.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Status.Should().Be(StockAdjustment.Posted);
+        world.Balance(skuId, storeId).PhysicalQty.Should().Be(8m);
+        var row = world.Db.Ledger.Should().ContainSingle().Subject;
+        row.MovementType.Should().Be(InventoryLedger.Adjustment);
+        row.DocumentType.Should().Be("ADJUSTMENT");
+        row.Qty.Should().Be(2m); // the ledger row carries |delta|
+
+        world.Outbox.Written.Should().ContainSingle();
+        var (aggregateType, aggregateId, eventType, payload) = world.Outbox.Written[0];
+        aggregateType.Should().Be("StockAdjustment");
+        aggregateId.Should().Be(adjustment.Id);
+        eventType.Should().Be(nameof(InventoryStockAdjusted));
+        ((InventoryStockAdjusted)payload).QtyDelta.Should().Be(-2m);
+        ((InventoryStockAdjusted)payload).AdjustmentId.Should().Be(adjustment.Id);
+    }
+
+    [Fact]
+    public async Task PostAdjustment_NegativeBelowZero_ReturnsValidation_NothingSaved()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m);
+        var adjustment = await world.SeedApprovedAdjustmentAsync(skuId, storeId, -11m);
+
+        var result = await world.PostAdjustmentHandler().Handle(
+            new PostAdjustmentCommand(adjustment.Id), CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("validation");
+        world.Db.Ledger.Should().BeEmpty();
+        world.Outbox.Written.Should().BeEmpty();
+        world.Balance(skuId, storeId).PhysicalQty.Should().Be(10m);
+    }
+
+    [Fact]
+    public async Task PostAdjustment_FromDraft_ReturnsValidation_AndUnknown_ReturnsNotFound()
+    {
+        var world = new World();
+        world.SeedReasonCode("RC-ADJ-01", ReasonCode.Adjustment);
+        var (skuId, storeId) = world.SeedStock(10m);
+        var draft = (await world.CreateAdjustmentHandler().Handle(
+            new CreateAdjustmentCommand(new CreateAdjustmentRequest(skuId, storeId, 1m, "RC-ADJ-01")),
+            CancellationToken.None)).Value!;
+
+        var fromDraft = await world.PostAdjustmentHandler().Handle(
+            new PostAdjustmentCommand(draft.Id), CancellationToken.None);
+        fromDraft.IsFailure.Should().BeTrue();
+        fromDraft.Error!.Code.Should().Be("validation");
+
+        var unknown = await world.PostAdjustmentHandler().Handle(
+            new PostAdjustmentCommand(Guid.NewGuid()), CancellationToken.None);
+        unknown.IsFailure.Should().BeTrue();
+        unknown.Error!.Code.Should().Be("not_found");
+    }
+
+    [Fact]
+    public async Task RejectAdjustment_FromPendingApproval_Succeeds()
+    {
+        var world = new World();
+        world.SeedReasonCode("RC-ADJ-01", ReasonCode.Adjustment);
+        var (skuId, storeId) = world.SeedStock(10m);
+        var adjustment = (await world.CreateAdjustmentHandler().Handle(
+            new CreateAdjustmentCommand(new CreateAdjustmentRequest(skuId, storeId, 1m, "RC-ADJ-01")),
+            CancellationToken.None)).Value!;
+        await world.SubmitAdjustmentHandler().Handle(
+            new SubmitAdjustmentForApprovalCommand(adjustment.Id), CancellationToken.None);
+
+        var result = await world.RejectAdjustmentHandler().Handle(
+            new RejectAdjustmentCommand(adjustment.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Status.Should().Be(StockAdjustment.Rejected);
+    }
+
+    // ------------------------------------------------------------------
+    // Cycle counts.
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task CreateCycleCount_Succeeds_Draft()
+    {
+        var world = new World();
+
+        var result = await world.CreateCycleCountHandler().Handle(
+            new CreateCycleCountCommand(new CreateCycleCountRequest(Guid.NewGuid(), Today, null)),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Status.Should().Be(CycleCount.Draft);
+    }
+
+    [Fact]
+    public async Task AddCycleCountLine_Succeeds_WhileInProgress_AndDuplicateSku_ReturnsConflict()
+    {
+        var world = new World();
+        var storeId = Guid.NewGuid();
+        var count = await world.SeedInProgressCountAsync(storeId);
+        var skuId = Guid.NewGuid();
+
+        var added = await world.AddCycleCountLineHandler().Handle(
+            new AddCycleCountLineCommand(count.Id, new AddCycleCountLineRequest(skuId, 10m, 9m)),
+            CancellationToken.None);
+        added.IsSuccess.Should().BeTrue();
+        added.Value!.SystemQty.Should().Be(10m);
+        added.Value.CountedQty.Should().Be(9m);
+
+        var duplicate = await world.AddCycleCountLineHandler().Handle(
+            new AddCycleCountLineCommand(count.Id, new AddCycleCountLineRequest(skuId, 10m, 10m)),
+            CancellationToken.None);
+        duplicate.IsFailure.Should().BeTrue();
+        duplicate.Error!.Code.Should().Be("conflict");
+    }
+
+    [Fact]
+    public async Task AddCycleCountLine_FromDraft_ReturnsValidation()
+    {
+        var world = new World();
+        var count = (await world.CreateCycleCountHandler().Handle(
+            new CreateCycleCountCommand(new CreateCycleCountRequest(Guid.NewGuid(), Today, null)),
+            CancellationToken.None)).Value!;
+
+        var result = await world.AddCycleCountLineHandler().Handle(
+            new AddCycleCountLineCommand(count.Id, new AddCycleCountLineRequest(Guid.NewGuid(), 0m, 0m)),
+            CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("validation");
+    }
+
+    [Fact]
+    public async Task PostCycleCount_AppliesVariances_EmitsAdjustedPerLine_ZeroVarianceSkipped()
+    {
+        var world = new World();
+        var skuA = Guid.NewGuid();
+        var skuB = Guid.NewGuid();
+        var storeId = Guid.NewGuid();
+        world.SeedStock(10m, skuA, storeId);
+        world.SeedStock(5m, skuB, storeId);
+        var count = await world.SeedInProgressCountAsync(storeId);
+        await world.AddCycleCountLineHandler().Handle(
+            new AddCycleCountLineCommand(count.Id, new AddCycleCountLineRequest(skuA, 10m, 9m)),
+            CancellationToken.None);
+        await world.AddCycleCountLineHandler().Handle(
+            new AddCycleCountLineCommand(count.Id, new AddCycleCountLineRequest(skuB, 5m, 5m)),
+            CancellationToken.None);
+        await world.CompleteCycleCountHandler().Handle(
+            new CompleteCycleCountCommand(count.Id), CancellationToken.None);
+
+        var result = await world.PostCycleCountHandler().Handle(
+            new PostCycleCountCommand(count.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Status.Should().Be(CycleCount.Posted);
+        world.Balance(skuA, storeId).PhysicalQty.Should().Be(9m);
+        world.Balance(skuB, storeId).PhysicalQty.Should().Be(5m);
+        world.Db.Ledger.Should().ContainSingle(l => l.MovementType == InventoryLedger.Adjustment);
+        world.Outbox.Written.Should().ContainSingle();
+        var payload = (InventoryStockAdjusted)world.Outbox.Written[0].Payload;
+        payload.AdjustmentId.Should().BeNull();
+        payload.ReasonCode.Should().Be("CYCLE_COUNT");
+        payload.QtyDelta.Should().Be(-1m);
+    }
+
+    [Fact]
+    public async Task PostCycleCount_NegativeVarianceBelowZero_ReturnsValidation_NothingSaved()
+    {
+        var world = new World();
+        var skuId = Guid.NewGuid();
+        var storeId = Guid.NewGuid();
+        world.SeedStock(5m, skuId, storeId);
+        var count = await world.SeedInProgressCountAsync(storeId);
+        await world.AddCycleCountLineHandler().Handle(
+            new AddCycleCountLineCommand(count.Id, new AddCycleCountLineRequest(skuId, 10m, 0m)),
+            CancellationToken.None);
+        await world.CompleteCycleCountHandler().Handle(
+            new CompleteCycleCountCommand(count.Id), CancellationToken.None);
+
+        var result = await world.PostCycleCountHandler().Handle(
+            new PostCycleCountCommand(count.Id), CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("validation");
+        world.Db.Ledger.Should().BeEmpty();
+        world.Outbox.Written.Should().BeEmpty();
+        world.Balance(skuId, storeId).PhysicalQty.Should().Be(5m);
+    }
+
+    [Fact]
+    public async Task CompleteCycleCount_FromDraft_ReturnsValidation_AndStartTwice_ReturnsValidation()
+    {
+        var world = new World();
+        var count = (await world.CreateCycleCountHandler().Handle(
+            new CreateCycleCountCommand(new CreateCycleCountRequest(Guid.NewGuid(), Today, null)),
+            CancellationToken.None)).Value!;
+
+        var completeDraft = await world.CompleteCycleCountHandler().Handle(
+            new CompleteCycleCountCommand(count.Id), CancellationToken.None);
+        completeDraft.IsFailure.Should().BeTrue();
+        completeDraft.Error!.Code.Should().Be("validation");
+
+        await world.StartCycleCountHandler().Handle(
+            new StartCycleCountCommand(count.Id), CancellationToken.None);
+        var startTwice = await world.StartCycleCountHandler().Handle(
+            new StartCycleCountCommand(count.Id), CancellationToken.None);
+        startTwice.IsFailure.Should().BeTrue();
+        startTwice.Error!.Code.Should().Be("validation");
+    }
+
+    // ------------------------------------------------------------------
+    // Reason codes.
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task CreateReasonCode_Succeeds_AndDuplicate_ReturnsConflict()
+    {
+        var world = new World();
+
+        var created = await world.CreateReasonCodeHandler().Handle(
+            new CreateReasonCodeCommand(new CreateReasonCodeRequest("RC-001", ReasonCode.Adjustment, "dmg")),
+            CancellationToken.None);
+        created.IsSuccess.Should().BeTrue();
+        created.Value!.Code.Should().Be("RC-001");
+
+        var duplicate = await world.CreateReasonCodeHandler().Handle(
+            new CreateReasonCodeCommand(new CreateReasonCodeRequest("RC-001", ReasonCode.Return, null)),
+            CancellationToken.None);
+        duplicate.IsFailure.Should().BeTrue();
+        duplicate.Error!.Code.Should().Be("conflict");
+    }
+
+    [Fact]
+    public async Task UpdateReasonCode_ChangesDescriptionOnly_AndUnknown_ReturnsNotFound()
+    {
+        var world = new World();
+        var reason = world.SeedReasonCode("RC-001", ReasonCode.Adjustment, "old");
+
+        var updated = await world.UpdateReasonCodeHandler().Handle(
+            new UpdateReasonCodeCommand(reason.Id, new UpdateReasonCodeRequest("new")),
+            CancellationToken.None);
+        updated.IsSuccess.Should().BeTrue();
+        updated.Value!.Description.Should().Be("new");
+        updated.Value.Code.Should().Be("RC-001");
+        updated.Value.Category.Should().Be(ReasonCode.Adjustment);
+
+        var unknown = await world.UpdateReasonCodeHandler().Handle(
+            new UpdateReasonCodeCommand(Guid.NewGuid(), new UpdateReasonCodeRequest("x")),
+            CancellationToken.None);
+        unknown.IsFailure.Should().BeTrue();
+        unknown.Error!.Code.Should().Be("not_found");
+    }
+
+    [Fact]
+    public async Task DeleteReasonCode_Unused_Succeeds_UsedByAdjustment_ReturnsConflict()
+    {
+        var world = new World();
+        var free = world.SeedReasonCode("RC-FREE", ReasonCode.Adjustment);
+        var used = world.SeedReasonCode("RC-USED", ReasonCode.Adjustment);
+        var skuId = Guid.NewGuid();
+        var storeId = Guid.NewGuid();
+        await world.CreateAdjustmentHandler().Handle(
+            new CreateAdjustmentCommand(new CreateAdjustmentRequest(skuId, storeId, 1m, "RC-USED")),
+            CancellationToken.None);
+
+        var deleted = await world.DeleteReasonCodeHandler().Handle(
+            new DeleteReasonCodeCommand(free.Id), CancellationToken.None);
+        deleted.IsSuccess.Should().BeTrue();
+
+        var blocked = await world.DeleteReasonCodeHandler().Handle(
+            new DeleteReasonCodeCommand(used.Id), CancellationToken.None);
+        blocked.IsFailure.Should().BeTrue();
+        blocked.Error!.Code.Should().Be("conflict");
+    }
+
+    // ------------------------------------------------------------------
+    // Queries.
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task GetBatchById_ReturnsBatch_AndUnknown_ReturnsNotFound()
+    {
+        var world = new World();
+        var batch = world.SeedBatch(Guid.NewGuid(), "B-001");
+
+        var found = await world.GetBatchByIdHandler().Handle(
+            new GetBatchByIdQuery(batch.Id), CancellationToken.None);
+        found.IsSuccess.Should().BeTrue();
+        found.Value!.BatchCode.Should().Be("B-001");
+
+        var unknown = await world.GetBatchByIdHandler().Handle(
+            new GetBatchByIdQuery(Guid.NewGuid()), CancellationToken.None);
+        unknown.IsFailure.Should().BeTrue();
+        unknown.Error!.Code.Should().Be("not_found");
+    }
+
+    [Fact]
+    public async Task ListBatches_FiltersBySkuAndStatus_AndPages()
+    {
+        var world = new World();
+        var skuId = Guid.NewGuid();
+        world.SeedBatch(skuId, "B-001");
+        var expired = world.SeedBatch(skuId, "B-002");
+        expired.MarkStatus(Batch.Expired);
+        world.SeedBatch(Guid.NewGuid(), "B-003");
+
+        var bySku = await world.ListBatchesHandler().Handle(
+            new ListBatchesQuery(new PaginationParams(1, 20), skuId, null), CancellationToken.None);
+        bySku.IsSuccess.Should().BeTrue();
+        bySku.Value!.Total.Should().Be(2);
+
+        var byStatus = await world.ListBatchesHandler().Handle(
+            new ListBatchesQuery(new PaginationParams(1, 20), null, Batch.Expired), CancellationToken.None);
+        byStatus.Value!.Total.Should().Be(1);
+        byStatus.Value.Items[0].BatchCode.Should().Be("B-002");
+
+        var page = await world.ListBatchesHandler().Handle(
+            new ListBatchesQuery(new PaginationParams(2, 2), null, null), CancellationToken.None);
+        page.Value!.Total.Should().Be(3);
+        page.Value.Items.Should().HaveCount(1);
+    }
+
+    [Fact]
+    public async Task GetLedgerEntryById_AndListLedgerEntries_FilterByMovementType()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m);
+        var row = world.Db.Ledger[0];
+
+        var found = await world.GetLedgerEntryByIdHandler().Handle(
+            new GetLedgerEntryByIdQuery(row.Id), CancellationToken.None);
+        found.IsSuccess.Should().BeTrue();
+        found.Value!.MovementType.Should().Be(InventoryLedger.In);
+
+        var unknown = await world.GetLedgerEntryByIdHandler().Handle(
+            new GetLedgerEntryByIdQuery(Guid.NewGuid()), CancellationToken.None);
+        unknown.IsFailure.Should().BeTrue();
+        unknown.Error!.Code.Should().Be("not_found");
+
+        var listed = await world.ListLedgerEntriesHandler().Handle(
+            new ListLedgerEntriesQuery(new PaginationParams(1, 20), null, null, null, null,
+                InventoryLedger.In), CancellationToken.None);
+        listed.Value!.Total.Should().Be(1);
+
+        var none = await world.ListLedgerEntriesHandler().Handle(
+            new ListLedgerEntriesQuery(new PaginationParams(1, 20), null, null, null, null,
+                InventoryLedger.Out), CancellationToken.None);
+        none.Value!.Total.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task GetStockBalance_AndGetAvailableToPromise_WorkedExample()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(28m);
+        var balance = world.Balance(skuId, storeId);
+        balance.Reserve(5m).IsSuccess.Should().BeTrue();
+        balance.Allocate(3m).IsSuccess.Should().BeTrue();
+        balance.Quarantine(2m).IsSuccess.Should().BeTrue();
+
+        var found = await world.GetStockBalanceHandler().Handle(
+            new GetStockBalanceQuery(skuId, storeId), CancellationToken.None);
+        found.IsSuccess.Should().BeTrue();
+        found.Value!.PhysicalQty.Should().Be(28m);
+        found.Value.ReservedQty.Should().Be(5m);
+        found.Value.AllocatedQty.Should().Be(3m);
+        found.Value.QuarantinedQty.Should().Be(2m);
+        // AvailableQty is a database-generated column — 0 in memory; the
+        // query below proves the formula instead.
+
+        var atp = await world.GetAvailableToPromiseHandler().Handle(
+            new GetAvailableToPromiseQuery(skuId, storeId), CancellationToken.None);
+        atp.IsSuccess.Should().BeTrue();
+        atp.Value!.AvailableQty.Should().Be(18m);
+        atp.Value.PhysicalQty.Should().Be(28m);
+
+        var unknown = await world.GetStockBalanceHandler().Handle(
+            new GetStockBalanceQuery(Guid.NewGuid(), Guid.NewGuid()), CancellationToken.None);
+        unknown.IsFailure.Should().BeTrue();
+        unknown.Error!.Code.Should().Be("not_found");
+
+        var unknownAtp = await world.GetAvailableToPromiseHandler().Handle(
+            new GetAvailableToPromiseQuery(Guid.NewGuid(), Guid.NewGuid()), CancellationToken.None);
+        unknownAtp.IsFailure.Should().BeTrue();
+        unknownAtp.Error!.Code.Should().Be("not_found");
+    }
+
+    [Fact]
+    public async Task ListStockBalances_FiltersByStore()
+    {
+        var world = new World();
+        var storeA = Guid.NewGuid();
+        var storeB = Guid.NewGuid();
+        world.SeedStock(5m, Guid.NewGuid(), storeA);
+        world.SeedStock(5m, Guid.NewGuid(), storeB);
+
+        var listed = await world.ListStockBalancesHandler().Handle(
+            new ListStockBalancesQuery(new PaginationParams(1, 20), storeA, null), CancellationToken.None);
+        listed.Value!.Total.Should().Be(1);
+        listed.Value.Items[0].StoreId.Should().Be(storeA);
+    }
+
+    [Fact]
+    public async Task GetReservationById_AndListReservations_FilterByStatus()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m);
+        var reservation = await world.SeedReservationAsync(skuId, storeId, 2m);
+
+        var found = await world.GetReservationByIdHandler().Handle(
+            new GetReservationByIdQuery(reservation.Id), CancellationToken.None);
+        found.IsSuccess.Should().BeTrue();
+        found.Value!.Qty.Should().Be(2m);
+
+        var listed = await world.ListReservationsHandler().Handle(
+            new ListReservationsQuery(new PaginationParams(1, 20), null, null, null,
+                StockReservation.Active), CancellationToken.None);
+        listed.Value!.Total.Should().Be(1);
+
+        var released = await world.ListReservationsHandler().Handle(
+            new ListReservationsQuery(new PaginationParams(1, 20), null, null, null,
+                StockReservation.Released), CancellationToken.None);
+        released.Value!.Total.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task GetAllocationById_AndListAllocations_FilterByStatus()
+    {
+        var world = new World();
+        var (skuId, fromStore) = world.SeedStock(10m);
+        var allocation = await world.SeedAllocationAsync(skuId, fromStore, Guid.NewGuid(), 2m);
+
+        var found = await world.GetAllocationByIdHandler().Handle(
+            new GetAllocationByIdQuery(allocation.Id), CancellationToken.None);
+        found.IsSuccess.Should().BeTrue();
+        found.Value!.Status.Should().Be(StockAllocation.Draft);
+
+        var listed = await world.ListAllocationsHandler().Handle(
+            new ListAllocationsQuery(new PaginationParams(1, 20), null, null, null,
+                StockAllocation.Draft), CancellationToken.None);
+        listed.Value!.Total.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task GetAdjustmentById_AndListAdjustments_FilterByStatus()
+    {
+        var world = new World();
+        world.SeedReasonCode("RC-ADJ-01", ReasonCode.Adjustment);
+        var (skuId, storeId) = world.SeedStock(10m);
+        var adjustment = (await world.CreateAdjustmentHandler().Handle(
+            new CreateAdjustmentCommand(new CreateAdjustmentRequest(skuId, storeId, 1m, "RC-ADJ-01")),
+            CancellationToken.None)).Value!;
+
+        var found = await world.GetAdjustmentByIdHandler().Handle(
+            new GetAdjustmentByIdQuery(adjustment.Id), CancellationToken.None);
+        found.IsSuccess.Should().BeTrue();
+        found.Value!.QtyDelta.Should().Be(1m);
+
+        var listed = await world.ListAdjustmentsHandler().Handle(
+            new ListAdjustmentsQuery(new PaginationParams(1, 20), null, null,
+                StockAdjustment.Draft), CancellationToken.None);
+        listed.Value!.Total.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task GetCycleCountById_ListCycleCounts_AndListCycleCountLines()
+    {
+        var world = new World();
+        var storeId = Guid.NewGuid();
+        var count = await world.SeedInProgressCountAsync(storeId);
+        var skuId = Guid.NewGuid();
+        await world.AddCycleCountLineHandler().Handle(
+            new AddCycleCountLineCommand(count.Id, new AddCycleCountLineRequest(skuId, 5m, 5m)),
+            CancellationToken.None);
+
+        var found = await world.GetCycleCountByIdHandler().Handle(
+            new GetCycleCountByIdQuery(count.Id), CancellationToken.None);
+        found.IsSuccess.Should().BeTrue();
+        found.Value!.Status.Should().Be(CycleCount.InProgress);
+
+        var listed = await world.ListCycleCountsHandler().Handle(
+            new ListCycleCountsQuery(new PaginationParams(1, 20), storeId, null), CancellationToken.None);
+        listed.Value!.Total.Should().Be(1);
+
+        var lines = await world.ListCycleCountLinesHandler().Handle(
+            new ListCycleCountLinesQuery(count.Id, new PaginationParams(1, 20), null), CancellationToken.None);
+        lines.Value!.Total.Should().Be(1);
+        lines.Value.Items[0].SkuId.Should().Be(skuId);
+    }
+
+    [Fact]
+    public async Task GetReasonCodeById_AndListReasonCodes_FilterByCategory()
+    {
+        var world = new World();
+        var reason = world.SeedReasonCode("RC-001", ReasonCode.Damage, "dmg");
+        world.SeedReasonCode("RC-002", ReasonCode.Return, null);
+
+        var found = await world.GetReasonCodeByIdHandler().Handle(
+            new GetReasonCodeByIdQuery(reason.Id), CancellationToken.None);
+        found.IsSuccess.Should().BeTrue();
+        found.Value!.Code.Should().Be("RC-001");
+
+        var listed = await world.ListReasonCodesHandler().Handle(
+            new ListReasonCodesQuery(new PaginationParams(1, 20), ReasonCode.Damage), CancellationToken.None);
+        listed.Value!.Total.Should().Be(1);
+        listed.Value.Items[0].Code.Should().Be("RC-001");
+    }
+
+    // ------------------------------------------------------------------
+    // Consumers.
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task ProcurementGoodsReceived_PostsEachAcceptedLine_EmitsStockReceivedPerLine()
+    {
+        var world = new World();
+        var storeId = Guid.NewGuid();
+        var skuA = Guid.NewGuid();
+        var skuB = Guid.NewGuid();
+        var grnId = Guid.NewGuid();
+        var evt = new ProcurementGoodsReceived(world.TenantId, grnId, "GRN-1001",
+            Guid.NewGuid(), storeId,
+            new[]
+            {
+                new ProcurementGoodsReceivedLineItem(skuA, Guid.NewGuid(), 10m, null),
+                new ProcurementGoodsReceivedLineItem(skuB, Guid.NewGuid(), 5m, null),
+            },
+            DateTimeOffset.UtcNow);
+
+        var result = await world.ProcurementGoodsReceivedHandler().HandleAsync(evt);
+
+        result.IsSuccess.Should().BeTrue();
+        world.Balance(skuA, storeId, world.TenantId).PhysicalQty.Should().Be(10m);
+        world.Balance(skuB, storeId, world.TenantId).PhysicalQty.Should().Be(5m);
+        world.Db.Ledger.Should().HaveCount(2);
+        world.Db.Ledger.Should().OnlyContain(l => l.MovementType == InventoryLedger.In);
+        world.Outbox.Written.Should().HaveCount(2);
+        world.Outbox.Written.Should().OnlyContain(w => w.EventType == nameof(InventoryStockReceived));
+        var payload = (InventoryStockReceived)world.Outbox.Written[0].Payload;
+        payload.DocumentType.Should().Be("GRN");
+        payload.DocumentId.Should().Be(grnId);
+    }
+
+    [Fact]
+    public async Task ProcurementGoodsReceived_Redelivery_IsNoOp_AndZeroQtyLine_Skipped()
+    {
+        var world = new World();
+        var storeId = Guid.NewGuid();
+        var skuId = Guid.NewGuid();
+        var grnId = Guid.NewGuid();
+        var evt = new ProcurementGoodsReceived(world.TenantId, grnId, "GRN-1001",
+            Guid.NewGuid(), storeId,
+            new[]
+            {
+                new ProcurementGoodsReceivedLineItem(skuId, Guid.NewGuid(), 4m, null),
+                new ProcurementGoodsReceivedLineItem(Guid.NewGuid(), Guid.NewGuid(), 0m, null),
+            },
+            DateTimeOffset.UtcNow);
+
+        var first = await world.ProcurementGoodsReceivedHandler().HandleAsync(evt);
+        first.IsSuccess.Should().BeTrue();
+        var second = await world.ProcurementGoodsReceivedHandler().HandleAsync(evt);
+        second.IsSuccess.Should().BeTrue();
+
+        world.Db.Ledger.Should().ContainSingle();
+        world.Balance(skuId, storeId, world.TenantId).PhysicalQty.Should().Be(4m);
+        world.Outbox.Written.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ProductionReceiptPosted_PostsFinishedGoods_EmitsStockReceived()
+    {
+        var world = new World();
+        var storeId = Guid.NewGuid();
+        var fgSkuId = Guid.NewGuid();
+        var receiptId = Guid.NewGuid();
+        var evt = new ProductionReceiptPosted(world.TenantId, receiptId, Guid.NewGuid(),
+            storeId, fgSkuId, 5m, null, DateTimeOffset.UtcNow);
+
+        var result = await world.ProductionReceiptPostedHandler().HandleAsync(evt);
+
+        result.IsSuccess.Should().BeTrue();
+        world.Balance(fgSkuId, storeId, world.TenantId).PhysicalQty.Should().Be(5m);
+        var row = world.Db.Ledger.Should().ContainSingle().Subject;
+        row.MovementType.Should().Be(InventoryLedger.In);
+        row.DocumentType.Should().Be("WORK_ORDER");
+        world.Outbox.Written.Should().ContainSingle();
+        world.Outbox.Written[0].EventType.Should().Be(nameof(InventoryStockReceived));
+    }
+
+    [Fact]
+    public async Task ProductionReceiptPosted_Redelivery_IsNoOp()
+    {
+        var world = new World();
+        var storeId = Guid.NewGuid();
+        var evt = new ProductionReceiptPosted(world.TenantId, Guid.NewGuid(), Guid.NewGuid(),
+            storeId, Guid.NewGuid(), 5m, null, DateTimeOffset.UtcNow);
+
+        await world.ProductionReceiptPostedHandler().HandleAsync(evt);
+        var second = await world.ProductionReceiptPostedHandler().HandleAsync(evt);
+
+        second.IsSuccess.Should().BeTrue();
+        world.Db.Ledger.Should().ContainSingle();
+        world.Outbox.Written.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ProductionRawMaterialIssued_DecrementsStock_NoOutboxEvent()
+    {
+        var world = new World();
+        var storeId = Guid.NewGuid();
+        var rawSkuId = Guid.NewGuid();
+        world.SeedStock(10m, rawSkuId, storeId, world.TenantId);
+        var evt = new ProductionRawMaterialIssued(world.TenantId, Guid.NewGuid(),
+            Guid.NewGuid(), storeId, rawSkuId, 4m, DateTimeOffset.UtcNow);
+
+        var result = await world.ProductionRawMaterialIssuedHandler().HandleAsync(evt);
+
+        result.IsSuccess.Should().BeTrue();
+        world.Balance(rawSkuId, storeId, world.TenantId).PhysicalQty.Should().Be(6m);
+        var row = world.Db.Ledger.Should().ContainSingle(l => l.MovementType == InventoryLedger.Out).Subject;
+        row.DocumentType.Should().Be("WORK_ORDER");
+        world.Outbox.Written.Should().BeEmpty(); // mirrors Production's own event — no re-emit
+    }
+
+    [Fact]
+    public async Task ProductionRawMaterialIssued_Redelivery_IsNoOp_AndOverIssue_ReturnsFailure()
+    {
+        var world = new World();
+        var storeId = Guid.NewGuid();
+        var rawSkuId = Guid.NewGuid();
+        world.SeedStock(3m, rawSkuId, storeId, world.TenantId);
+        var evt = new ProductionRawMaterialIssued(world.TenantId, Guid.NewGuid(),
+            Guid.NewGuid(), storeId, rawSkuId, 2m, DateTimeOffset.UtcNow);
+
+        await world.ProductionRawMaterialIssuedHandler().HandleAsync(evt);
+        var second = await world.ProductionRawMaterialIssuedHandler().HandleAsync(evt);
+        second.IsSuccess.Should().BeTrue();
+        world.Balance(rawSkuId, storeId, world.TenantId).PhysicalQty.Should().Be(1m);
+        world.Db.Ledger.Should().ContainSingle(l => l.MovementType == InventoryLedger.Out);
+
+        var over = new ProductionRawMaterialIssued(world.TenantId, Guid.NewGuid(),
+            Guid.NewGuid(), storeId, rawSkuId, 5m, DateTimeOffset.UtcNow);
+        var overResult = await world.ProductionRawMaterialIssuedHandler().HandleAsync(over);
+        overResult.IsFailure.Should().BeTrue();
+        world.Balance(rawSkuId, storeId, world.TenantId).PhysicalQty.Should().Be(1m);
+    }
+
+    [Fact]
+    public async Task Consumer_TenantComesFromEvent_NotFromAmbientProvider()
+    {
+        // The event tenant is the authority in a background worker: the
+        // ambient provider would fall back to the configured default tenant.
+        var world = new World();
+        var eventTenant = Guid.NewGuid();
+        var storeId = Guid.NewGuid();
+        var skuId = Guid.NewGuid();
+        var evt = new ProcurementGoodsReceived(eventTenant, Guid.NewGuid(), "GRN-1001",
+            Guid.NewGuid(), storeId,
+            new[] { new ProcurementGoodsReceivedLineItem(skuId, Guid.NewGuid(), 7m, null) },
+            DateTimeOffset.UtcNow);
+
+        var result = await world.ProcurementGoodsReceivedHandler().HandleAsync(evt);
+
+        result.IsSuccess.Should().BeTrue();
+        var balance = world.Balance(skuId, storeId, eventTenant);
+        balance.Should().NotBeNull();
+        balance.PhysicalQty.Should().Be(7m);
+        world.Db.Ledger.Should().ContainSingle(l => l.TenantId == eventTenant);
+        world.Inbox.Recorded.Should().ContainSingle();
+        world.Inbox.Recorded[0].TenantId.Should().Be(eventTenant);
+    }
+
+    // ------------------------------------------------------------------
+    // World + fakes.
+    // ------------------------------------------------------------------
+
+    private sealed class World
+    {
+        public FakeDatabase Db { get; } = new();
+        public Guid TenantId { get; } = Guid.NewGuid();
+        public RecordingOutboxWriter Outbox { get; } = new();
+        public FakeUnitOfWork Uow { get; } = new();
+        public FakeInboxStore Inbox { get; } = new();
+
+        public FakeBatchRepository Batches { get; }
+        public FakeInventoryLedgerRepository Ledger { get; }
+        public FakeStockBalanceRepository Balances { get; }
+        public FakeStockReservationRepository Reservations { get; }
+        public FakeStockAllocationRepository Allocations { get; }
+        public FakeStockAdjustmentRepository Adjustments { get; }
+        public FakeCycleCountRepository Counts { get; }
+        public FakeCycleCountLineRepository CountLines { get; }
+        public FakeReasonCodeRepository ReasonCodes { get; }
+
+        public StockPostingService Posting { get; }
+
+        public World()
+        {
+            Batches = new FakeBatchRepository(Db.Batches);
+            Ledger = new FakeInventoryLedgerRepository(Db.Ledger);
+            Balances = new FakeStockBalanceRepository(Db.Balances);
+            Reservations = new FakeStockReservationRepository(Db.Reservations);
+            Allocations = new FakeStockAllocationRepository(Db.Allocations);
+            Adjustments = new FakeStockAdjustmentRepository(Db.Adjustments);
+            Counts = new FakeCycleCountRepository(Db.Counts);
+            CountLines = new FakeCycleCountLineRepository(Db.CountLines);
+            ReasonCodes = new FakeReasonCodeRepository(Db.ReasonCodes);
+            Posting = new StockPostingService(Ledger, Balances);
+        }
+
+        public ITenantProvider Tenant => new FixedTenantProvider(TenantId);
+
+        // -- handler factories -------------------------------------------
+
+        public CreateBatchCommandHandler CreateBatchHandler() => new(Batches, Uow);
+        public UpdateBatchStatusCommandHandler UpdateBatchStatusHandler() => new(Batches, Uow);
+        public DeleteBatchCommandHandler DeleteBatchHandler() => new(Batches, Ledger, Uow);
+
+        public CreateReservationCommandHandler CreateReservationHandler() =>
+            new(Reservations, Posting, Uow, Outbox, Tenant);
+        public ReleaseReservationCommandHandler ReleaseReservationHandler() =>
+            new(Reservations, Balances, Uow, Outbox, Tenant);
+        public ConsumeReservationCommandHandler ConsumeReservationHandler() =>
+            new(Reservations, Balances, Posting, Uow, Outbox, Tenant);
+        public ExpireReservationsCommandHandler ExpireReservationsHandler() =>
+            new(Reservations, Balances, Uow, Outbox, Tenant);
+
+        public CreateAllocationCommandHandler CreateAllocationHandler() =>
+            new(Allocations, Posting, Uow);
+        public ApproveAllocationCommandHandler ApproveAllocationHandler() =>
+            new(Allocations, Balances, Uow);
+        public CompleteAllocationCommandHandler CompleteAllocationHandler() =>
+            new(Allocations, Balances, Posting, Uow, Outbox, Tenant);
+        public CancelAllocationCommandHandler CancelAllocationHandler() =>
+            new(Allocations, Balances, Uow);
+
+        public CreateAdjustmentCommandHandler CreateAdjustmentHandler() =>
+            new(Adjustments, ReasonCodes, Uow);
+        public SubmitAdjustmentForApprovalCommandHandler SubmitAdjustmentHandler() =>
+            new(Adjustments, Uow);
+        public ApproveAdjustmentCommandHandler ApproveAdjustmentHandler() =>
+            new(Adjustments, Uow);
+        public RejectAdjustmentCommandHandler RejectAdjustmentHandler() =>
+            new(Adjustments, Uow);
+        public PostAdjustmentCommandHandler PostAdjustmentHandler() =>
+            new(Adjustments, Posting, Uow, Outbox, Tenant);
+
+        public CreateCycleCountCommandHandler CreateCycleCountHandler() => new(Counts, Uow);
+        public StartCycleCountCommandHandler StartCycleCountHandler() => new(Counts, Uow);
+        public AddCycleCountLineCommandHandler AddCycleCountLineHandler() =>
+            new(Counts, CountLines, Uow);
+        public CompleteCycleCountCommandHandler CompleteCycleCountHandler() => new(Counts, Uow);
+        public PostCycleCountCommandHandler PostCycleCountHandler() =>
+            new(Counts, CountLines, Posting, Uow, Outbox, Tenant);
+
+        public CreateReasonCodeCommandHandler CreateReasonCodeHandler() => new(ReasonCodes, Uow);
+        public UpdateReasonCodeCommandHandler UpdateReasonCodeHandler() => new(ReasonCodes, Uow);
+        public DeleteReasonCodeCommandHandler DeleteReasonCodeHandler() =>
+            new(ReasonCodes, Adjustments, Uow);
+
+        public TransferStockCommandHandler TransferStockHandler() =>
+            new(Ledger, Balances, Posting, Uow, Outbox, Tenant);
+        public QuarantineStockCommandHandler QuarantineStockHandler() =>
+            new(ReasonCodes, Posting, Uow, Outbox, Tenant);
+        public ReleaseQuarantineCommandHandler ReleaseQuarantineHandler() =>
+            new(Balances, Uow, Outbox, Tenant);
+        public DisposeQuarantinedStockCommandHandler DisposeQuarantinedStockHandler() =>
+            new(ReasonCodes, Posting, Uow, Outbox, Tenant);
+
+        public GetBatchByIdQueryHandler GetBatchByIdHandler() => new(Batches);
+        public ListBatchesQueryHandler ListBatchesHandler() => new(Batches);
+        public GetLedgerEntryByIdQueryHandler GetLedgerEntryByIdHandler() => new(Ledger);
+        public ListLedgerEntriesQueryHandler ListLedgerEntriesHandler() => new(Ledger);
+        public GetStockBalanceQueryHandler GetStockBalanceHandler() => new(Balances);
+        public GetAvailableToPromiseQueryHandler GetAvailableToPromiseHandler() => new(Balances);
+        public ListStockBalancesQueryHandler ListStockBalancesHandler() => new(Balances);
+        public GetReservationByIdQueryHandler GetReservationByIdHandler() => new(Reservations);
+        public ListReservationsQueryHandler ListReservationsHandler() => new(Reservations);
+        public GetAllocationByIdQueryHandler GetAllocationByIdHandler() => new(Allocations);
+        public ListAllocationsQueryHandler ListAllocationsHandler() => new(Allocations);
+        public GetAdjustmentByIdQueryHandler GetAdjustmentByIdHandler() => new(Adjustments);
+        public ListAdjustmentsQueryHandler ListAdjustmentsHandler() => new(Adjustments);
+        public GetCycleCountByIdQueryHandler GetCycleCountByIdHandler() => new(Counts);
+        public ListCycleCountsQueryHandler ListCycleCountsHandler() => new(Counts);
+        public ListCycleCountLinesQueryHandler ListCycleCountLinesHandler() => new(CountLines);
+        public GetReasonCodeByIdQueryHandler GetReasonCodeByIdHandler() => new(ReasonCodes);
+        public ListReasonCodesQueryHandler ListReasonCodesHandler() => new(ReasonCodes);
+
+        public ProcurementGoodsReceivedHandler ProcurementGoodsReceivedHandler() =>
+            new(Inbox, Posting, Uow, Outbox);
+        public ProductionReceiptPostedHandler ProductionReceiptPostedHandler() =>
+            new(Inbox, Posting, Uow, Outbox);
+        public ProductionRawMaterialIssuedHandler ProductionRawMaterialIssuedHandler() =>
+            new(Inbox, Posting, Uow);
+
+        // -- seeds ---------------------------------------------------------
+
+        /// <summary>
+        /// Seeds physical stock via the real posting service (ledger IN row +
+        /// balance up), the way a GRN would. Returns the (SKU, store) pair.
+        /// </summary>
+        public (Guid SkuId, Guid StoreId) SeedStock(decimal qty,
+            Guid? skuId = null, Guid? storeId = null, Guid? tenantId = null)
+        {
+            var sku = skuId ?? Guid.NewGuid();
+            var store = storeId ?? Guid.NewGuid();
+            var row = Posting.PostInAsync(sku, store, "SEED", Guid.NewGuid(), null, qty,
+                null, null, null, CancellationToken.None, tenantId).GetAwaiter().GetResult();
+            if (row.IsFailure)
+            {
+                throw new InvalidOperationException(
+                    $"Test seed failed: {row.Error!.Code} — {row.Error.Message}");
+            }
+
+            if (tenantId.HasValue)
+            {
+                row.Value!.TenantId = tenantId.Value;
+            }
+
+            return (sku, store);
+        }
+
+        public StockBalance Balance(Guid skuId, Guid storeId, Guid? tenantId = null)
+        {
+            var balance = tenantId.HasValue
+                ? Db.Balances.FirstOrDefault(b => b.SkuId == skuId && b.StoreId == storeId
+                    && b.TenantId == tenantId.Value)
+                : Db.Balances.FirstOrDefault(b => b.SkuId == skuId && b.StoreId == storeId);
+            return balance ?? throw new InvalidOperationException(
+                $"No balance seeded for SKU {skuId} at store {storeId}.");
+        }
+
+        public InventoryLedger SeedLedgerRow(Guid skuId, Guid storeId, string documentType,
+            Guid documentId, string? documentNumber, string movementType, decimal qty,
+            Guid? batchId)
+        {
+            var row = InventoryLedger.Create(skuId, storeId, documentType, documentId,
+                documentNumber, movementType, qty, null, batchId, null).Value!;
+            Ledger.Add(row);
+            return row;
+        }
+
+        public Batch SeedBatch(Guid skuId, string batchCode)
+        {
+            var batch = Batch.Create(skuId, batchCode, null, null).Value!;
+            Batches.Add(batch);
+            return batch;
+        }
+
+        public ReasonCode SeedReasonCode(string code, string category, string? description = null)
+        {
+            var reason = ReasonCode.Create(code, category, description).Value!;
+            ReasonCodes.Add(reason);
+            return reason;
+        }
+
+        public async Task<StockReservationResponse> SeedReservationAsync(Guid skuId, Guid storeId,
+            decimal qty, string sourceType = StockReservation.Pos, Guid? sourceId = null,
+            DateTimeOffset? expiresAt = null)
+        {
+            var result = await CreateReservationHandler().Handle(
+                new CreateReservationCommand(new CreateReservationRequest(skuId, storeId,
+                    sourceType, sourceId ?? Guid.NewGuid(), qty, expiresAt)),
+                CancellationToken.None);
+            if (result.IsFailure)
+            {
+                throw new InvalidOperationException(
+                    $"Test seed failed: {result.Error!.Code} — {result.Error.Message}");
+            }
+
+            return result.Value!;
+        }
+
+        /// <summary>
+        /// The domain factory rejects an expiry in the past, so a due
+        /// reservation is seeded with a future expiry and then rewound with
+        /// reflection — the only way to build one the sweep must expire.
+        /// </summary>
+        public void SetReservationExpiry(StockReservationResponse reservation, DateTimeOffset expiresAt)
+        {
+            var entity = Db.Reservations.First(r => r.Id == reservation.Id);
+            var prop = typeof(StockReservation).GetProperty(nameof(StockReservation.ExpiresAt))!;
+            prop.GetSetMethod(nonPublic: true)!.Invoke(entity, new object?[] { expiresAt });
+        }
+
+        public async Task<StockAllocationResponse> SeedAllocationAsync(Guid skuId, Guid fromStoreId,
+            Guid? toStoreId, decimal qty)
+        {
+            var result = await CreateAllocationHandler().Handle(
+                new CreateAllocationCommand(new CreateAllocationRequest(skuId, fromStoreId,
+                    toStoreId, null, qty, null)),
+                CancellationToken.None);
+            if (result.IsFailure)
+            {
+                throw new InvalidOperationException(
+                    $"Test seed failed: {result.Error!.Code} — {result.Error.Message}");
+            }
+
+            return result.Value!;
+        }
+
+        public async Task<StockAllocationResponse> SeedApprovedAllocationAsync(Guid skuId,
+            Guid fromStoreId, Guid? toStoreId, decimal qty)
+        {
+            var allocation = await SeedAllocationAsync(skuId, fromStoreId, toStoreId, qty);
+            var approved = await ApproveAllocationHandler().Handle(
+                new ApproveAllocationCommand(allocation.Id), CancellationToken.None);
+            if (approved.IsFailure)
+            {
+                throw new InvalidOperationException(
+                    $"Test seed failed: {approved.Error!.Code} — {approved.Error.Message}");
+            }
+
+            return approved.Value!;
+        }
+
+        public async Task<StockAdjustmentResponse> SeedApprovedAdjustmentAsync(Guid skuId,
+            Guid storeId, decimal qtyDelta)
+        {
+            SeedReasonCodeIfMissing("RC-ADJ-01", ReasonCode.Adjustment);
+            var created = await CreateAdjustmentHandler().Handle(
+                new CreateAdjustmentCommand(new CreateAdjustmentRequest(skuId, storeId,
+                    qtyDelta, "RC-ADJ-01")),
+                CancellationToken.None);
+            if (created.IsFailure)
+            {
+                throw new InvalidOperationException(
+                    $"Test seed failed: {created.Error!.Code} — {created.Error.Message}");
+            }
+
+            var submitted = await SubmitAdjustmentHandler().Handle(
+                new SubmitAdjustmentForApprovalCommand(created.Value!.Id), CancellationToken.None);
+            if (submitted.IsFailure)
+            {
+                throw new InvalidOperationException(
+                    $"Test seed failed: {submitted.Error!.Code} — {submitted.Error.Message}");
+            }
+
+            var approved = await ApproveAdjustmentHandler().Handle(
+                new ApproveAdjustmentCommand(created.Value!.Id, Guid.NewGuid()),
+                CancellationToken.None);
+            if (approved.IsFailure)
+            {
+                throw new InvalidOperationException(
+                    $"Test seed failed: {approved.Error!.Code} — {approved.Error.Message}");
+            }
+
+            return approved.Value!;
+        }
+
+        public async Task<CycleCountResponse> SeedInProgressCountAsync(Guid storeId)
+        {
+            var created = await CreateCycleCountHandler().Handle(
+                new CreateCycleCountCommand(new CreateCycleCountRequest(storeId, Today, null)),
+                CancellationToken.None);
+            if (created.IsFailure)
+            {
+                throw new InvalidOperationException(
+                    $"Test seed failed: {created.Error!.Code} — {created.Error.Message}");
+            }
+
+            var started = await StartCycleCountHandler().Handle(
+                new StartCycleCountCommand(created.Value!.Id), CancellationToken.None);
+            if (started.IsFailure)
+            {
+                throw new InvalidOperationException(
+                    $"Test seed failed: {started.Error!.Code} — {started.Error.Message}");
+            }
+
+            return started.Value!;
+        }
+
+        private void SeedReasonCodeIfMissing(string code, string category)
+        {
+            if (!Db.ReasonCodes.Any(r => r.Code == code))
+            {
+                SeedReasonCode(code, category);
+            }
+        }
+    }
+}
+
+/// <summary>
+/// The shared in-memory store behind the fake repositories: one list per
+/// aggregate, so cross-aggregate lookups see the same rows the test seeded,
+/// exactly like one DbContext would.
+/// </summary>
+internal sealed class FakeDatabase
+{
+    public List<Batch> Batches { get; } = new();
+    public List<InventoryLedger> Ledger { get; } = new();
+    public List<StockBalance> Balances { get; } = new();
+    public List<StockReservation> Reservations { get; } = new();
+    public List<StockAllocation> Allocations { get; } = new();
+    public List<StockAdjustment> Adjustments { get; } = new();
+    public List<CycleCount> Counts { get; } = new();
+    public List<CycleCountLine> CountLines { get; } = new();
+    public List<ReasonCode> ReasonCodes { get; } = new();
+}
+
+/// <summary>
+/// Generic in-memory stand-in for <see cref="IRepository{T}"/>.
+/// Mirrors the EF behaviour the handlers rely on: Add assigns a Guid id when
+/// the entity has none yet (EF Core generates Guid keys on Add), ListAsync
+/// filters, orders deterministically (CreatedAt, then Id) and pages.
+/// TenantId is NOT stamped here — the DbContext owns stamping in production.
+/// </summary>
+internal class InMemoryRepository<T> : IRepository<T> where T : class
+{
+    private readonly List<T> _store;
+
+    public InMemoryRepository() : this(new List<T>())
+    {
+    }
+
+    public InMemoryRepository(List<T> store)
+    {
+        _store = store;
+    }
+
+    public IReadOnlyList<T> Items => _store;
+
+    public Task<T?> GetByIdAsync(Guid id, CancellationToken ct = default)
+    {
+        var found = _store.FirstOrDefault(e => ReadId(e) == id);
+        return Task.FromResult(found);
+    }
+
+    public Task<bool> ExistsAsync(
+        Expression<Func<T, bool>> predicate, CancellationToken ct = default)
+    {
+        return Task.FromResult(_store.Any(predicate.Compile()));
+    }
+
+    public Task<PagedResult<T>> ListAsync(
+        Expression<Func<T, bool>>? predicate, PaginationParams paging,
+        CancellationToken ct = default)
+    {
+        IEnumerable<T> query = _store;
+        if (predicate is not null)
+        {
+            var compiled = predicate.Compile();
+            query = query.Where(compiled);
+        }
+
+        var ordered = query
+            .OrderBy(ReadCreatedAt)
+            .ThenBy(ReadId)
+            .ToList();
+        var page = paging.NormalizedPage;
+        var pageSize = paging.NormalizedPageSize;
+        var items = ordered.Skip((page - 1) * pageSize).Take(pageSize).ToList();
+        return Task.FromResult(new PagedResult<T>(items, page, pageSize, ordered.Count));
+    }
+
+    public void Add(T entity)
+    {
+        if (ReadId(entity) == Guid.Empty)
+        {
+            WriteId(entity, Guid.NewGuid());
+        }
+
+        _store.Add(entity);
+    }
+
+    public void Remove(T entity)
+    {
+        _store.Remove(entity);
+    }
+
+    private static Guid ReadId(T entity)
+    {
+        var prop = typeof(T).GetProperty("Id")
+            ?? throw new InvalidOperationException($"{typeof(T).Name} has no Id property.");
+        return (Guid)prop.GetValue(entity)!;
+    }
+
+    private static void WriteId(T entity, Guid id)
+    {
+        var prop = typeof(T).GetProperty("Id")
+            ?? throw new InvalidOperationException($"{typeof(T).Name}.Id has no setter.");
+        var setter = prop.GetSetMethod(nonPublic: true)
+            ?? throw new InvalidOperationException($"{typeof(T).Name}.Id has no setter.");
+        setter.Invoke(entity, new object[] { id });
+    }
+
+    private static DateTimeOffset ReadCreatedAt(T entity)
+    {
+        var prop = typeof(T).GetProperty("CreatedAt");
+        return prop is null ? DateTimeOffset.MinValue : (DateTimeOffset)prop.GetValue(entity)!;
+    }
+}
+
+/// <summary>
+/// One fake per aggregate interface: the aggregate interfaces are empty
+/// extensions of IRepository&lt;T&gt;, so each fake is just the generic
+/// in-memory repository typed to that aggregate's interface. The handler
+/// constructors take the aggregate interfaces, not IRepository&lt;T&gt;.
+/// The balance fake also implements the tenant-scoped lookup the stock
+/// posting service uses for background consumers (event tenant, not the
+/// ambient provider).
+/// </summary>
+internal sealed class FakeBatchRepository : InMemoryRepository<Batch>, IBatchRepository
+{
+    public FakeBatchRepository(List<Batch> store) : base(store)
+    {
+    }
+}
+
+internal sealed class FakeInventoryLedgerRepository : InMemoryRepository<InventoryLedger>, IInventoryLedgerRepository
+{
+    public FakeInventoryLedgerRepository(List<InventoryLedger> store) : base(store)
+    {
+    }
+}
+
+internal sealed class FakeStockBalanceRepository : InMemoryRepository<StockBalance>, IStockBalanceRepository
+{
+    public FakeStockBalanceRepository(List<StockBalance> store) : base(store)
+    {
+    }
+
+    public Task<StockBalance?> GetBySkuStoreAsync(Guid skuId, Guid storeId, CancellationToken ct = default)
+    {
+        var found = Items.FirstOrDefault(b => b.SkuId == skuId && b.StoreId == storeId);
+        return Task.FromResult(found);
+    }
+
+    public Task<StockBalance?> GetBySkuStoreForTenantAsync(Guid tenantId, Guid skuId, Guid storeId,
+        CancellationToken ct = default)
+    {
+        var found = Items.FirstOrDefault(b => b.TenantId == tenantId && b.SkuId == skuId && b.StoreId == storeId);
+        return Task.FromResult(found);
+    }
+}
+
+internal sealed class FakeStockReservationRepository : InMemoryRepository<StockReservation>, IStockReservationRepository
+{
+    public FakeStockReservationRepository(List<StockReservation> store) : base(store)
+    {
+    }
+}
+
+internal sealed class FakeStockAllocationRepository : InMemoryRepository<StockAllocation>, IStockAllocationRepository
+{
+    public FakeStockAllocationRepository(List<StockAllocation> store) : base(store)
+    {
+    }
+}
+
+internal sealed class FakeStockAdjustmentRepository : InMemoryRepository<StockAdjustment>, IStockAdjustmentRepository
+{
+    public FakeStockAdjustmentRepository(List<StockAdjustment> store) : base(store)
+    {
+    }
+}
+
+internal sealed class FakeCycleCountRepository : InMemoryRepository<CycleCount>, ICycleCountRepository
+{
+    public FakeCycleCountRepository(List<CycleCount> store) : base(store)
+    {
+    }
+}
+
+internal sealed class FakeCycleCountLineRepository : InMemoryRepository<CycleCountLine>, ICycleCountLineRepository
+{
+    public FakeCycleCountLineRepository(List<CycleCountLine> store) : base(store)
+    {
+    }
+}
+
+internal sealed class FakeReasonCodeRepository : InMemoryRepository<ReasonCode>, IReasonCodeRepository
+{
+    public FakeReasonCodeRepository(List<ReasonCode> store) : base(store)
+    {
+    }
+}
+
+internal sealed class FakeUnitOfWork : IUnitOfWork
+{
+    public int SaveChangesCalls { get; private set; }
+
+    public Task<int> SaveChangesAsync(CancellationToken ct = default)
+    {
+        SaveChangesCalls++;
+        return Task.FromResult(1);
+    }
+}
+
+internal sealed class RecordingOutboxWriter : IOutboxWriter
+{
+    public List<(string AggregateType, Guid AggregateId, string EventType, object Payload)> Written { get; } = new();
+
+    public Task AddAsync(
+        string aggregateType, Guid aggregateId, string eventType, object payload,
+        CancellationToken ct = default)
+    {
+        Written.Add((aggregateType, aggregateId, eventType, payload));
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>
+/// In-memory stand-in for <see cref="IInboxStore"/>: records an event id
+/// once; a second recording of the same id returns false, exactly like the
+/// real EfInboxStore's unique event id.
+/// </summary>
+internal sealed class FakeInboxStore : IInboxStore
+{
+    public List<(string EventId, Guid TenantId)> Recorded { get; } = new();
+
+    public Task<bool> TryRecordAsync(string eventId, Guid tenantId, CancellationToken ct = default)
+    {
+        if (Recorded.Any(r => r.EventId == eventId))
+        {
+            return Task.FromResult(false);
+        }
+
+        Recorded.Add((eventId, tenantId));
+        return Task.FromResult(true);
+    }
+}
