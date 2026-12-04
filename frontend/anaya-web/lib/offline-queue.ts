@@ -27,6 +27,8 @@ export type OfflineLineDraft = {
   unitPrice: number;
   discount: number;
   taxRate: number;
+  /** Picked batch, or null when the product has no batches. */
+  batchId: string | null;
 };
 
 export type OfflinePaymentDraft = {

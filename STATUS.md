@@ -91,28 +91,28 @@ Library, not in this zip — open them from the app. The 182-screen
 inventory, the M01 freeze draft, the 25-slide deck and the PlantUML
 diagrams are separate deliverables, not in this zip.
 
-**anaya-web (2026-12-04) — the real web app, foundation + POS day steps 2–3
-built and verified here:** Next.js 16.5.0 + React 19 + TypeScript, port 3000.
-`npm run build` 0 errors (19/19 pages), `npm run lint` clean, `npm test`
-89/89 pass, dev-server smoke green (entry pages 200, `/app/*` 307 →
-`/login` without a token, all four dashboards 200 with the demo badge
-while the backend is down; `/app/pos/sell` and `/app/pos/return` 200 with
-the badge, session gate + bill lookup in the HTML). Real Keycloak sign-in
+**anaya-web (2026-12-04) — the real web app, foundation + the full POS day
+loop + Catalog masters, built and verified here:** Next.js 16.5.0 + React 19
++ TypeScript, port 3000. `npm run build` 0 errors (27/27 pages),
+`npm run lint` clean, `npm test` 144/144 pass (14 files), dev-server smoke
+green (entry pages 200, `/app/*` 307 → `/login` without a token, all pages
+200 with the demo badge while the backend is down). Real Keycloak sign-in
 (realm `anaya`, client `anaya-web`, callback `/auth/callback`) and a typed
 API client to the Gateway — live when the stack is up, labelled demo figures
-when it is not. Sell at POS (day step 2) and Handle a return (day step 3)
-are complete: all five payment methods, barcode scan, receipt print,
-capture, GST rate from the HSN master, till picker from a config-backed
-store directory, a real offline queue with sync + conflict resolution, and
-exchange pricing computed from the live price lookup. Frozen integration
-points are documented in `frontend/anaya-web/INTEGRATION_POINTS.md`
-(payment gateway, store directory, refund value; GST rate implemented from
-HSN masters). Remaining known gaps are listed in
-`FRONTEND_EXIT_CHECK.md` (no customer linking, no payment reference, no
-batch selection, no ATP check at the till, return lookup capped at 1,000
-bills, search capped at 20, no Close-the-day screen yet). Not yet proven
-live here (no backend runs in this sandbox) — the live proof is
-`FRONTEND_EXIT_CHECK.md` Steps 4–5, on your machine.
+when it is not. The day loop is complete: open day (inline in Sell), Sell
+(all five methods, scan, print, capture, HSN tax, offline queue), Handle a
+return (inspect, one outcome, live exchange pricing), Receive stock (GRN +
+QC), Check stock (balances, ATP, ledger), Close the day (payment mix,
+variance, checklist). Catalog masters: brands, categories, UoM, SKUs
+(guarded deletes), tax slabs + HSN read-only. Till follow-ons closed:
+payment reference, batch selection (survives the offline queue), ATP check
+at completion. Frozen integration points are documented in
+`frontend/anaya-web/INTEGRATION_POINTS.md`. Remaining known gaps are listed
+in `FRONTEND_EXIT_CHECK.md` (no customer linking, return lookup capped at
+1,000 bills, search capped at 20, demo carries 3 SKUs not 12, no 3-way
+match, no batch creation, no reorder levels). Not yet proven live here (no
+backend runs in this sandbox) — the live proof is `FRONTEND_EXIT_CHECK.md`
+Steps 4–5, on your machine.
 
 ## Decisions still open (yours)
 

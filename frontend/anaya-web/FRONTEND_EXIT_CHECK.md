@@ -14,8 +14,8 @@ machine with the stack up.
 
 Pass = all of 1–5 below:
 
-1. `npm install` then `npm run build` → 0 errors, 19/19 pages generated.
-2. `npm run lint` → clean. `npm test` (`vitest run`) → 43/43 pass (5 files).
+1. `npm install` then `npm run build` → 0 errors, 27/27 pages generated.
+2. `npm run lint` → clean. `npm test` (`vitest run`) → 144/144 pass (14 files).
 3. `npm run dev`, every route answers (Step 3 table) with the demo badge on
    the dashboards while the backend is down.
 4. With the stack up (`docker compose up -d` in anaya-service-template):
@@ -30,9 +30,9 @@ Pass = all of 1–5 below:
 ```bash
 cd frontend/anaya-web
 npm install
-npm run build   # expect: Compiled successfully, 19/19 pages, 0 errors
+npm run build   # expect: Compiled successfully, 27/27 pages, 0 errors
 npm run lint    # expect: clean
-npm test        # expect: 5 files, 43 tests, all pass
+npm test        # expect: 14 files, 144 tests, all pass
 ```
 
 Route table from the build (verified):
@@ -47,6 +47,10 @@ Route table from the build (verified):
 | `/app/dashboard/owner`, `/manager`, `/cashier`, `/stockkeeper` | Partial prerender (shell static, figures stream in) |
 | `/app/pos/sell` | Partial prerender — Sell at POS (day step 2) |
 | `/app/pos/return` | Partial prerender — Handle a return (day step 3) |
+| `/app/pos/close-day` | Partial prerender — Close the day (day step 6) |
+| `/app/stock/receive` | Partial prerender — Receive stock (day step 4) |
+| `/app/stock/check` | Partial prerender — Check stock (day step 5) |
+| `/app/catalog`, `/catalog/brands`, `/catalog/categories`, `/catalog/uoms`, `/catalog/skus` | Partial prerender — Catalog masters hub + one page per master |
 
 ## Step 2 — Run it (no backend needed)
 
@@ -120,6 +124,63 @@ With the stack up and signed in as Owner:
 3. Stock Keeper dashboard: Colgate / Toor Dal / Amul Milk balances come
    from the live Inventory stock-balances endpoint.
 
+## POS day steps 4–6 + Catalog masters (proven here, 2026-12-04, backend down)
+
+**Close the day (`/app/pos/close-day`, step 6):** day summary (bills, sales
+total, cash taken, expected cash), payment mix, closing-cash input with
+live variance (over/short/even), 3-item close checklist, closed summary on
+success. Expected cash is the service's figure (opening + cash on COMPLETED
+sales, capped per sale at its grand total). If no day is open the page says
+so and links to Sell. Demo mode computes from the in-memory demo day
+(open a demo day in Sell first) — it does not seed the dashboard constants
+(₹18,450 / 62 bills) as the demo day.
+
+**Receive stock (`/app/stock/receive`, step 4):** open POs with received
+progress → GRN form (arrived/accepted per line, optional batch from ACTIVE
+batches; accepted ≤ received ≤ still owed, over-receipt refused) → QC
+per line (a failed line rejects everything on it) → post; result states
+stock went up with a ledger row per line. No 3-way match here (Finance,
+later). No batch creation (existing batches only).
+
+**Check stock (`/app/stock/check`, step 5):** balances per SKU/store
+(physical, reserved, allocated, quarantined, ATP) with low rows
+highlighted, per-SKU ledger with the ATP working (28 − 5 − 3 − 2 = 18).
+Live rows flag only when ATP is 0 (no reorder-level master exists in v1).
+
+**Catalog masters (`/app/catalog`, hub + brands/categories/uoms/skus):**
+list + search, create + edit (codes immutable after creation), guarded
+delete (in-use → 409, honestly shown). Tax slabs and HSN masters are
+read-only reference lists (rates "Not set" where unconfirmed). SKU prices
+live in Pricing, not here. Demo carries 3 SKUs, not 12 — only three demo
+products are established by name; the other nine are not invented. Variant
+groups and SKU UoM conversions have no UI (structure only, RQ-06).
+
+**Till follow-ons (all three closed):** payment reference on every method
+(UPI txn id, card auth code, voucher code, credit reference, optional for
+cash) shown on the receipt; batch picker on sale lines where batches
+exist (batchId survives the offline queue — fixed after the track landed,
+see below); ATP check at completion — blocks with the SKU and available
+qty named when a line exceeds ATP (Gate G1), and blocks when the stock
+read itself fails rather than completing blind. The ATP check runs only at
+completion, not when a line is added; no ATP check on offline completion
+or sync replay (stock cannot be read without a connection).
+
+Verified here: build 0 errors 27/27 pages; lint clean; tests 144/144 (14
+files); dev smoke — all six new routes 307 without a cookie and 200 with
+one, each with the demo badge; close-day shows "No day is open" on a fresh
+server, check-stock shows the demo balances, catalog hub shows all five
+masters. Live proof (with the stack up) is the same as Steps 4–5.
+
+**Fixes applied by Rio during verification (2026-12-04):**
+- The till imported a value (`newInvoiceNumber`) from server-only
+  `lib/pos-api.ts` into the client component — fixed earlier by moving it
+  to client-safe `lib/invoice.ts`.
+- `vitest.config.ts` had no `@/` alias, so the close-day test file failed
+  to collect — added the alias (mirrors tsconfig).
+- Offline drafts dropped the picked batch (`OfflineLineDraft` had no
+  batchId) — added it to the draft type, both queue sites in the till,
+  and the sync replay (match + re-add). Test fixtures updated.
+
 ## POS day steps 2–3 — Sell + Handle a return (proven here, 2026-12-04, backend down)
 
 **Sell (`/app/pos/sell`):** session gate with an inline open-day form (Till 1,
@@ -192,6 +253,9 @@ against it.
   100/page, max 10 pages (older bills unfindable), till product search
   capped at 20 results, first page only. No Close-the-day screen yet
   (day step 6; backend endpoint exists).
+  — CLOSED 2026-12-04: payment reference, batch selection and the ATP
+  check are all on the till (see "Till follow-ons" above); return lookup
+  and search caps remain. Close the day is built (see above).
 
 ## What is demo / placeholder in v1 (not hidden)
 
@@ -253,8 +317,9 @@ against it.
 
 ## After this passes
 
-The next frontend steps are the remaining POS day screens in day order —
-close the day (step 6), then receive stock and check stock (steps 4–5) —
-then Catalog masters, then the remaining 182-screen inventory one module at
-a time. Each screen follows this foundation's pattern: server component,
-typed client, live-first with the labelled demo fallback.
+The day loop is now complete in the app (open → sell → return → receive →
+check → close) and the Catalog masters are in. The next frontend steps are
+the remaining 182-screen inventory one module at a time — Procurement
+(POs, suppliers, 3-way match), then Warehouse, Orders, Production, Finance
+and the rest — each screen following this foundation's pattern: server
+component, typed client, live-first with the labelled demo fallback.

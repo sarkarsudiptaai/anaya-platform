@@ -13,11 +13,16 @@ vi.mock('next/headers', () => ({
 vi.mock('server-only', () => ({}));
 
 import {
+  addSaleLine,
+  atpShortfallMessage,
   capturePayment,
   createSale,
   enqueueOfflineSync,
+  findAtpShortfall,
+  getAtpForSku,
   getEffectivePrice,
   isGuid,
+  listBatches,
   markOfflineSyncSynced,
   newInvoiceNumber,
   openDaySession,
@@ -280,5 +285,220 @@ describe('offline sync queue', () => {
     );
     expect(result.ok).toBe(true);
     expect(result.data?.status).toBe('RESOLVED');
+  });
+});
+
+describe('listBatches', () => {
+  it('returns the SKU’s ACTIVE batches with their codes', async () => {
+    stubFetch([
+      jsonResponse(200, {
+        items: [
+          {
+            id: '44444444-4444-4444-4444-444444444444',
+            skuId: 'sku-1',
+            batchCode: 'B-2026-001',
+            manufacturingDate: '2026-01-05',
+            expiryDate: '2026-12-31',
+            status: 'ACTIVE',
+            createdAt: '2026-01-05T00:00:00Z',
+            updatedAt: '2026-01-05T00:00:00Z',
+            version: 1,
+          },
+        ],
+        page: 1,
+        pageSize: 100,
+        total: 1,
+      }),
+    ]);
+    const result = await listBatches('sku-1');
+    expect(result.live).toBe(true);
+    expect(result.data?.items[0]?.batchCode).toBe('B-2026-001');
+  });
+
+  it('is not live when the gateway cannot be reached', async () => {
+    stubFetch([new Error('fetch failed')]);
+    const result = await listBatches('sku-1');
+    expect(result.live).toBe(false);
+    expect(result.data).toBeNull();
+  });
+});
+
+describe('getAtpForSku', () => {
+  it('returns the ATP worked example — 28 − 5 − 3 − 2 = 18', async () => {
+    stubFetch([
+      jsonResponse(200, {
+        skuId: 'sku-1',
+        storeId: '10000000-0000-4000-8000-000000000001',
+        physicalQty: 28,
+        reservedQty: 5,
+        allocatedQty: 3,
+        quarantinedQty: 2,
+        availableQty: 18,
+      }),
+    ]);
+    const result = await getAtpForSku(
+      'sku-1',
+      '10000000-0000-4000-8000-000000000001',
+    );
+    expect(result.live).toBe(true);
+    expect(result.data?.availableQty).toBe(18);
+  });
+
+  it('is not live when the gateway cannot be reached', async () => {
+    stubFetch([new Error('fetch failed')]);
+    const result = await getAtpForSku(
+      'sku-1',
+      '10000000-0000-4000-8000-000000000001',
+    );
+    expect(result.live).toBe(false);
+    expect(result.data).toBeNull();
+  });
+});
+
+describe('addSaleLine with a batch', () => {
+  it('sends the picked batchId with the line', async () => {
+    const fetchMock = stubFetch([
+      jsonResponse(200, {
+        id: 'line-1',
+        saleId: 'sale-1',
+        skuId: 'sku-1',
+        qty: 1,
+        unitPrice: 99,
+        discount: 0,
+        taxRate: 0,
+        taxAmount: 0,
+        lineTotal: 99,
+        batchId: '44444444-4444-4444-4444-444444444444',
+        createdAt: '2026-12-04T10:00:00Z',
+        updatedAt: '2026-12-04T10:00:00Z',
+        version: 1,
+      }),
+    ]);
+    const result = await addSaleLine('sale-1', {
+      skuId: 'sku-1',
+      qty: 1,
+      unitPrice: 99,
+      discount: 0,
+      taxRate: 0,
+      batchId: '44444444-4444-4444-4444-444444444444',
+    });
+    expect(result.ok).toBe(true);
+    const body = JSON.parse(
+      String(fetchMock.mock.calls[0]?.[1]?.body ?? '{}'),
+    ) as { batchId?: unknown };
+    expect(body.batchId).toBe('44444444-4444-4444-4444-444444444444');
+  });
+
+  it('sends batchId null when no batch was picked', async () => {
+    const fetchMock = stubFetch([
+      jsonResponse(200, {
+        id: 'line-1',
+        saleId: 'sale-1',
+        skuId: 'sku-1',
+        qty: 1,
+        unitPrice: 99,
+        discount: 0,
+        taxRate: 0,
+        taxAmount: 0,
+        lineTotal: 99,
+        batchId: null,
+        createdAt: '2026-12-04T10:00:00Z',
+        updatedAt: '2026-12-04T10:00:00Z',
+        version: 1,
+      }),
+    ]);
+    const result = await addSaleLine('sale-1', {
+      skuId: 'sku-1',
+      qty: 1,
+      unitPrice: 99,
+      discount: 0,
+      taxRate: 0,
+    });
+    expect(result.ok).toBe(true);
+    const body = JSON.parse(
+      String(fetchMock.mock.calls[0]?.[1]?.body ?? '{}'),
+    ) as { batchId?: unknown };
+    expect(body.batchId).toBeNull();
+  });
+});
+
+describe('findAtpShortfall', () => {
+  it('returns null when every line is covered', () => {
+    expect(
+      findAtpShortfall(
+        [
+          { skuId: 'a', qty: 2 },
+          { skuId: 'b', qty: 6 },
+        ],
+        { a: 18, b: 6 },
+        { a: 'Colgate', b: 'Toor Dal' },
+      ),
+    ).toBeNull();
+  });
+
+  it('sums two lines of the same product before comparing', () => {
+    expect(
+      findAtpShortfall(
+        [
+          { skuId: 'a', qty: 10 },
+          { skuId: 'a', qty: 9 },
+        ],
+        { a: 18 },
+        { a: 'Colgate' },
+      ),
+    ).toEqual({
+      skuId: 'a',
+      name: 'Colgate',
+      needed: 19,
+      available: 18,
+    });
+  });
+
+  it('treats a product with no stock record as zero available', () => {
+    expect(
+      findAtpShortfall(
+        [{ skuId: 'a', qty: 1 }],
+        {},
+        { a: 'Colgate' },
+      ),
+    ).toEqual({
+      skuId: 'a',
+      name: 'Colgate',
+      needed: 1,
+      available: 0,
+    });
+  });
+
+  it('names the first shortfall only', () => {
+    expect(
+      findAtpShortfall(
+        [
+          { skuId: 'a', qty: 1 },
+          { skuId: 'b', qty: 9 },
+        ],
+        { a: 18, b: 6 },
+        { a: 'Colgate', b: 'Toor Dal' },
+      ),
+    ).toEqual({
+      skuId: 'b',
+      name: 'Toor Dal',
+      needed: 9,
+      available: 6,
+    });
+  });
+});
+
+describe('atpShortfallMessage', () => {
+  it('names the product, the available qty and the Gate G1 reason', () => {
+    expect(
+      atpShortfallMessage({
+        skuId: 'b',
+        name: 'Toor Dal',
+        needed: 9,
+        available: 6,
+      }),
+    ).toBe(
+      'Only 6 Toor Dal available — this sale needs 9. Negative stock is not allowed, so reduce the quantity before completing the sale.',
+    );
   });
 });

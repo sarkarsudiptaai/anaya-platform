@@ -17,7 +17,7 @@ import Dashlet from '@/components/ui/Dashlet';
 import StatusPill from '@/components/ui/StatusPill';
 import type { DaySession, Sale } from '@/lib/api';
 import { newInvoiceNumber } from '@/lib/invoice';
-import { type SaleLine, type SalePayment } from '@/lib/pos-api';
+import { type Batch, type SaleLine, type SalePayment } from '@/lib/pos-api';
 import {
   LocalStorageOfflineQueueStore,
   LocalStorageProductCacheStore,
@@ -32,6 +32,7 @@ import {
   addPayment,
   capturePaymentAction,
   completeSaleAction,
+  listBatchesAction,
   removeLine,
   replaceLine,
   resolveBarcodeAction,
@@ -114,6 +115,10 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
   const [isPending, startTransition] = useTransition();
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scanInput = useRef<HTMLInputElement | null>(null);
+  // Live batches per SKU, for the batch picker on a sale line. Fetched
+  // once per SKU per sale; demo mode has no batches, so it stays empty.
+  const [batchesBySku, setBatchesBySku] = useState<Record<string, Batch[]>>({});
+  const batchesRequested = useRef<Set<string>>(new Set());
   // Offline selling: the sale is built in the browser from the products
   // this till has seen (last price shown, cashier confirms it), then
   // queued in the outbox and synced when the connection is back.
@@ -249,6 +254,7 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
         unitPrice: l.unitPrice,
         discount: l.discount,
         taxRate: l.taxRate,
+        batchId: l.batchId ?? null,
       })),
       payments: payments.map((p) => ({
         method: p.method,
@@ -299,6 +305,25 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
       if (searchTimer.current) clearTimeout(searchTimer.current);
     };
   }, [query, mode, offline, cachedProducts]);
+
+  // Live batches for the products on this bill, for the batch picker.
+  // Fetched once per SKU; a product with no batches simply has no picker.
+  // Demo mode has no batches and offline sales cannot reach Inventory.
+  useEffect(() => {
+    if (mode !== 'live' || offline) return;
+    const missing = [...new Set(lines.map((l) => l.skuId))].filter(
+      (skuId) => !(skuId in batchesBySku) && !batchesRequested.current.has(skuId),
+    );
+    if (missing.length === 0) return;
+    for (const skuId of missing) {
+      batchesRequested.current.add(skuId);
+      listBatchesAction(mode, skuId).then((r) => {
+        if (r.ok) {
+          setBatchesBySku((prev) => ({ ...prev, [skuId]: r.items }));
+        }
+      });
+    }
+  }, [lines, mode, offline, batchesBySku]);
 
   function handleQueryChange(value: string): void {
     setQuery(value);
@@ -513,6 +538,32 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
     });
   }
 
+  /** Pick (or clear) the batch on a line. Lines are never edited — the old line is removed and re-added with the same charged price and the new batch. */
+  function handleBatch(line: SaleLine, batchId: string | null): void {
+    if (!sale || batchId === line.batchId) return;
+    if (offline) {
+      updateOfflineLines(
+        lines.map((l) =>
+          l.id === line.id
+            ? { ...l, batchId, updatedAt: new Date().toISOString() }
+            : l,
+        ),
+      );
+      return;
+    }
+    run(
+      () =>
+        replaceLine(mode, sale.id, line, {
+          qty: line.qty,
+          discount: line.discount,
+          batchId,
+        }),
+      (r) => {
+        if (r.state) applyState(r.state);
+      },
+    );
+  }
+
   function handlePay(): void {
     if (!sale) return;
     const amount = Number(payAmount);
@@ -520,8 +571,7 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
       setError('Payment must be more than zero.');
       return;
     }
-    const reference =
-      method === 'CASH' ? null : payReference.trim() || null;
+    const reference = payReference.trim() || null;
     if (offline) {
       const payment: SalePayment = {
         id: `offline-payment-${crypto.randomUUID()}`,
@@ -572,6 +622,7 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
           unitPrice: l.unitPrice,
           discount: l.discount,
           taxRate: l.taxRate,
+          batchId: l.batchId ?? null,
         })),
         payments: payments.map((p) => ({
           method: p.method,
@@ -625,6 +676,15 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
 
   const lineName = (line: SaleLine): string =>
     names[line.skuId] ?? shortId(line.skuId);
+
+  /** The batch code for a line, or the id's first 8 characters when the batch list has not been fetched. */
+  const batchLabel = (line: SaleLine): string => {
+    if (!line.batchId) return '';
+    const found = (batchesBySku[line.skuId] ?? []).find(
+      (b) => b.id === line.batchId,
+    );
+    return found ? found.batchCode : shortId(line.batchId);
+  };
 
   return (
     <div>
@@ -698,7 +758,14 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
               <tbody>
                 {receipt.lines.map((l) => (
                   <tr key={l.id} className="border-t border-slate-800">
-                    <td className="py-2">{lineName(l)}</td>
+                    <td className="py-2">
+                      {lineName(l)}
+                      {l.batchId ? (
+                        <span className="block text-xs text-slate-500">
+                          Batch {batchLabel(l)}
+                        </span>
+                      ) : null}
+                    </td>
                     <td className="py-2">{formatInr(l.unitPrice)}</td>
                     <td className="py-2">{l.qty}</td>
                     <td className="py-2 text-right">{formatInr(l.lineTotal)}</td>
@@ -717,9 +784,15 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
               {changeDue(receipt.sale.grandTotal, paidTotal(receipt.payments)) > 0
                 ? ` · Change ${formatInr(changeDue(receipt.sale.grandTotal, paidTotal(receipt.payments)))}`
                 : ''}
-              {' · '}
-              {receipt.payments.map((p) => p.method).join(', ')}
             </p>
+            <ul className="mt-1 space-y-0.5 text-sm text-slate-300">
+              {receipt.payments.map((p) => (
+                <li key={p.id}>
+                  {p.method} · {formatInr(p.amount)} · {p.status}
+                  {p.reference ? ` · Ref: ${p.reference}` : ''}
+                </li>
+              ))}
+            </ul>
             {mode === 'demo' ? (
               <p className="mt-2 text-sm font-semibold text-amber-300">
                 Demo — not a real sale
@@ -880,7 +953,36 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
                   <tbody>
                     {lines.map((line) => (
                       <tr key={line.id} className="border-t border-slate-800 align-top">
-                        <td className="py-2">{lineName(line)}</td>
+                        <td className="py-2">
+                          {lineName(line)}
+                          {mode === 'live' &&
+                          !offline &&
+                          (batchesBySku[line.skuId] ?? []).length > 0 ? (
+                            <span className="mt-1 block">
+                              <select
+                                aria-label={`Batch for ${lineName(line)}`}
+                                value={line.batchId ?? ''}
+                                onChange={(e) =>
+                                  handleBatch(line, e.target.value || null)
+                                }
+                                className="w-40 rounded border border-[#334155] bg-[#0b1220] px-2 py-1 text-xs text-white"
+                                disabled={isPending}
+                              >
+                                <option value="">No batch</option>
+                                {(batchesBySku[line.skuId] ?? []).map((b) => (
+                                  <option key={b.id} value={b.id}>
+                                    {b.batchCode}
+                                    {b.expiryDate ? ` · exp ${b.expiryDate}` : ''}
+                                  </option>
+                                ))}
+                              </select>
+                            </span>
+                          ) : line.batchId ? (
+                            <span className="block text-xs text-slate-500">
+                              Batch {batchLabel(line)}
+                            </span>
+                          ) : null}
+                        </td>
                         <td className="py-2">
                           {offline ? (
                             <input
@@ -1012,39 +1114,41 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
                 ))}
               </div>
 
-              {method !== 'CASH' ? (
-                <div className="mt-3">
-                  <label
-                    htmlFor="pay-reference"
-                    className="mb-1 block text-sm font-medium text-slate-300"
-                  >
-                    {method === 'VOUCHER'
-                      ? 'Voucher code'
+              <div className="mt-3">
+                <label
+                  htmlFor="pay-reference"
+                  className="mb-1 block text-sm font-medium text-slate-300"
+                >
+                  {method === 'VOUCHER'
+                    ? 'Voucher code'
+                    : method === 'CREDIT'
+                      ? 'Customer reference'
+                      : method === 'UPI'
+                        ? 'UPI transaction id (optional)'
+                        : method === 'CARD'
+                          ? 'Card authorisation code (optional)'
+                          : 'Reference (optional)'}
+                </label>
+                <input
+                  id="pay-reference"
+                  type="text"
+                  value={payReference}
+                  onChange={(e) => setPayReference(e.target.value)}
+                  placeholder={
+                    method === 'VOUCHER'
+                      ? 'Enter the voucher code'
                       : method === 'CREDIT'
-                        ? 'Customer reference'
+                        ? 'Who is this credit sale for?'
                         : method === 'UPI'
-                          ? 'UPI transaction id (optional)'
-                          : 'Card authorisation code (optional)'}
-                  </label>
-                  <input
-                    id="pay-reference"
-                    type="text"
-                    value={payReference}
-                    onChange={(e) => setPayReference(e.target.value)}
-                    placeholder={
-                      method === 'VOUCHER'
-                        ? 'Enter the voucher code'
-                        : method === 'CREDIT'
-                          ? 'Who is this credit sale for?'
-                          : method === 'UPI'
-                            ? 'e.g. the UPI transaction id'
-                            : 'e.g. the authorisation code'
-                    }
-                    className={inputClass}
-                    autoComplete="off"
-                  />
-                </div>
-              ) : null}
+                          ? 'e.g. the UPI transaction id'
+                          : method === 'CARD'
+                            ? 'e.g. the authorisation code'
+                            : 'e.g. a till note or reference'
+                  }
+                  className={inputClass}
+                  autoComplete="off"
+                />
+              </div>
 
               <label htmlFor="pay-amount" className="mb-1 mt-3 block text-sm font-medium text-slate-300">
                 Amount

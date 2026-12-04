@@ -23,8 +23,8 @@ import {
 } from './offline-queue';
 
 const LINES: OfflineLineDraft[] = [
-  { skuId: 'sku-colgate', qty: 1, unitPrice: 99, discount: 0, taxRate: 5 },
-  { skuId: 'sku-dal', qty: 1, unitPrice: 165, discount: 0, taxRate: 0 },
+  { skuId: 'sku-colgate', qty: 1, unitPrice: 99, discount: 0, taxRate: 5, batchId: 'batch-1' },
+  { skuId: 'sku-dal', qty: 1, unitPrice: 165, discount: 0, taxRate: 0, batchId: null },
 ];
 
 const PAYMENTS: OfflinePaymentDraft[] = [

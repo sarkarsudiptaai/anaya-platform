@@ -66,6 +66,31 @@ export type EffectivePrice = {
   asOf: string;
 };
 
+/** One inventory batch (Inventory 5006, BatchResponse). */
+export type Batch = {
+  id: string;
+  skuId: string;
+  batchCode: string;
+  manufacturingDate: string | null;
+  expiryDate: string | null;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+  version: number;
+};
+
+/** Available-to-promise for one SKU at one store (Inventory 5006). */
+export type AvailableToPromise = {
+  skuId: string;
+  storeId: string;
+  physicalQty: number;
+  reservedQty: number;
+  allocatedQty: number;
+  quarantinedQty: number;
+  /** Physical − Reserved − Allocated − Quarantined; in-transit never promised. */
+  availableQty: number;
+};
+
 export type MutationResult<T> = {
   ok: boolean;
   status: number;
@@ -102,6 +127,52 @@ export function validateVoidApproval(
     return 'A person cannot approve their own void — ask someone else.';
   }
   return null;
+}
+
+export type AtpShortfall = {
+  skuId: string;
+  name: string;
+  needed: number;
+  available: number;
+};
+
+/**
+ * Pure ATP gate: given the sale's lines and the available qty per SKU,
+ * return the first shortfall, or null when every line is covered.
+ * Quantities are summed per SKU first — two lines of the same product
+ * count together. Negative stock is disallowed (Gate G1), so a shortfall
+ * blocks the sale.
+ */
+export function findAtpShortfall(
+  lines: { skuId: string; qty: number }[],
+  availableBySku: Record<string, number>,
+  namesBySku: Record<string, string>,
+): AtpShortfall | null {
+  const neededBySku = new Map<string, number>();
+  for (const line of lines) {
+    neededBySku.set(line.skuId, (neededBySku.get(line.skuId) ?? 0) + line.qty);
+  }
+  for (const [skuId, needed] of neededBySku) {
+    const available = availableBySku[skuId] ?? 0;
+    if (needed > available) {
+      return {
+        skuId,
+        name: namesBySku[skuId] ?? skuId,
+        needed,
+        available,
+      };
+    }
+  }
+  return null;
+}
+
+/** Plain-language block message for an ATP shortfall, naming the Gate G1 reason. */
+export function atpShortfallMessage(shortfall: AtpShortfall): string {
+  return (
+    `Only ${shortfall.available} ${shortfall.name} available — this sale ` +
+    `needs ${shortfall.needed}. Negative stock is not allowed, so reduce ` +
+    `the quantity before completing the sale.`
+  );
 }
 
 import { newInvoiceNumber } from './invoice';
@@ -326,7 +397,8 @@ export async function refreshSaleState(saleId: string): Promise<{
  * POST /pos/api/sales/{id}/lines — add one line. The price is already the
  * charged price (from Pricing at sale time); the API derives the totals.
  * Discount must not exceed the line value; taxRate is 0 in v1 (no rate
- * lookup in scope — GST wiring is a later step).
+ * lookup in scope — GST wiring is a later step). `batchId` is the picked
+ * batch, or null when the product has no batches.
  */
 export async function addSaleLine(
   saleId: string,
@@ -336,6 +408,7 @@ export async function addSaleLine(
     unitPrice: number;
     discount: number;
     taxRate: number;
+    batchId?: string | null;
   },
 ): Promise<MutationResult<SaleLine>> {
   return mutate<SaleLine>(`/pos/api/sales/${saleId}/lines`, {
@@ -346,7 +419,7 @@ export async function addSaleLine(
       unitPrice: input.unitPrice,
       discount: input.discount,
       taxRate: input.taxRate,
-      batchId: null,
+      batchId: input.batchId ?? null,
     }),
   });
 }
@@ -543,4 +616,34 @@ export function searchProducts(
   query: string,
 ): Promise<ApiResult<Paged<Sku>>> {
   return getSkus(query, 1, 20);
+}
+
+/**
+ * GET /inventory/api/batches?skuId=&status=ACTIVE — the SKU's live
+ * batches, for the batch picker on a sale line. Batches are per SKU
+ * (tenant-wide), not per store. An empty list means the product has no
+ * batches and the line keeps batchId null.
+ */
+export async function listBatches(
+  skuId: string,
+): Promise<ApiResult<Paged<Batch>>> {
+  const result = await gatewayJson<Paged<Batch>>(
+    `/inventory/api/batches?skuId=${encodeURIComponent(skuId)}&status=ACTIVE&page=1&pageSize=100`,
+  );
+  return { live: result.ok && result.data !== null, data: result.data };
+}
+
+/**
+ * GET /inventory/api/stock-balances/atp?skuId=&storeId= — ATP for one SKU
+ * at one store (Inventory 5006). ATP = Physical − Reserved − Allocated −
+ * Quarantined; a SKU with no stock at all answers ATP 0, not 404.
+ */
+export async function getAtpForSku(
+  skuId: string,
+  storeId: string,
+): Promise<ApiResult<AvailableToPromise>> {
+  const result = await gatewayJson<AvailableToPromise>(
+    `/inventory/api/stock-balances/atp?skuId=${encodeURIComponent(skuId)}&storeId=${encodeURIComponent(storeId)}`,
+  );
+  return { live: result.ok && result.data !== null, data: result.data };
 }

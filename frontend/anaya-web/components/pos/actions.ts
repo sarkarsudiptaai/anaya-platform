@@ -12,13 +12,18 @@ import { revalidatePath } from 'next/cache';
 import {
   addSaleLine,
   addSalePayment,
+  atpShortfallMessage,
   capturePayment,
   completeSale,
   createSale,
   enqueueOfflineSync,
+  findAtpShortfall,
+  getAtpForSku,
   getCurrentUserId,
   getEffectivePrice,
+  getSku,
   isGuid,
+  listBatches,
   listSyncConflicts,
   markOfflineSyncSynced,
   openDaySession,
@@ -28,11 +33,13 @@ import {
   searchProducts as searchProductsLive,
   validateVoidApproval,
   voidSale,
+  type Batch,
   type SaleLine,
   type TillSaleState,
 } from '@/lib/pos-api';
 import { getTaxRateSource } from '@/lib/tax-rates';
 import { getPaymentGateway } from '@/lib/payment-gateway';
+import { DEMO } from '@/lib/demo-data';
 import type { OfflineSaleDraft } from '@/lib/offline-queue';
 import {
   getAllTodaySales,
@@ -50,6 +57,7 @@ import {
   captureDemoPayment,
   completeDemoSale,
   createDemoSale,
+  getDemoSaleState,
   getDemoTodaySales,
   openDemoSession,
   removeDemoLine,
@@ -57,6 +65,17 @@ import {
 } from './demo-store';
 
 export type TillMode = 'live' | 'demo';
+
+/**
+ * Demo ATP by demo SKU id — the established figures: Colgate 18 (DEMO
+ * ATP worked example 28 − 5 − 3 − 2) and the low-stock figures Toor Dal 6,
+ * Amul Milk 41 (DEMO.lowStock). Nothing here is invented.
+ */
+const DEMO_ATP: Record<string, number> = {
+  'demo-colgate': DEMO.atpColgate.available,
+  'demo-toor-dal': 6,
+  'demo-amul-milk': 41,
+};
 
 export type TillActionResult = {
   ok: boolean;
@@ -248,11 +267,11 @@ export async function startSale(
   return { ok: true, state: refreshed.state };
 }
 
-/** Add one line — price from Pricing at sale time (live) or demo prices. The tax rate comes from the SKU's HSN master (lib/tax-rates); no HSN or no rate means 0, never an invented rate. */
+/** Add one line — price from Pricing at sale time (live) or demo prices. The tax rate comes from the SKU's HSN master (lib/tax-rates); no HSN or no rate means 0, never an invented rate. `batchId` is the picked batch, or null when the product has no batches. */
 export async function addLine(
   mode: TillMode,
   saleId: string,
-  input: { skuId: string; qty: number; discount: number; hsnCode?: string | null },
+  input: { skuId: string; qty: number; discount: number; hsnCode?: string | null; batchId?: string | null },
 ): Promise<TillActionResult> {
   if (!Number.isFinite(input.qty) || input.qty <= 0) {
     return { ok: false, error: 'Quantity must be at least 1.' };
@@ -290,6 +309,7 @@ export async function addLine(
     unitPrice,
     discount,
     taxRate,
+    batchId: input.batchId ?? null,
   });
   if (!added.ok) {
     return { ok: false, error: added.error ?? 'Could not add the line.' };
@@ -302,15 +322,33 @@ export async function addLine(
 }
 
 /**
- * Change a line's quantity or discount. Lines are never edited — the old
- * line is removed and re-added with the same charged price (the charged
- * price stands even if master prices changed).
+ * The live batches for one SKU, for the batch picker on a sale line.
+ * Demo mode has no batches — none are invented, so the list is empty and
+ * the picker never appears.
+ */
+export async function listBatchesAction(
+  mode: TillMode,
+  skuId: string,
+): Promise<{ ok: boolean; error?: string; items: Batch[] }> {
+  if (mode === 'demo') return { ok: true, items: [] };
+  const result = await listBatches(skuId);
+  if (!result.live) {
+    return { ok: false, error: 'Could not reach the Anaya services.', items: [] };
+  }
+  return { ok: true, items: result.data?.items ?? [] };
+}
+
+/**
+ * Change a line's quantity, discount or batch. Lines are never edited —
+ * the old line is removed and re-added with the same charged price (the
+ * charged price stands even if master prices changed). A batchId the
+ * caller does not name keeps the line's current batch.
  */
 export async function replaceLine(
   mode: TillMode,
   saleId: string,
   line: SaleLine,
-  input: { qty: number; discount: number },
+  input: { qty: number; discount: number; batchId?: string | null },
 ): Promise<TillActionResult> {
   if (!Number.isFinite(input.qty) || input.qty <= 0) {
     return { ok: false, error: 'Quantity must be at least 1.' };
@@ -340,6 +378,7 @@ export async function replaceLine(
     unitPrice: line.unitPrice,
     discount,
     taxRate: line.taxRate,
+    batchId: input.batchId ?? line.batchId,
   });
   if (!added.ok) {
     return { ok: false, error: added.error ?? 'Could not change the line.' };
@@ -460,20 +499,70 @@ export async function capturePaymentAction(
   return { ok: true, state: refreshed.state };
 }
 
-/** Complete the sale — needs ≥1 line and payments covering the total. */
+/**
+ * Complete the sale — needs ≥1 line and payments covering the total, and
+ * every line's quantity within the stock available to promise (ATP).
+ * Negative stock is disallowed (Gate G1), so a line over ATP blocks the
+ * sale with a plain message naming the product and what is available.
+ * Live mode reads ATP from Inventory per SKU; demo mode uses the DEMO
+ * ATP figures (Colgate 18, Toor Dal 6, Amul Milk 41). Offline sales
+ * cannot check stock — no connection — so the check does not run there;
+ * the synced sale is completed by the server as before.
+ */
 export async function completeSaleAction(
   mode: TillMode,
   saleId: string,
 ): Promise<TillActionResult> {
   if (mode === 'demo') {
-    const state = completeDemoSale(saleId);
+    const state = getDemoSaleState(saleId);
     if (!state) {
+      return { ok: false, error: 'The sale is no longer open.' };
+    }
+    const shortfall = findAtpShortfall(
+      state.lines,
+      DEMO_ATP,
+      Object.fromEntries(DEMO_PRODUCTS.map((p) => [p.skuId, p.name])),
+    );
+    if (shortfall) {
+      return { ok: false, error: atpShortfallMessage(shortfall) };
+    }
+    const completed = completeDemoSale(saleId);
+    if (!completed) {
       return {
         ok: false,
         error: 'The sale needs at least one line and payment covering the total.',
       };
     }
-    return { ok: true, state, todaySales: getDemoTodaySales() };
+    return { ok: true, state: completed, todaySales: getDemoTodaySales() };
+  }
+  const before = await refreshSaleState(saleId);
+  if (!before.ok || !before.state) {
+    return { ok: false, error: before.error ?? 'Could not read the sale.' };
+  }
+  const sale = before.state.sale;
+  if (sale.status !== 'DRAFT') {
+    return { ok: false, error: 'Only a draft sale can be completed.' };
+  }
+  const distinctSkus = [...new Set(before.state.lines.map((l) => l.skuId))];
+  const atpBySku: Record<string, number> = {};
+  const namesBySku: Record<string, string> = {};
+  for (const skuId of distinctSkus) {
+    const [atp, sku] = await Promise.all([
+      getAtpForSku(skuId, sale.storeId),
+      getSku(skuId),
+    ]);
+    if (sku.live && sku.data) namesBySku[skuId] = sku.data.name;
+    if (!atp.live || !atp.data) {
+      return {
+        ok: false,
+        error: `Could not check the stock for ${namesBySku[skuId] ?? 'this product'} — the sale cannot complete until stock is confirmed.`,
+      };
+    }
+    atpBySku[skuId] = atp.data.availableQty;
+  }
+  const shortfall = findAtpShortfall(before.state.lines, atpBySku, namesBySku);
+  if (shortfall) {
+    return { ok: false, error: atpShortfallMessage(shortfall) };
   }
   const completed = await completeSale(saleId);
   if (!completed.ok) {
@@ -604,7 +693,8 @@ export async function syncOfflineSaleAction(
           l.qty === line.qty &&
           l.unitPrice === line.unitPrice &&
           l.discount === line.discount &&
-          l.taxRate === line.taxRate,
+          l.taxRate === line.taxRate &&
+          (l.batchId ?? null) === (line.batchId ?? null),
       );
       if (present) continue;
       const added = await addSaleLine(sale.id, {
@@ -613,6 +703,7 @@ export async function syncOfflineSaleAction(
         unitPrice: line.unitPrice,
         discount: line.discount,
         taxRate: line.taxRate,
+        batchId: line.batchId ?? null,
       });
       if (!added.ok) {
         return { ok: false, error: added.error ?? 'Could not sync a line.' };
