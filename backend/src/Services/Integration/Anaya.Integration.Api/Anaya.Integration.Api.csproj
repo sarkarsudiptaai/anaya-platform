@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Anaya.Integration.Application\Anaya.Integration.Application.csproj" />
+    <ProjectReference Include="..\Anaya.Integration.Infrastructure\Anaya.Integration.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\..\Shared\Anaya.Shared.Kernel\Anaya.Shared.Kernel.csproj" />
+    <ProjectReference Include="..\..\..\Shared\Anaya.Shared.Security\Anaya.Shared.Security.csproj" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="8.0.10" />
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore" Version="8.0.10" />
+    <PackageReference Include="Swashbuckle.AspNetCore" Version="6.8.1" />
+  </ItemGroup>
+
+</Project>
