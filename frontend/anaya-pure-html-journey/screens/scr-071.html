@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SCR-071 Cycle Count List — Anaya Living</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:#1f2937;background:#f8fafc;line-height:1.5}
+a{color:#0f766e}
+.topbar{background:#0f766e;color:#fff;padding:12px 16px}
+.topbar .brand{font-size:20px;font-weight:700}
+.topbar .meta{font-size:13px;opacity:.92}
+.topbar a{color:#fff}
+.layout{display:flex;align-items:flex-start}
+.sidenav{width:220px;flex:0 0 220px;background:#fff;border-right:1px solid #e2e8f0;padding:12px;position:sticky;top:0;max-height:100vh;overflow:auto}
+.sidenav h3{font-size:12px;text-transform:uppercase;color:#64748b;margin:14px 0 6px}
+.sidenav a{display:block;padding:5px 6px;font-size:14px;text-decoration:none;border-radius:4px}
+.sidenav a:hover{background:#f0fdfa}
+main{flex:1;min-width:0;max-width:1100px;padding:16px 20px 40px}
+h1{font-size:24px;margin:6px 0 4px}
+h2{font-size:19px;margin:22px 0 8px;border-bottom:2px solid #0f766e;padding-bottom:4px}
+h3{font-size:16px;margin:16px 0 6px}
+.crumb{font-size:13px;color:#64748b}
+.crumb a{color:#64748b}
+.card{background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:14px 16px;margin:12px 0}
+.kv{border-collapse:collapse;width:100%;background:#fff}
+.kv th,.kv td{border:1px solid #e2e8f0;padding:8px 10px;text-align:left;font-size:14px;vertical-align:top}
+.kv th{background:#f0fdfa;width:190px}
+.tablewrap{overflow-x:auto;background:#fff;border:1px solid #e2e8f0;border-radius:8px}
+table.data{border-collapse:collapse;width:100%;min-width:560px}
+table.data th,table.data td{border:1px solid #e2e8f0;padding:8px 10px;text-align:left;font-size:14px;vertical-align:top}
+table.data th{background:#f0fdfa}
+.btn{display:inline-block;background:#0f766e;color:#fff !important;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:600;margin:6px 6px 6px 0}
+.btn.secondary{background:#fff;color:#0f766e !important;border:1px solid #0f766e}
+.tag{display:inline-block;background:#f0fdfa;border:1px solid #99f6e4;color:#0f766e;border-radius:999px;padding:2px 10px;font-size:12px;margin:2px 4px 2px 0}
+.note{background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:12px 14px;margin:12px 0;font-size:14px}
+.warn{background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:12px 14px;margin:12px 0;font-size:14px}
+.steps{list-style:none;padding:0;counter-reset:step}
+.steps li{counter-increment:step;background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:12px 14px;margin:8px 0}
+.steps li::before{content:counter(step) ". ";font-weight:700;color:#0f766e}
+.flowgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+.flowcard{background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:14px}
+.flowcard h3{margin-top:0}
+label{display:block;font-size:13px;font-weight:600;margin:10px 0 3px}
+input,select,textarea{width:100%;padding:9px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:15px;font-family:inherit;background:#fff}
+details{background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:10px 14px;margin:12px 0}
+summary{cursor:pointer;font-weight:600;color:#0f766e}
+footer{border-top:1px solid #e2e8f0;padding:14px 20px;font-size:13px;color:#64748b;background:#fff}
+.pager{display:flex;justify-content:space-between;gap:12px;margin-top:24px}
+.pager a{background:#fff;border:1px solid #e2e8f0;border-radius:6px;padding:10px 14px;text-decoration:none}
+@media (max-width:1024px){.sidenav{width:64px;flex-basis:64px}.sidenav a span{display:none}.sidenav h3{font-size:10px}}
+@media (max-width:768px){.layout{flex-direction:column}.sidenav{width:100%;flex-basis:auto;position:static;max-height:none;border-right:none;border-bottom:1px solid #e2e8f0}.sidenav a span{display:inline}.sidenav a{display:inline-block;margin:2px 4px 2px 0;border:1px solid #e2e8f0}main{padding:12px 14px 32px}h1{font-size:21px}}
+@media (max-width:390px){.topbar .brand{font-size:17px}.btn{display:block;text-align:center;margin:8px 0}.kv th{width:120px}}
+</style>
+</head>
+<body>
+<header class="topbar"><div class="brand">Anaya Living — Retail Ecosystem</div><div class="meta">Tenant: Anaya Living &nbsp;·&nbsp; Store: Main Road &nbsp;·&nbsp; Role: Store Mgr / Warehouse Mgr / Auditor &nbsp;·&nbsp; Pure HTML — no third-party dependency</div></header>
+<div class="layout">
+<nav class="sidenav"><h3>Journey</h3>
+<a href="../index.html"><span>🏠 </span>Home</a>
+<a href="../entry/e01-landing.html"><span>🚪 </span>Signup / Login</a>
+<a href="../index.html#flows"><span>🗺️ </span>Flow map (F1–F12)</a>
+<h3>Modules</h3>
+<a href="scr-001.html"><span>Master Data</span></a>
+<a href="scr-021.html"><span>Planning</span></a>
+<a href="scr-030.html"><span>Procurement</span></a>
+<a href="scr-042.html"><span>Production</span></a>
+<a href="scr-055.html"><span>Warehouse</span></a>
+<a href="scr-065.html"><span>Inventory</span></a>
+<a href="scr-074.html"><span>Pricing</span></a>
+<a href="scr-081.html"><span>POS &amp; Store Ops</span></a>
+<a href="scr-092.html"><span>Orders</span></a>
+<a href="scr-102.html"><span>Returns</span></a>
+<a href="scr-109.html"><span>Customers &amp; Loyalty</span></a>
+<a href="scr-116.html"><span>Finance</span></a>
+<a href="scr-129.html"><span>GST &amp; Reconciliation</span></a>
+<a href="scr-137.html"><span>Reporting &amp; BI</span></a>
+<a href="scr-163.html"><span>Admin &amp; Integrations</span></a>
+<a href="scr-175.html"><span>Exceptions &amp; AI</span></a>
+<h3>Flows</h3>
+<a href="../flows/f1.html"><span>F1</span></a>
+<a href="../flows/f2.html"><span>F2</span></a>
+<a href="../flows/f3.html"><span>F3</span></a>
+<a href="../flows/f4.html"><span>F4</span></a>
+<a href="../flows/f5.html"><span>F5</span></a>
+<a href="../flows/f6.html"><span>F6</span></a>
+<a href="../flows/f7.html"><span>F7</span></a>
+<a href="../flows/f8.html"><span>F8</span></a>
+<a href="../flows/f9.html"><span>F9</span></a>
+<a href="../flows/f10.html"><span>F10</span></a>
+<a href="../flows/f11.html"><span>F11</span></a>
+<a href="../flows/f12.html"><span>F12</span></a></nav>
+<main>
+<p class="crumb"><a href="../index.html">Home</a> &rsaquo; <a href="scr-065.html">Inventory</a> &rsaquo; SCR-071</p>
+<h1>SCR-071 Cycle Count List</h1>
+<table class="kv"><tr><th>Screen</th><td>SCR-071 — Cycle Count List</td></tr><tr><th>Module</th><td>Inventory</td></tr><tr><th>Trace</th><td>D2 §6 Counting; D3-I</td></tr><tr><th>Type</th><td>List</td></tr><tr><th>Primary role(s)</th><td>Store Mgr / Warehouse Mgr / Auditor</td></tr><tr><th>Purpose</th><td>List cycle counts and physical verification tasks</td></tr><tr><th>Source transaction</th><td>D3-I; D2 §6</td></tr><tr><th>Figma batch</th><td>Batch 3</td></tr><tr><th>MVP v4 coverage</th><td>Not in MVP</td></tr><tr><th>Ginesys</th><td>Unknown — to verify</td></tr><tr><th>Basis</th><td>General industry practice</td></tr></table><p><span class="tag">Desktop-only</span> Use at ≥1024px; at 390px show “Open on desktop” — no phone layout.</p><h2>Demo rows</h2><div class="tablewrap"><table class="data"><tr><th>Reference</th><th>Item / Party</th><th>Status</th><th>Value</th></tr><tr><td>INV-1001</td><td>Meera Joshi — retail sale</td><td>Paid</td><td>₹330 (v3 demo figure)</td></tr><tr><td>PO-2001</td><td>Anaya Wholesale — purchase order</td><td>Approved</td><td>₹1,780</td></tr><tr><td>Colgate</td><td>SKU — price ₹99, stock 28</td><td>Active</td><td>Available 18</td></tr><tr><td>Toor Dal</td><td>SKU — price ₹165</td><td>Active</td><td>—</td></tr></table></div><p>Demo data only. INV-1001 ₹330 is the v3 demo figure; a sandbox reuse at ₹115 is <strong>not</strong> live truth.</p><h2>Build spec</h2><p>Header: Cycle Counts. Table: Count | Location | Scope (SKUs) | Scheduled | Status (Planned / In Progress / Variances Open / Closed) | Counted by. Rows: demo counts for Anaya Living Main Road and Central Warehouse. Button: + New Count, Start Count. Note: &quot;A count is a task list; the counted quantities are entered on <a href="scr-072.html">SCR-072</a>.&quot; Footnote: desktop-only, no 390 frame.</p><h2>From here you can go to</h2><ul><li>Row click — a count → <a href="scr-072.html">SCR-072</a> <span class="tag">Instant</span></li></ul><div class="pager"><span><a href="scr-070.html">← SCR-070 Safety Stock &amp; Reorder Configuration</a></span><span><a href="scr-072.html">SCR-072 Count Entry &amp; Variance →</a></span></div><p><a href="../entry/e09b-manager-dashboard.html">Back to dashboard (Store Manager Dashboard)</a> · <a href="../index.html">Home</a></p>
+</main>
+</div>
+<footer>Pure HTML — no third-party dependency. Demo data only. Gate G1: weighted average valuation; negative stock disallowed. Ginesys: Unknown — to verify. Nothing on this page leaves your computer.</footer>
+</body>
+</html>
