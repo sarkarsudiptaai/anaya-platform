@@ -14,9 +14,10 @@ confirmed order reserves nothing. Both gaps were recorded at handover in
 them and adds the two further legs the event contracts already define
 (cancel/release, dispatch/consume), so the pass is five legs, not two.
 
-Queue context: 11 exit checks are queued unrun on Babi's machine (Catalog v2,
+Queue context: 17 exit checks are queued unrun on Babi's machine (Catalog v2,
 Pricing, Procurement, Production, Inventory, Warehouse, POS, Orders, Returns,
-Customer, Finance). This pass does not change that queue and is not a substitute for running it.
+Customer, Finance, GST, Planning, Exceptions, Reporting, Integration, Gateway).
+This pass does not change that queue and is not a substitute for running it.
 
 ## 2. The five missing legs
 

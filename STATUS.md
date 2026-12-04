@@ -22,6 +22,13 @@ One package with the three layers as they stand today. Open `STATUS.md`
     **Rebuilt 2026-12-04 in the Somnetics ERP style** (dark theme, top
     bar with tenant / company / role switchers, grouped left nav, KPI
     cards, dashlets) — same content, same links, same plain words.
+  - `frontend/anaya-web/` — **the real web app (NEW 2026-12-04)**:
+    Next.js 16 + React 19 + TypeScript, port 3000. App shell in the
+    Somnetics style, entry journey (landing → signup → login → setup),
+    four role dashboards wired to the Gateway with a labelled demo
+    fallback. `npm install && npm run build && npm run dev`. Run
+    instructions + live proof steps: `frontend/anaya-web/FRONTEND_EXIT_CHECK.md`.
+    (`node_modules/` and `.next/` are NOT in the zip — run `npm install`.)
 
 ## Database — state
 
@@ -58,10 +65,6 @@ on your machine — run them in order, they prove each service end to end:
 | Exceptions (5015) | 5015 | Built + verified here, exit check written |
 | Reporting (5016) | 5016 | Built + verified here, exit check written (MongoDB) |
 | Integration (5017) | 5017 | Built + verified here, exit check written |
-| Planning (5014) | 5014 | Not started — SQL ready |
-| Exceptions (5015) | 5015 | Not started — SQL ready |
-| Reporting (5016) | 5016 | Built + verified here, exit check written (MongoDB) |
-| Integration (5017) | 5017 | Built + verified here, exit check written |
 | Gateway (5000) | 5000 | Built + verified here, routes doc written |
 
 Finance note: the first Tests attempt ended after writing only the
@@ -87,6 +90,17 @@ user entry journey, the module integration & sync map) live in Muse's
 Library, not in this zip — open them from the app. The 182-screen
 inventory, the M01 freeze draft, the 25-slide deck and the PlantUML
 diagrams are separate deliverables, not in this zip.
+
+**anaya-web (NEW 2026-12-04) — the real web app, foundation built and
+verified here:** Next.js 16.5.0 + React 19 + TypeScript, port 3000.
+`npm run build` 0 errors (17/17 pages), `npm run lint` clean, `npm test`
+11/11 pass, dev-server smoke green (entry pages 200, `/app/*` 307 →
+`/login` without a token, all four dashboards 200 with the demo badge
+while the backend is down). Real Keycloak sign-in (realm `anaya`, client
+`anaya-web`, callback `/auth/callback`) and a typed API client to the
+Gateway — live when the stack is up, labelled demo figures when it is
+not. Not yet proven live here (no backend runs in this sandbox) — the
+live proof is `FRONTEND_EXIT_CHECK.md` Steps 4–5, on your machine.
 
 ## Decisions still open (yours)
 

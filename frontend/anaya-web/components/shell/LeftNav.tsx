@@ -1,0 +1,159 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useState } from "react";
+
+import { DEMO } from "@/lib/demo-data";
+
+type NavItem = {
+  label: string;
+  href: string;
+  badge?: number;
+  /** Screens not built yet link to '#' and are marked "Soon". */
+  placeholder?: boolean;
+};
+
+type NavGroup = {
+  heading: string | null;
+  items: NavItem[];
+};
+
+const NAV_GROUPS: NavGroup[] = [
+  {
+    heading: null,
+    items: [
+      { label: "Home", href: "/app/dashboard/owner" },
+      {
+        label: "Approvals",
+        href: "#",
+        badge: DEMO.approvalsPending.total,
+        placeholder: true,
+      },
+      { label: "All sections", href: "#", placeholder: true },
+    ],
+  },
+  {
+    heading: "Data & Insight",
+    items: [
+      { label: "Master data", href: "#", placeholder: true },
+      { label: "Business reports", href: "#", placeholder: true },
+      { label: "Documents", href: "#", placeholder: true },
+    ],
+  },
+  {
+    heading: "Platform",
+    items: [
+      { label: "Administration", href: "#", placeholder: true },
+      { label: "How it connects", href: "#", placeholder: true },
+    ],
+  },
+  {
+    heading: "Administration & Operations",
+    items: [
+      { label: "Shops & companies", href: "#", placeholder: true },
+      { label: "Team & roles", href: "#", placeholder: true },
+      { label: "Tills", href: "#", placeholder: true },
+      { label: "Settings", href: "#", placeholder: true },
+    ],
+  },
+];
+
+function NavLink({ item, active }: { item: NavItem; active: boolean }) {
+  const className = `flex items-center justify-between gap-1.5 rounded-r-md border-l-[3px] px-2.5 py-[7px] text-sm no-underline ${
+    active
+      ? "border-accent bg-panel-border text-ink-strong"
+      : "border-transparent text-nav-ink hover:bg-panel-border hover:text-ink-strong"
+  }`;
+  const inner = (
+    <>
+      <span className="flex items-center gap-1.5">
+        {item.label}
+        {item.placeholder ? (
+          <span className="text-[11px] font-normal text-faint">Soon</span>
+        ) : null}
+      </span>
+      {item.badge !== undefined ? (
+        <span
+          className={`rounded-full border border-panel-border px-1.5 py-px text-[11px] font-bold ${
+            active ? "bg-accent text-shell" : "bg-panel text-ink"
+          }`}
+        >
+          {item.badge}
+        </span>
+      ) : null}
+    </>
+  );
+  if (item.placeholder) {
+    return (
+      <a href={item.href} title="Not built yet" className={className}>
+        {inner}
+      </a>
+    );
+  }
+  return (
+    <Link href={item.href} className={className} aria-current={active ? "page" : undefined}>
+      {inner}
+    </Link>
+  );
+}
+
+/**
+ * Grouped left nav. Desktop: sticky 240px sidebar. Tablet/phone: collapses
+ * to a "Menu" button above the content (same page adapts — no separate
+ * phone layout). Only Home points at a real route so far; every other link
+ * is a '#' placeholder marked "Soon" until its screen is built.
+ */
+export default function LeftNav() {
+  const pathname = usePathname();
+  const [open, setOpen] = useState(false);
+
+  function isActive(item: NavItem): boolean {
+    if (item.placeholder) return false;
+    if (pathname === item.href) return true;
+    // Any dashboard page keeps Home highlighted.
+    return item.href === "/app/dashboard" && pathname.startsWith("/app/dashboard/");
+  }
+
+  return (
+    <div className="w-full shrink-0 md:w-60">
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        aria-controls="anaya-left-nav"
+        className="flex w-full items-center justify-between border-b border-panel-border bg-nav px-4 py-3 text-sm font-semibold text-ink md:hidden"
+      >
+        Menu
+        <span aria-hidden="true">{open ? "▴" : "▾"}</span>
+      </button>
+      <nav
+        id="anaya-left-nav"
+        aria-label="Main"
+        className={`${
+          open ? "block" : "hidden"
+        } bg-nav px-3 pb-5 pt-3 md:sticky md:top-14 md:block md:max-h-[calc(100vh-3.5rem)] md:overflow-y-auto`}
+      >
+        {NAV_GROUPS.map((group) => (
+          <div key={group.heading ?? "home"}>
+            {group.heading ? (
+              <h4 className="mx-2 mb-1.5 mt-[18px] text-[11px] uppercase tracking-[1.5px] text-faint first:mt-0">
+                {group.heading}
+              </h4>
+            ) : null}
+            {group.items.map((item) => (
+              <NavLink key={item.label} item={item} active={isActive(item)} />
+            ))}
+          </div>
+        ))}
+        <div className="mx-2 mt-5 border-t border-panel-border pt-3 text-[13px] text-muted">
+          <span
+            className="mr-1.5 inline-block h-2 w-2 rounded-full bg-success"
+            aria-hidden="true"
+          />
+          All systems normal
+        </div>
+      </nav>
+    </div>
+  );
+}

@@ -1,0 +1,95 @@
+@import "tailwindcss";
+
+/*
+ * Anaya Living design tokens — Somnetics-style ERP shell (layout language
+ * only; Anaya branding and established demo data). Dark theme is the
+ * default; the shell can switch by setting data-theme="light" on <html>.
+ * System font stack only — no Google Fonts, no CDN, no external references.
+ */
+:root {
+  color-scheme: dark;
+  --anaya-shell: #0b1220;
+  --anaya-panel: #111a2e;
+  --anaya-panel-border: #1e293b;
+  --anaya-nav: #0f172a;
+  --anaya-nav-ink: #cbd5e1;
+  --anaya-ink: #e2e8f0;
+  --anaya-ink-strong: #f8fafc;
+  --anaya-muted: #94a3b8;
+  --anaya-faint: #64748b;
+  --anaya-accent: #14b8a6;
+  --anaya-accent-dark: #0f766e;
+  --anaya-accent-soft: #2dd4bf;
+  --anaya-success: #22c55e;
+  --anaya-success-soft: #4ade80;
+  --anaya-warning: #f59e0b;
+  --anaya-warning-soft: #fbbf24;
+  --anaya-danger: #ef4444;
+  --anaya-danger-soft: #f87171;
+  --anaya-info: #3b82f6;
+  --anaya-info-soft: #60a5fa;
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --anaya-shell: #f1f5f9;
+  --anaya-panel: #ffffff;
+  --anaya-panel-border: #e2e8f0;
+  --anaya-nav: #f8fafc;
+  --anaya-nav-ink: #334155;
+  --anaya-ink: #0f172a;
+  --anaya-ink-strong: #020617;
+  --anaya-muted: #64748b;
+  --anaya-faint: #94a3b8;
+  --anaya-accent: #0f766e;
+  --anaya-accent-dark: #115e59;
+  --anaya-accent-soft: #0d9488;
+  --anaya-success: #16a34a;
+  --anaya-success-soft: #15803d;
+  --anaya-warning: #d97706;
+  --anaya-warning-soft: #b45309;
+  --anaya-danger: #dc2626;
+  --anaya-danger-soft: #b91c1c;
+  --anaya-info: #2563eb;
+  --anaya-info-soft: #1d4ed8;
+}
+
+@theme inline {
+  --color-shell: var(--anaya-shell);
+  --color-panel: var(--anaya-panel);
+  --color-panel-border: var(--anaya-panel-border);
+  --color-nav: var(--anaya-nav);
+  --color-nav-ink: var(--anaya-nav-ink);
+  --color-ink: var(--anaya-ink);
+  --color-ink-strong: var(--anaya-ink-strong);
+  --color-muted: var(--anaya-muted);
+  --color-faint: var(--anaya-faint);
+  --color-accent: var(--anaya-accent);
+  --color-accent-dark: var(--anaya-accent-dark);
+  --color-accent-soft: var(--anaya-accent-soft);
+  --color-success: var(--anaya-success);
+  --color-success-soft: var(--anaya-success-soft);
+  --color-warning: var(--anaya-warning);
+  --color-warning-soft: var(--anaya-warning-soft);
+  --color-danger: var(--anaya-danger);
+  --color-danger-soft: var(--anaya-danger-soft);
+  --color-info: var(--anaya-info);
+  --color-info-soft: var(--anaya-info-soft);
+  /* Kept so the starter landing page (app/page.tsx) keeps its default tokens. */
+  --color-background: var(--anaya-shell);
+  --color-foreground: var(--anaya-ink);
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+}
+
+@layer base {
+  body {
+    background-color: var(--anaya-shell);
+    color: var(--anaya-ink);
+    font-family: var(--font-sans);
+  }
+
+  a {
+    color: var(--anaya-accent-soft);
+  }
+}

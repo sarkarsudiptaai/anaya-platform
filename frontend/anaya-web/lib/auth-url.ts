@@ -1,0 +1,23 @@
+// Pure Keycloak URL builders — no server imports, so unit tests can import
+// this module directly. The client secret never appears here (Identity
+// holds it); these URLs only send the browser to Keycloak.
+import { callbackUrl, config } from './config';
+
+/** Keycloak authorize URL — the browser is sent here to sign in. */
+export function buildKeycloakAuthorizeUrl(): string {
+  return (
+    `${config.keycloakAuthority}/protocol/openid-connect/auth` +
+    `?client_id=${encodeURIComponent(config.keycloakClientId)}` +
+    `&response_type=code&scope=openid%20email%20profile` +
+    `&redirect_uri=${encodeURIComponent(callbackUrl)}`
+  );
+}
+
+/** Keycloak logout URL — the browser is sent here after cookies are cleared. */
+export function buildKeycloakLogoutUrl(): string {
+  return (
+    `${config.keycloakAuthority}/protocol/openid-connect/logout` +
+    `?client_id=${encodeURIComponent(config.keycloakClientId)}` +
+    `&post_logout_redirect_uri=${encodeURIComponent(config.appUrl)}`
+  );
+}

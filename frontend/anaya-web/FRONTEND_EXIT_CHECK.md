@@ -1,0 +1,186 @@
+# Anaya Web — Frontend Exit Check (prove the foundation end-to-end)
+
+Foundation build, 2026-12-04. Next.js 16.5.0, React 19.3.1, Tailwind CSS 4.3.3,
+TypeScript strict, App Router. Location: `frontend/anaya-web/` (in the
+anaya-complete tree and on GitHub under `frontend/anaya-web/`).
+
+Babi runs this on his own machine — there is no Keycloak, Gateway or any
+service running in Rio's environment, so **no live call was proven here**.
+Everything below that says "live" was proven only as far as "the code calls
+the right route with the right shape". The live proof is Steps 4–5, on a
+machine with the stack up.
+
+## What "pass" means
+
+Pass = all of 1–5 below:
+
+1. `npm install` then `npm run build` → 0 errors, 17/17 pages generated.
+2. `npm run lint` → clean. `npm test` (`vitest run`) → 11/11 pass.
+3. `npm run dev`, every route answers (Step 3 table) with the demo badge on
+   the dashboards while the backend is down.
+4. With the stack up (`docker compose up -d` in anaya-service-template):
+   Keycloak login through the app returns a platform JWT and the dashboards
+   show live figures instead of the demo badge.
+5. One real business flow through the app: tenant created in the app →
+   sign in → open a day session → the Cashier dashboard shows the live
+   session (see Step 5).
+
+## Step 1 — Build, lint, tests (proven here, 2026-12-04)
+
+```bash
+cd frontend/anaya-web
+npm install
+npm run build   # expect: Compiled successfully, 17/17 pages, 0 errors
+npm run lint    # expect: clean
+npm test        # expect: 2 files, 11 tests, all pass
+```
+
+Route table from the build (verified):
+
+| Route | Kind |
+|---|---|
+| `/` | Static landing |
+| `/login`, `/verify`, `/business-details`, `/set-up-shop`, `/invite-team`, `/getting-started` | Static entry pages |
+| `/signup` | Partial prerender (reads `?error=`) |
+| `/auth/callback` | Dynamic (Keycloak code exchange) |
+| `/app` | Redirects to `/app/dashboard/owner` |
+| `/app/dashboard/owner`, `/manager`, `/cashier`, `/stockkeeper` | Partial prerender (shell static, figures stream in) |
+
+## Step 2 — Run it (no backend needed)
+
+```bash
+npm run dev   # http://localhost:3000
+```
+
+Copy `.env.local.example` to `.env.local` if you change any URL. Defaults
+already point at the local stack: Gateway `http://localhost:5000`, Keycloak
+`http://localhost:8080/realms/anaya`, client `anaya-web`, app
+`http://localhost:3000`. No secrets live in the frontend — the Keycloak
+client secret stays in the Identity service.
+
+## Step 3 — Smoke test (proven here, 2026-12-04, backend down)
+
+```bash
+# Public pages — expect 200:
+curl -o /dev/null -w '%{http_code}\n' http://localhost:3000/login
+curl -o /dev/null -w '%{http_code}\n' http://localhost:3000/signup
+# ... /verify /business-details /set-up-shop /invite-team /getting-started
+
+# Protected pages without a token — expect 307 to /login:
+curl -o /dev/null -w '%{http_code} %{redirect_url}\n' http://localhost:3000/app/dashboard/owner
+
+# Dashboards with any cookie present — expect 200 + "Demo data" badge
+# (the gateway is unreachable, so the established demo figures render):
+curl -b 'anaya_access_token=dummy' http://localhost:3000/app/dashboard/owner
+# ... /manager /cashier /stockkeeper — all four show the badge
+
+# Callback with no code — expect 400 (nothing to exchange):
+curl -o /dev/null -w '%{http_code}\n' http://localhost:3000/auth/callback
+```
+
+Verified here: all 7 entry pages 200; all 5 `/app/*` routes 307 → /login
+without a cookie; all 4 dashboards 200 with the demo badge and the demo
+figures in the HTML (₹18,450 / 62 bills, ₹23,450, ₹41,200); `/app` with a
+cookie 307 → `/app/dashboard/owner`; landing links to `/login` and `/signup`.
+
+## Step 4 — Live login (needs the stack up)
+
+1. In `anaya-service-template`: `docker compose -f docker/docker-compose.yml up -d`
+   (Keycloak, Gateway, Identity at minimum). Follow `KEYCLOAK_SETUP.md`
+   Steps 1–6 first if you have not: realm `anaya`, client `anaya-web`
+   (confidential, standard flow, no PKCE, Valid Redirect URI
+   `http://localhost:3000/auth/callback`), Keycloak user whose email matches
+   the Identity admin.
+2. In the app: open http://localhost:3000/signup and create the tenant
+   (code `ANAYA`, name `Anaya Living`, admin email = the Keycloak user's
+   email). Expect a redirect to `/verify`. If the Gateway is down the page
+   says so honestly — success is never faked.
+3. Click **Sign in with Keycloak** on `/login`, sign in as the Keycloak user.
+   Expect a redirect to `/app/dashboard/owner` — and the demo badge GONE
+   once live data answers (see the K01 note below).
+4. Proof the token works: open the browser devtools → Application → Cookies
+   → `anaya_access_token` exists (httpOnly). Then:
+   `curl -H "Authorization: Bearer <token>" http://localhost:5000/catalog/api/brands`
+   → 200 (same token the app holds).
+
+## Step 5 — One live business flow (the proof the wiring is real)
+
+With the stack up and signed in as Owner:
+
+1. Owner dashboard: K01 (net sales today) shows the live value once the
+   first sale lands (see K01 note). Before any sale it 404s and the page
+   shows demo figures with the badge — that is expected v1 behaviour, not
+   a failure.
+2. Cashier dashboard → open a day session (via the POS API or the
+   follow-on POS screen): the Cashier dashboard shows the live opening
+   cash (₹5,000 in the demo) and the day's bills/total from the live
+   sales list.
+3. Stock Keeper dashboard: Colgate / Toor Dal / Amul Milk balances come
+   from the live Inventory stock-balances endpoint.
+
+## What is demo / placeholder in v1 (not hidden)
+
+- **Demo fallback:** when any live call fails, the dashboards render the
+  established demo figures with a visible "Demo data — backend unreachable"
+  badge. Figures are only ever the established ones (₹18,450/62 bills,
+  ₹23,450, ₹41,200, Toor Dal 6, Amul Milk 41, Colgate ATP 18, WAPE 25) —
+  nothing invented. Live cards with no live source in v1 (profit, approvals,
+  deliveries, "usual bill") show "—" with a plain reason, never a demo figure.
+- **Verify step:** no email service exists — `/verify` is labelled a demo
+  step and accepts any 6-digit code.
+- **Business details / shop setup:** no backend endpoints exist — both pages
+  say nothing is saved yet rather than faking a save.
+- **Team invites:** no invite endpoint exists (creating users needs a signed-in
+  admin) — the page says so.
+- **Search:** the top-bar search focuses with Ctrl/Cmd+K but searches nowhere
+  yet (no search API exists). Left-nav links other than Home are marked
+  "Soon". The COMPANY switcher is a placeholder (shops page not built yet).
+- **K01 404 on a fresh backend:** until the first sale lands, Reporting has
+  no K01 value for today, so the Owner dashboard shows demo figures. After
+  the first sale it goes live.
+- **Sales paging:** day totals now page through the sales list (100/page, max
+  10 pages = 1,000 bills/day) — a day above 1,000 bills would undercount.
+- **No theme toggle:** light tokens exist via `data-theme="light"` on `<html>`
+  but nothing switches it yet. Dark is the default.
+- **Token refresh:** the refresh flow exists in `lib/auth.ts` but no
+  automatic retry-on-401 is wired into the API client yet — an expired
+  access token shows demo figures until you sign in again.
+
+## Known fixes applied during verification (2026-12-04)
+
+- **Route-group URLs were wrong:** the `(app)` group served dashboards at
+  `/dashboard/owner`, but login, the shell and the entry pages all link to
+  `/app/dashboard/owner` — a successful login would have landed on a 404.
+  Fixed by making `app` a literal URL segment (`app/app/...`).
+- **Next 16 Cache Components:** `export const dynamic = 'force-dynamic'` is
+  rejected under `cacheComponents`. The signup page now reads `?error=`
+  inside a `<Suspense>` boundary; the four dashboards `await io()` (from
+  `next/cache`) before reading the clock / fetching, wrapped in `<Suspense>`
+  with a loading fallback. Dashboards are partial-prerender: shell static,
+  figures stream in.
+- **Sales undercount:** day totals read only the first 20 sales. Added
+  `getAllTodaySales()` (pages, 100/page, cap 10); Owner + Cashier use it.
+- **Auth-URL test could not import the builder:** `lib/auth.ts` pulls in
+  `next/headers` + `server-only`, which throw in vitest. The pure builders
+  moved to `lib/auth-url.ts` (config only); `lib/auth.ts` re-exports them.
+  `server-only` is now a real dependency (it was resolved only by Next's
+  own build before).
+
+## If anything fails — paste this back to Rio
+
+- The step number above, the exact command, and the full error text.
+- `node --version`, `npm --version`, and whether the backend stack was up.
+- For a login failure: whether Keycloak's own sign-in page appeared, and
+  what `curl http://localhost:8080/realms/anaya/.well-known/openid-configuration`
+  returns.
+- Do not edit the API shapes to work around a failure first — a fix may
+  belong in the backend contracts, so all future screens stay consistent.
+
+## After this passes
+
+The next frontend step is the working screens behind the dashboards, in the
+order the business needs them — the POS day flow first (open day → sell →
+close day), then Catalog masters, then the remaining 182-screen inventory
+one module at a time. Each screen follows this foundation's pattern: server
+component, typed client in `lib/api.ts`, live-first with the labelled demo
+fallback.
