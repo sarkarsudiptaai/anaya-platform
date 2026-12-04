@@ -1,0 +1,120 @@
+using Anaya.Shared.Kernel;
+
+namespace Anaya.Pos.Domain;
+
+/// <summary>
+/// One payment method used on a sale. Status lifecycle: AUTHORISED →
+/// CAPTURED or FAILED; CAPTURED → REFUNDED; FAILED and REFUNDED are
+/// terminal. Only AUTHORISED and CAPTURED payments count toward covering the
+/// sale total at completion — a FAILED payment never did, and a REFUNDED one
+/// has been given back.
+/// </summary>
+public sealed class SalePayment : IAuditable
+{
+    public const string Cash = "CASH";
+    public const string Upi = "UPI";
+    public const string Card = "CARD";
+    public const string Voucher = "VOUCHER";
+    public const string Credit = "CREDIT";
+
+    public const string Authorised = "AUTHORISED";
+    public const string Captured = "CAPTURED";
+    public const string Failed = "FAILED";
+    public const string Refunded = "REFUNDED";
+
+    public static readonly string[] Methods = { Cash, Upi, Card, Voucher, Credit };
+    public static readonly string[] Statuses = { Authorised, Captured, Failed, Refunded };
+
+    public Guid Id { get; private set; }
+    public Guid TenantId { get; set; }
+    public Guid SaleId { get; private set; }
+    public string Method { get; private set; } = Cash;
+    public decimal Amount { get; private set; }
+    public string? Reference { get; private set; }
+    public string Status { get; private set; } = Authorised;
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public Guid? CreatedBy { get; set; }
+    public Guid? UpdatedBy { get; set; }
+    public int Version { get; set; }
+
+    // EF Core.
+    private SalePayment()
+    {
+    }
+
+    private SalePayment(Guid saleId, string method, decimal amount, string? reference,
+        string status)
+    {
+        Id = Guid.NewGuid();
+        SaleId = saleId;
+        Method = method;
+        Amount = amount;
+        Reference = reference;
+        Status = status;
+    }
+
+    public static Result<SalePayment> Create(Guid saleId, string method, decimal amount,
+        string? reference, string? status)
+    {
+        if (saleId == Guid.Empty)
+        {
+            return Result<SalePayment>.Failure(Errors.Validation("SaleId is required."));
+        }
+
+        if (string.IsNullOrWhiteSpace(method) || !Methods.Contains(method.Trim().ToUpperInvariant()))
+        {
+            return Result<SalePayment>.Failure(Errors.Validation(
+                "Method must be CASH, UPI, CARD, VOUCHER or CREDIT."));
+        }
+
+        if (amount <= 0)
+        {
+            return Result<SalePayment>.Failure(Errors.Validation(
+                "Amount must be greater than zero."));
+        }
+
+        var resolvedStatus = string.IsNullOrWhiteSpace(status)
+            ? Authorised
+            : status.Trim().ToUpperInvariant();
+        if (!Statuses.Contains(resolvedStatus))
+        {
+            return Result<SalePayment>.Failure(Errors.Validation(
+                "Status must be AUTHORISED, CAPTURED, FAILED or REFUNDED."));
+        }
+
+        return Result<SalePayment>.Success(new SalePayment(saleId,
+            method.Trim().ToUpperInvariant(), amount,
+            string.IsNullOrWhiteSpace(reference) ? null : reference.Trim(), resolvedStatus));
+    }
+
+    /// <summary>Whether this payment counts toward covering the sale total.</summary>
+    public static bool CountsTowardTotal(string status) =>
+        status is Authorised or Captured;
+
+    public Result ChangeStatus(string newStatus)
+    {
+        var resolved = newStatus.Trim().ToUpperInvariant();
+        if (!Statuses.Contains(resolved))
+        {
+            return Result.Failure(Errors.Validation(
+                "Status must be AUTHORISED, CAPTURED, FAILED or REFUNDED."));
+        }
+
+        var allowed = Status switch
+        {
+            Authorised => resolved is Captured or Failed,
+            Captured => resolved is Refunded,
+            _ => false,
+        };
+
+        if (!allowed)
+        {
+            return Result.Failure(Errors.Validation(
+                $"A {Status} payment cannot move to {resolved}."));
+        }
+
+        Status = resolved;
+        return Result.Success();
+    }
+}

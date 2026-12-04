@@ -1,0 +1,93 @@
+using Anaya.Inventory.Application.Cqrs;
+using Anaya.Inventory.Application.Repositories;
+using Anaya.Inventory.Application.Services;
+using Anaya.Shared.Contracts;
+using Anaya.Shared.Kernel;
+using FluentValidation;
+using MediatR;
+
+namespace Anaya.Inventory.Application.Commands.CycleCounts;
+
+/// <summary>
+/// Posts a COMPLETED count: every line with a non-zero variance applies its
+/// variance to the balance through an ADJUSTMENT ledger row (document type
+/// CYCLE_COUNT), in one transaction, and <c>InventoryStockAdjusted</c> is
+/// emitted per adjusted line. The count itself, completed by a person, is the
+/// approval — posting does NOT create separate StockAdjustment rows. A line
+/// whose negative variance would take physical stock below zero fails the
+/// whole posting — nothing is saved.
+/// </summary>
+public sealed record PostCycleCountCommand(Guid CycleCountId) : ICommand<CycleCountResponse>;
+
+public sealed class PostCycleCountCommandValidator : AbstractValidator<PostCycleCountCommand>
+{
+    public PostCycleCountCommandValidator()
+    {
+        RuleFor(x => x.CycleCountId).NotEmpty();
+    }
+}
+
+public sealed class PostCycleCountCommandHandler : IRequestHandler<PostCycleCountCommand, Result<CycleCountResponse>>
+{
+    private readonly ICycleCountRepository _counts;
+    private readonly ICycleCountLineRepository _lines;
+    private readonly StockPostingService _posting;
+    private readonly IUnitOfWork _uow;
+    private readonly IOutboxWriter _outbox;
+    private readonly ITenantProvider _tenant;
+
+    public PostCycleCountCommandHandler(ICycleCountRepository counts, ICycleCountLineRepository lines,
+        StockPostingService posting, IUnitOfWork uow, IOutboxWriter outbox,
+        ITenantProvider tenant)
+    {
+        _counts = counts;
+        _lines = lines;
+        _posting = posting;
+        _uow = uow;
+        _outbox = outbox;
+        _tenant = tenant;
+    }
+
+    public async Task<Result<CycleCountResponse>> Handle(PostCycleCountCommand cmd, CancellationToken ct)
+    {
+        var count = await _counts.GetByIdAsync(cmd.CycleCountId, ct);
+        if (count is null)
+        {
+            return Result<CycleCountResponse>.Failure(Errors.NotFound("CycleCount"));
+        }
+
+        var posted = count.Post();
+        if (posted.IsFailure)
+        {
+            return Result<CycleCountResponse>.Failure(posted.Error!);
+        }
+
+        var lines = await _lines.ListAsync(l => l.CycleCountId == cmd.CycleCountId,
+            new PaginationParams(1, 100), ct);
+        foreach (var line in lines.Items)
+        {
+            // The variance is counted − system. The database mirrors it in
+            // the generated variance_qty column, but computing it here keeps
+            // the rule true wherever the lines come from.
+            var variance = line.CountedQty - line.SystemQty;
+            if (variance == 0)
+            {
+                continue;
+            }
+
+            var row = await _posting.PostAdjustmentAsync(line.SkuId, count.StoreId,
+                "CYCLE_COUNT", count.Id, null, variance, null, null, null, ct);
+            if (row.IsFailure)
+            {
+                return Result<CycleCountResponse>.Failure(row.Error!);
+            }
+
+            await _outbox.AddAsync("CycleCount", count.Id, nameof(InventoryStockAdjusted),
+                new InventoryStockAdjusted(_tenant.TenantId, null, line.SkuId, count.StoreId,
+                    variance, "CYCLE_COUNT", DateTimeOffset.UtcNow), ct);
+        }
+
+        await _uow.SaveChangesAsync(ct);
+        return Result<CycleCountResponse>.Success(CycleCountResponse.From(count));
+    }
+}

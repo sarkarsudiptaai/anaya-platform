@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Anaya.Finance.Domain\Anaya.Finance.Domain.csproj" />
+    <ProjectReference Include="..\..\..\Shared\Anaya.Shared.Kernel\Anaya.Shared.Kernel.csproj" />
+    <ProjectReference Include="..\..\..\Shared\Anaya.Shared.Contracts\Anaya.Shared.Contracts.csproj" />
+    <!--
+      EF Core is referenced here (not only in Infrastructure) because the
+      IFinanceDbContext slice exposes DbSet<T>. No Npgsql provider reference:
+      this project never touches provider-specific types; Postgres
+      unique-violation detection goes through PostgresExceptionHelper
+      (reflection), so a provider swap does not force an Application change.
+    -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="8.0.10" />
+    <PackageReference Include="MediatR" Version="12.5.0" />
+    <PackageReference Include="FluentValidation" Version="11.11.0" />
+    <!--
+      AddValidatorsFromAssembly lives in this companion package, not in the core
+      FluentValidation package. The blueprint's registration (section 4) calls
+      it, so the companion package is required; same version as the core.
+    -->
+    <PackageReference Include="FluentValidation.DependencyInjectionExtensions" Version="11.11.0" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,171 @@
+using Anaya.Shared.Kernel;
+
+namespace Anaya.Pos.Domain;
+
+/// <summary>
+/// One POS invoice. Lifecycle: DRAFT → COMPLETED, VOIDED from COMPLETED.
+/// RETURNED exists in the DDL for the Returns service (5010) — no command in
+/// this service sets it yet; when Returns lands, its event will mark the sale
+/// RETURNED through a consumer. The charged price stands even if the master
+/// price changes later (R3 OFF-01–OFF-10, server-wins for masters only), so
+/// lines carry the price as charged. Totals are derived from the lines, never
+/// typed in: Subtotal is the gross line value, DiscountTotal and TaxTotal are
+/// the sums of the line discounts and taxes, GrandTotal is the sum of the line
+/// totals. A sale belongs to an OPEN day session (enforced by the create
+/// handler); the DDL column is nullable only for database-level flexibility.
+/// InvoiceNumber and IdempotencyKey are both unique — a repeated idempotency
+/// key returns the original sale instead of creating a second one.
+/// </summary>
+public sealed class Sale : IAuditable
+{
+    public const string Draft = "DRAFT";
+    public const string Completed = "COMPLETED";
+    public const string Voided = "VOIDED";
+    public const string Returned = "RETURNED";
+
+    public Guid Id { get; private set; }
+    public Guid TenantId { get; set; }
+    public string InvoiceNumber { get; private set; } = string.Empty;
+    /// <summary>References identity.stores; no FK across services.</summary>
+    public Guid StoreId { get; private set; }
+    /// <summary>References master.tills; no FK across services.</summary>
+    public Guid TillId { get; private set; }
+    public Guid? DaySessionId { get; private set; }
+    /// <summary>References customer.customers; no FK across services. Null = walk-in sale.</summary>
+    public Guid? CustomerId { get; private set; }
+    public string Status { get; private set; } = Draft;
+    public decimal Subtotal { get; private set; }
+    public decimal DiscountTotal { get; private set; }
+    public decimal TaxTotal { get; private set; }
+    public decimal GrandTotal { get; private set; }
+    public bool OfflineCreated { get; private set; }
+    public DateTimeOffset? SyncedAt { get; private set; }
+    public string IdempotencyKey { get; private set; } = string.Empty;
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public Guid? CreatedBy { get; set; }
+    public Guid? UpdatedBy { get; set; }
+    public int Version { get; set; }
+
+    // EF Core.
+    private Sale()
+    {
+    }
+
+    private Sale(string invoiceNumber, Guid storeId, Guid tillId, Guid daySessionId,
+        Guid? customerId, bool offlineCreated, string idempotencyKey)
+    {
+        Id = Guid.NewGuid();
+        InvoiceNumber = invoiceNumber;
+        StoreId = storeId;
+        TillId = tillId;
+        DaySessionId = daySessionId;
+        CustomerId = customerId;
+        OfflineCreated = offlineCreated;
+        IdempotencyKey = idempotencyKey;
+    }
+
+    public static Result<Sale> Create(string invoiceNumber, Guid storeId, Guid tillId,
+        Guid daySessionId, Guid? customerId, bool offlineCreated, string idempotencyKey)
+    {
+        if (string.IsNullOrWhiteSpace(invoiceNumber))
+        {
+            return Result<Sale>.Failure(Errors.Validation("InvoiceNumber is required."));
+        }
+
+        if (storeId == Guid.Empty)
+        {
+            return Result<Sale>.Failure(Errors.Validation("StoreId is required."));
+        }
+
+        if (tillId == Guid.Empty)
+        {
+            return Result<Sale>.Failure(Errors.Validation("TillId is required."));
+        }
+
+        if (daySessionId == Guid.Empty)
+        {
+            return Result<Sale>.Failure(Errors.Validation("DaySessionId is required."));
+        }
+
+        if (customerId.HasValue && customerId.Value == Guid.Empty)
+        {
+            return Result<Sale>.Failure(Errors.Validation(
+                "CustomerId must not be empty when given."));
+        }
+
+        if (string.IsNullOrWhiteSpace(idempotencyKey))
+        {
+            return Result<Sale>.Failure(Errors.Validation("IdempotencyKey is required."));
+        }
+
+        return Result<Sale>.Success(new Sale(invoiceNumber.Trim(), storeId, tillId,
+            daySessionId, customerId, offlineCreated, idempotencyKey.Trim()));
+    }
+
+    /// <summary>
+    /// Re-derives the sale totals from its lines. Only a DRAFT sale's lines
+    /// can change, so only a DRAFT sale can be re-derived.
+    /// </summary>
+    public Result Recalculate(IReadOnlyList<SaleLine> lines)
+    {
+        if (Status != Draft)
+        {
+            return Result.Failure(Errors.Validation(
+                $"Only a DRAFT sale's totals can be recalculated (current status: {Status})."));
+        }
+
+        Subtotal = lines.Sum(l => l.Qty * l.UnitPrice);
+        DiscountTotal = lines.Sum(l => l.Discount);
+        TaxTotal = lines.Sum(l => l.TaxAmount);
+        GrandTotal = lines.Sum(l => l.LineTotal);
+        return Result.Success();
+    }
+
+    /// <summary>Completes a DRAFT sale. The handler checks the line and payment rules first.</summary>
+    public Result Complete()
+    {
+        if (Status != Draft)
+        {
+            return Result.Failure(Errors.Validation(
+                $"Only a DRAFT sale can be completed (current status: {Status})."));
+        }
+
+        Status = Completed;
+        return Result.Success();
+    }
+
+    /// <summary>Voids a COMPLETED sale. The handler creates the Void record first.</summary>
+    public Result Void()
+    {
+        if (Status != Completed)
+        {
+            return Result.Failure(Errors.Validation(
+                $"Only a COMPLETED sale can be voided (current status: {Status})."));
+        }
+
+        Status = Voided;
+        return Result.Success();
+    }
+
+    /// <summary>
+    /// Marks an offline-created sale as synced. Only an offline sale that has
+    /// not been synced yet can be marked — an online sale has nothing to sync.
+    /// </summary>
+    public Result MarkSynced()
+    {
+        if (!OfflineCreated)
+        {
+            return Result.Failure(Errors.Validation(
+                "Only an offline-created sale can be marked synced."));
+        }
+
+        if (SyncedAt.HasValue)
+        {
+            return Result.Failure(Errors.Validation("Sale has already been synced."));
+        }
+
+        SyncedAt = DateTimeOffset.UtcNow;
+        return Result.Success();
+    }
+}

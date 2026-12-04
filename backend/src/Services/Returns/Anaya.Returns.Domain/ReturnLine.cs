@@ -1,0 +1,110 @@
+using Anaya.Shared.Kernel;
+
+namespace Anaya.Returns.Domain;
+
+/// <summary>
+/// One SKU on a return. The condition is the condition recorded at receipt
+/// and re-assessed at inspection; the restocked/disposed quantities are
+/// written by the inspector — nothing is restocked before inspection, and a
+/// line is fully accounted when restocked + disposed equals returned.
+/// </summary>
+public sealed class ReturnLine : IAuditable
+{
+    public const string Good = "GOOD";
+    public const string Damaged = "DAMAGED";
+    public const string Expired = "EXPIRED";
+
+    public Guid Id { get; private set; }
+    public Guid TenantId { get; set; }
+    /// <summary>References returns; in-service FK.</summary>
+    public Guid ReturnId { get; private set; }
+    /// <summary>References catalog.skus; no FK across services.</summary>
+    public Guid SkuId { get; private set; }
+    public decimal QtyReturned { get; private set; }
+    public decimal QtyRestocked { get; private set; }
+    public decimal QtyDisposed { get; private set; }
+    public string Condition { get; private set; } = Good;
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public Guid? CreatedBy { get; set; }
+    public Guid? UpdatedBy { get; set; }
+    public int Version { get; set; }
+
+    // EF Core.
+    private ReturnLine()
+    {
+    }
+
+    private ReturnLine(Guid returnId, Guid skuId, decimal qtyReturned, string condition)
+    {
+        Id = Guid.NewGuid();
+        ReturnId = returnId;
+        SkuId = skuId;
+        QtyReturned = qtyReturned;
+        Condition = condition;
+    }
+
+    public static Result<ReturnLine> Create(Guid returnId, Guid skuId, decimal qtyReturned,
+        string condition)
+    {
+        if (returnId == Guid.Empty)
+        {
+            return Result<ReturnLine>.Failure(Errors.Validation("ReturnId is required."));
+        }
+
+        if (skuId == Guid.Empty)
+        {
+            return Result<ReturnLine>.Failure(Errors.Validation("SkuId is required."));
+        }
+
+        if (qtyReturned <= 0)
+        {
+            return Result<ReturnLine>.Failure(Errors.Validation(
+                "QtyReturned must be greater than zero."));
+        }
+
+        if (condition is not (Good or Damaged or Expired))
+        {
+            return Result<ReturnLine>.Failure(Errors.Validation(
+                "Condition must be GOOD, DAMAGED or EXPIRED."));
+        }
+
+        return Result<ReturnLine>.Success(new ReturnLine(returnId, skuId, qtyReturned, condition));
+    }
+
+    /// <summary>
+    /// Records the inspector's decision for this line. Restocked + disposed
+    /// can never exceed what was returned; the remainder is still in
+    /// quarantine until it is accounted for.
+    /// </summary>
+    public Result UpdateInspection(string condition, decimal qtyRestocked, decimal qtyDisposed)
+    {
+        if (condition is not (Good or Damaged or Expired))
+        {
+            return Result.Failure(Errors.Validation(
+                "Condition must be GOOD, DAMAGED or EXPIRED."));
+        }
+
+        if (qtyRestocked < 0)
+        {
+            return Result.Failure(Errors.Validation("QtyRestocked cannot be negative."));
+        }
+
+        if (qtyDisposed < 0)
+        {
+            return Result.Failure(Errors.Validation("QtyDisposed cannot be negative."));
+        }
+
+        if (qtyRestocked + qtyDisposed > QtyReturned)
+        {
+            return Result.Failure(Errors.Validation(
+                $"QtyRestocked ({qtyRestocked}) + QtyDisposed ({qtyDisposed}) cannot exceed " +
+                $"QtyReturned ({QtyReturned})."));
+        }
+
+        Condition = condition;
+        QtyRestocked = qtyRestocked;
+        QtyDisposed = qtyDisposed;
+        return Result.Success();
+    }
+}

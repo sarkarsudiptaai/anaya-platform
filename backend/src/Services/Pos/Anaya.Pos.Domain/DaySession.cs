@@ -1,0 +1,112 @@
+using Anaya.Shared.Kernel;
+
+namespace Anaya.Pos.Domain;
+
+/// <summary>
+/// One till day: a till is opened with counted cash, sales are rung against
+/// it, and it is closed with counted cash against an expected figure. One
+/// open/close cycle per till per day (Process E, day-end G). Status is OPEN
+/// or CLOSED; only an OPEN session can be closed. ExpectedCash is computed
+/// by the close handler from the session's COMPLETED sales (opening cash +
+/// cash taken, capped per sale at its grand total — overpayment beyond the
+/// total is change given back, not cash held); Variance is ClosingCash minus
+/// ExpectedCash, so a short till shows negative.
+/// </summary>
+public sealed class DaySession : IAuditable
+{
+    public const string Open = "OPEN";
+    public const string Closed = "CLOSED";
+
+    public Guid Id { get; private set; }
+    public Guid TenantId { get; set; }
+    /// <summary>References identity.stores; no FK across services.</summary>
+    public Guid StoreId { get; private set; }
+    /// <summary>References master.tills; no FK across services.</summary>
+    public Guid TillId { get; private set; }
+    public Guid OpenedBy { get; private set; }
+    public DateTimeOffset OpenedAt { get; private set; }
+    public decimal OpeningCash { get; private set; }
+    public string Status { get; private set; } = Open;
+    public DateTimeOffset? ClosedAt { get; private set; }
+    public decimal? ClosingCash { get; private set; }
+    public decimal? ExpectedCash { get; private set; }
+    public decimal? Variance { get; private set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public Guid? CreatedBy { get; set; }
+    public Guid? UpdatedBy { get; set; }
+    public int Version { get; set; }
+
+    // EF Core.
+    private DaySession()
+    {
+    }
+
+    private DaySession(Guid storeId, Guid tillId, Guid openedBy, decimal openingCash)
+    {
+        Id = Guid.NewGuid();
+        StoreId = storeId;
+        TillId = tillId;
+        OpenedBy = openedBy;
+        OpenedAt = DateTimeOffset.UtcNow;
+        OpeningCash = openingCash;
+    }
+
+    public static Result<DaySession> Create(Guid storeId, Guid tillId, Guid openedBy,
+        decimal openingCash)
+    {
+        if (storeId == Guid.Empty)
+        {
+            return Result<DaySession>.Failure(Errors.Validation("StoreId is required."));
+        }
+
+        if (tillId == Guid.Empty)
+        {
+            return Result<DaySession>.Failure(Errors.Validation("TillId is required."));
+        }
+
+        if (openedBy == Guid.Empty)
+        {
+            return Result<DaySession>.Failure(Errors.Validation("OpenedBy is required."));
+        }
+
+        if (openingCash < 0)
+        {
+            return Result<DaySession>.Failure(Errors.Validation(
+                "OpeningCash cannot be negative."));
+        }
+
+        return Result<DaySession>.Success(new DaySession(storeId, tillId, openedBy, openingCash));
+    }
+
+    /// <summary>
+    /// Closes an OPEN session with counted cash. ExpectedCash is supplied by
+    /// the caller (the close handler computes it from the day's sales);
+    /// Variance is ClosingCash minus ExpectedCash.
+    /// </summary>
+    public Result Close(decimal closingCash, decimal expectedCash)
+    {
+        if (Status != Open)
+        {
+            return Result.Failure(Errors.Validation(
+                $"Only an OPEN day session can be closed (current status: {Status})."));
+        }
+
+        if (closingCash < 0)
+        {
+            return Result.Failure(Errors.Validation("ClosingCash cannot be negative."));
+        }
+
+        if (expectedCash < 0)
+        {
+            return Result.Failure(Errors.Validation("ExpectedCash cannot be negative."));
+        }
+
+        ClosingCash = closingCash;
+        ExpectedCash = expectedCash;
+        Variance = closingCash - expectedCash;
+        ClosedAt = DateTimeOffset.UtcNow;
+        Status = Closed;
+        return Result.Success();
+    }
+}

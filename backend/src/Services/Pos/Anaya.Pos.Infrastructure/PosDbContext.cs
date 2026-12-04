@@ -1,0 +1,286 @@
+using Anaya.Pos.Application;
+using Anaya.Pos.Application.Repositories;
+using Anaya.Pos.Domain;
+using Anaya.Shared.Kernel;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+
+namespace Anaya.Pos.Infrastructure;
+
+/// <summary>
+/// Maps to the existing tables created by sql/08_pos.sql. The schema is managed
+/// by those SQL files (Babi runs them); this context NEVER calls EnsureCreated or
+/// Migrate, and there are no EF migrations in this service.
+///
+/// Cross-service references (identity.stores, master.tills, customer.customers,
+/// catalog.skus, inventory.batches) are plain uuid columns with no FK. The
+/// in-service FKs are day_sessions ← sales, sales ← sale_lines / sale_payments /
+/// voids.
+///
+/// Every entity uses ConfigureAuditable — all seven tables carry the standard
+/// audit columns and no table has a database-generated column.
+///
+/// Note: the entity for the voids table is qualified as <c>Domain.Void</c>
+/// wherever it appears: the bare name would be ambiguous with
+/// <c>System.Void</c>.
+/// </summary>
+public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
+{
+    private readonly ITenantProvider _tenantProvider;
+
+    public PosDbContext(DbContextOptions<PosDbContext> options, ITenantProvider tenantProvider)
+        : base(options)
+    {
+        _tenantProvider = tenantProvider;
+    }
+
+    public DbSet<DaySession> DaySessions => Set<DaySession>();
+    public DbSet<Sale> Sales => Set<Sale>();
+    public DbSet<SaleLine> SaleLines => Set<SaleLine>();
+    public DbSet<SalePayment> SalePayments => Set<SalePayment>();
+    public DbSet<Domain.Void> Voids => Set<Domain.Void>();
+    public DbSet<OfflineSyncQueue> OfflineSyncQueue => Set<OfflineSyncQueue>();
+    public DbSet<SyncConflict> SyncConflicts => Set<SyncConflict>();
+    public DbSet<OutboxEvent> OutboxEvents => Set<OutboxEvent>();
+    public DbSet<InboxEvent> InboxEvents => Set<InboxEvent>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        ConfigureDaySession(modelBuilder.Entity<DaySession>());
+        ConfigureSale(modelBuilder.Entity<Sale>());
+        ConfigureSaleLine(modelBuilder.Entity<SaleLine>());
+        ConfigureSalePayment(modelBuilder.Entity<SalePayment>());
+        ConfigureVoid(modelBuilder.Entity<Domain.Void>());
+        ConfigureOfflineSyncQueue(modelBuilder.Entity<OfflineSyncQueue>());
+        ConfigureSyncConflict(modelBuilder.Entity<SyncConflict>());
+        ConfigureOutbox(modelBuilder.Entity<OutboxEvent>());
+        ConfigureInbox(modelBuilder.Entity<InboxEvent>());
+    }
+
+    public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    {
+        var now = DateTimeOffset.UtcNow;
+        foreach (var entry in ChangeTracker.Entries())
+        {
+            if (entry.State == EntityState.Added)
+            {
+                if (entry.Entity is IHasTenant tenant && tenant.TenantId == Guid.Empty)
+                {
+                    tenant.TenantId = _tenantProvider.TenantId;
+                }
+
+                if (entry.Entity is IHasCreatedAt created)
+                {
+                    created.CreatedAt = now;
+                }
+
+                if (entry.Entity is IAuditable auditable)
+                {
+                    auditable.UpdatedAt = now;
+                    auditable.Version = 1;
+                }
+            }
+            else if (entry.State == EntityState.Modified)
+            {
+                if (entry.Entity is IAuditable modified)
+                {
+                    modified.UpdatedAt = now;
+                    modified.Version++;
+                }
+            }
+        }
+
+        return base.SaveChangesAsync(cancellationToken);
+    }
+
+    // Every entity is tenant-scoped: the query filter applies automatically, including
+    // outbox/inbox. The relay worker bypasses it with IgnoreQueryFilters so it can
+    // publish events for all tenants.
+    private void ConfigureAuditable<T>(EntityTypeBuilder<T> entity, string table)
+        where T : class, IAuditable
+        => ConfigureAuditable(entity, table, null);
+
+    private void ConfigureAuditable<T>(EntityTypeBuilder<T> entity, string table, Action<TableBuilder>? tableConfig)
+        where T : class, IAuditable
+    {
+        entity.ToTable(table, "pos", tb => tableConfig?.Invoke(tb));
+        entity.HasKey("Id");
+        entity.Property<Guid>("Id").HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
+        entity.Property(e => e.TenantId).HasColumnName("tenant_id");
+        entity.Property(e => e.CreatedAt).HasColumnName("created_at");
+        entity.Property(e => e.UpdatedAt).HasColumnName("updated_at");
+        entity.Property(e => e.CreatedBy).HasColumnName("created_by");
+        entity.Property(e => e.UpdatedBy).HasColumnName("updated_by");
+        entity.Property(e => e.Version).HasColumnName("version");
+        entity.HasQueryFilter(e => e.TenantId == _tenantProvider.TenantId);
+    }
+
+    private void ConfigureDaySession(EntityTypeBuilder<DaySession> e)
+    {
+        ConfigureAuditable(e, "day_sessions", tb => tb.HasCheckConstraint("CK_DaySessions_Status", "status IN ('OPEN', 'CLOSED')"));
+        e.Property(x => x.StoreId).HasColumnName("store_id");
+        e.Property(x => x.TillId).HasColumnName("till_id");
+        e.Property(x => x.OpenedBy).HasColumnName("opened_by");
+        e.Property(x => x.OpenedAt).HasColumnName("opened_at");
+        e.Property(x => x.OpeningCash).HasColumnName("opening_cash").HasColumnType("numeric(18,2)");
+        e.Property(x => x.Status).HasColumnName("status");
+        e.Property(x => x.ClosedAt).HasColumnName("closed_at");
+        e.Property(x => x.ClosingCash).HasColumnName("closing_cash").HasColumnType("numeric(18,2)");
+        e.Property(x => x.ExpectedCash).HasColumnName("expected_cash").HasColumnType("numeric(18,2)");
+        e.Property(x => x.Variance).HasColumnName("variance").HasColumnType("numeric(18,2)");
+        e.HasIndex(x => x.TenantId);
+        e.HasIndex(x => x.StoreId);
+        e.HasIndex(x => x.TillId);
+        e.HasIndex(x => x.Status);
+    }
+
+    private void ConfigureSale(EntityTypeBuilder<Sale> e)
+    {
+        ConfigureAuditable(e, "sales", tb => tb.HasCheckConstraint("CK_Sales_Status", "status IN ('DRAFT', 'COMPLETED', 'VOIDED', 'RETURNED')"));
+        e.Property(x => x.InvoiceNumber).HasColumnName("invoice_number");
+        e.Property(x => x.StoreId).HasColumnName("store_id");
+        e.Property(x => x.TillId).HasColumnName("till_id");
+        e.Property(x => x.DaySessionId).HasColumnName("day_session_id");
+        e.Property(x => x.CustomerId).HasColumnName("customer_id");
+        e.Property(x => x.Status).HasColumnName("status");
+        e.Property(x => x.Subtotal).HasColumnName("subtotal").HasColumnType("numeric(18,2)");
+        e.Property(x => x.DiscountTotal).HasColumnName("discount_total").HasColumnType("numeric(18,2)");
+        e.Property(x => x.TaxTotal).HasColumnName("tax_total").HasColumnType("numeric(18,2)");
+        e.Property(x => x.GrandTotal).HasColumnName("grand_total").HasColumnType("numeric(18,2)");
+        e.Property(x => x.OfflineCreated).HasColumnName("offline_created");
+        e.Property(x => x.SyncedAt).HasColumnName("synced_at");
+        e.Property(x => x.IdempotencyKey).HasColumnName("idempotency_key");
+        e.HasOne<DaySession>()
+            .WithMany()
+            .HasForeignKey(x => x.DaySessionId)
+            .OnDelete(DeleteBehavior.Restrict);
+        e.HasIndex(x => x.InvoiceNumber).IsUnique();
+        e.HasIndex(x => x.IdempotencyKey).IsUnique();
+        e.HasIndex(x => x.TenantId);
+        e.HasIndex(x => x.StoreId);
+        e.HasIndex(x => x.DaySessionId);
+        e.HasIndex(x => x.CustomerId);
+        e.HasIndex(x => x.Status);
+    }
+
+    private void ConfigureSaleLine(EntityTypeBuilder<SaleLine> e)
+    {
+        ConfigureAuditable(e, "sale_lines");
+        e.Property(x => x.SaleId).HasColumnName("sale_id");
+        e.Property(x => x.SkuId).HasColumnName("sku_id");
+        e.Property(x => x.Qty).HasColumnName("qty").HasColumnType("numeric(18,4)");
+        e.Property(x => x.UnitPrice).HasColumnName("unit_price").HasColumnType("numeric(18,2)");
+        e.Property(x => x.Discount).HasColumnName("discount").HasColumnType("numeric(18,2)");
+        e.Property(x => x.TaxRate).HasColumnName("tax_rate").HasColumnType("numeric(5,2)");
+        e.Property(x => x.TaxAmount).HasColumnName("tax_amount").HasColumnType("numeric(18,2)");
+        e.Property(x => x.LineTotal).HasColumnName("line_total").HasColumnType("numeric(18,2)");
+        e.Property(x => x.BatchId).HasColumnName("batch_id");
+        e.HasOne<Sale>()
+            .WithMany()
+            .HasForeignKey(x => x.SaleId)
+            .OnDelete(DeleteBehavior.Restrict);
+        e.HasIndex(x => x.TenantId);
+        e.HasIndex(x => x.SaleId);
+        e.HasIndex(x => x.SkuId);
+    }
+
+    private void ConfigureSalePayment(EntityTypeBuilder<SalePayment> e)
+    {
+        ConfigureAuditable(e, "sale_payments", tb =>
+        {
+            tb.HasCheckConstraint("CK_SalePayments_Method", "method IN ('CASH', 'UPI', 'CARD', 'VOUCHER', 'CREDIT')");
+            tb.HasCheckConstraint("CK_SalePayments_Status", "status IN ('AUTHORISED', 'CAPTURED', 'FAILED', 'REFUNDED')");
+        });
+        e.Property(x => x.SaleId).HasColumnName("sale_id");
+        e.Property(x => x.Method).HasColumnName("method");
+        e.Property(x => x.Amount).HasColumnName("amount").HasColumnType("numeric(18,2)");
+        e.Property(x => x.Reference).HasColumnName("reference");
+        e.Property(x => x.Status).HasColumnName("status");
+        e.HasOne<Sale>()
+            .WithMany()
+            .HasForeignKey(x => x.SaleId)
+            .OnDelete(DeleteBehavior.Restrict);
+        e.HasIndex(x => x.TenantId);
+        e.HasIndex(x => x.SaleId);
+    }
+
+    private void ConfigureVoid(EntityTypeBuilder<Domain.Void> e)
+    {
+        ConfigureAuditable(e, "voids");
+        e.Property(x => x.SaleId).HasColumnName("sale_id");
+        e.Property(x => x.ReasonCode).HasColumnName("reason_code");
+        e.Property(x => x.VoidedBy).HasColumnName("voided_by");
+        e.Property(x => x.ApprovedBy).HasColumnName("approved_by");
+        e.Property(x => x.VoidedAt).HasColumnName("voided_at");
+        e.HasOne<Sale>()
+            .WithMany()
+            .HasForeignKey(x => x.SaleId)
+            .OnDelete(DeleteBehavior.Restrict);
+        e.HasIndex(x => x.TenantId);
+        e.HasIndex(x => x.SaleId);
+    }
+
+    private void ConfigureOfflineSyncQueue(EntityTypeBuilder<OfflineSyncQueue> e)
+    {
+        ConfigureAuditable(e, "offline_sync_queue", tb => tb.HasCheckConstraint("CK_OfflineSyncQueue_Status", "status IN ('QUEUED', 'SYNCED', 'FAILED', 'CONFLICT')"));
+        e.Property(x => x.DocumentType).HasColumnName("document_type");
+        e.Property(x => x.DocumentId).HasColumnName("document_id");
+        e.Property(x => x.Payload).HasColumnName("payload").HasColumnType("jsonb");
+        e.Property(x => x.Status).HasColumnName("status");
+        e.Property(x => x.Attempts).HasColumnName("attempts");
+        e.Property(x => x.LastError).HasColumnName("last_error");
+        e.HasIndex(x => x.TenantId);
+        e.HasIndex(x => x.Status);
+        e.HasIndex(x => new { x.DocumentType, x.DocumentId });
+    }
+
+    private void ConfigureSyncConflict(EntityTypeBuilder<SyncConflict> e)
+    {
+        ConfigureAuditable(e, "sync_conflicts", tb => tb.HasCheckConstraint("CK_SyncConflicts_Status", "status IN ('OPEN', 'RESOLVED')"));
+        e.Property(x => x.DocumentType).HasColumnName("document_type");
+        e.Property(x => x.DocumentId).HasColumnName("document_id");
+        e.Property(x => x.LocalPayload).HasColumnName("local_payload").HasColumnType("jsonb");
+        e.Property(x => x.ServerPayload).HasColumnName("server_payload").HasColumnType("jsonb");
+        e.Property(x => x.Status).HasColumnName("status");
+        e.Property(x => x.ResolvedBy).HasColumnName("resolved_by");
+        e.Property(x => x.Resolution).HasColumnName("resolution");
+        e.HasIndex(x => x.TenantId);
+        e.HasIndex(x => x.Status);
+        e.HasIndex(x => new { x.DocumentType, x.DocumentId });
+    }
+
+    private void ConfigureOutbox(EntityTypeBuilder<OutboxEvent> e)
+    {
+        e.ToTable("outbox_events", "pos", tb => tb.HasCheckConstraint("CK_OutboxEvents_Status", "status IN ('PENDING', 'PUBLISHED', 'FAILED')"));
+        e.HasKey(x => x.Id);
+        e.Property(x => x.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
+        e.Property(x => x.TenantId).HasColumnName("tenant_id");
+        e.Property(x => x.AggregateType).HasColumnName("aggregate_type");
+        e.Property(x => x.AggregateId).HasColumnName("aggregate_id");
+        e.Property(x => x.EventType).HasColumnName("event_type");
+        e.Property(x => x.Payload).HasColumnName("payload").HasColumnType("jsonb");
+        e.Property(x => x.OccurredAt).HasColumnName("occurred_at");
+        e.Property(x => x.PublishedAt).HasColumnName("published_at");
+        e.Property(x => x.Status).HasColumnName("status");
+        e.HasQueryFilter(x => x.TenantId == _tenantProvider.TenantId);
+        e.HasIndex(x => x.Status);
+        e.HasIndex(x => new { x.AggregateType, x.AggregateId });
+    }
+
+    private void ConfigureInbox(EntityTypeBuilder<InboxEvent> e)
+    {
+        // Mirrors 08_pos.sql: inbox CHECK ('RECEIVED', 'PROCESSED',
+        // 'FAILED'), default 'RECEIVED' — the same as Identity/Catalog/
+        // Procurement/Production/Inventory/Warehouse and the Shared Kernel
+        // InboxEvent default.
+        e.ToTable("inbox_events", "pos", tb => tb.HasCheckConstraint("CK_InboxEvents_Status", "status IN ('RECEIVED', 'PROCESSED', 'FAILED')"));
+        e.HasKey(x => x.EventId);
+        e.Property(x => x.EventId).HasColumnName("event_id");
+        e.Property(x => x.TenantId).HasColumnName("tenant_id");
+        e.Property(x => x.ReceivedAt).HasColumnName("received_at");
+        e.Property(x => x.ProcessedAt).HasColumnName("processed_at");
+        e.Property(x => x.Status).HasColumnName("status");
+        e.HasQueryFilter(x => x.TenantId == _tenantProvider.TenantId);
+        e.HasIndex(x => x.Status);
+    }
+}
