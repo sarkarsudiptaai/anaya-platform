@@ -13,6 +13,7 @@ import {
   createExchangeAction,
   createRefundAction,
   failRefundAction,
+  getReplacementPriceAction,
   markDisposedAction,
   markRestockedAction,
   processRefundAction,
@@ -20,6 +21,7 @@ import {
 } from './actions';
 import {
   DEMO_EXCHANGE_SKUS,
+  DEMO_SKU_PRICES,
   demoApproveRefund,
   demoCloseReturn,
   demoCreateExchange,
@@ -30,19 +32,13 @@ import {
   demoProcessRefund,
 } from './demo-return';
 import { formatInr } from './format';
+import { exchangeWorking, refundValueSource } from '@/lib/refund-value';
 import type { ReturnDoc, SaleWithLines } from '@/lib/returns-api';
 
 const METHODS = ['UPI', 'CASH', 'CARD', 'BANK'] as const;
 
 const inputClass =
   'w-full rounded-lg border border-[#2a3a5c] bg-[#0b1220] px-3 py-2 text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none';
-
-function goodsValue(sale: SaleWithLines, doc: ReturnDoc): number {
-  return doc.lines.reduce((sum, line) => {
-    const saleLine = sale.lines.find((l) => l.skuId === line.skuId);
-    return sum + (saleLine ? saleLine.unitPrice * line.qtyReturned : 0);
-  }, 0);
-}
 
 function refundTone(status: string): 'green' | 'amber' | 'red' | 'blue' | 'neutral' {
   if (status === 'PROCESSED') return 'green';
@@ -66,13 +62,13 @@ export default function OutcomePanel({
 }) {
   const [busy, setBusy] = useState(false);
   const [refundAmount, setRefundAmount] = useState<number>(() =>
-    goodsValue(sale, doc),
+    refundValueSource.valueFor(sale, doc),
   );
   const [refundMethod, setRefundMethod] = useState<string>(
     sale.payments[0]?.method ?? 'UPI',
   );
   const [returnedValue, setReturnedValue] = useState<number>(() =>
-    goodsValue(sale, doc),
+    refundValueSource.valueFor(sale, doc),
   );
   const [search, setSearch] = useState('');
   const [searchResults, setSearchResults] = useState<
@@ -83,7 +79,13 @@ export default function OutcomePanel({
     name: string;
   } | null>(null);
   const [exchangeQty, setExchangeQty] = useState(1);
-  const [priceDifference, setPriceDifference] = useState(0);
+  /** The replacement's price, looked up when it is picked — never typed. */
+  const [replacementPrice, setReplacementPrice] = useState<{
+    skuId: string;
+    unitPrice: number;
+  } | null>(null);
+  const [priceLoading, setPriceLoading] = useState(false);
+  const [priceError, setPriceError] = useState<string | null>(null);
 
   const status = doc.return.status;
   const isOutcome =
@@ -104,7 +106,12 @@ export default function OutcomePanel({
     hasRestock && allAccounted && somethingRestocked && !outstandingRefund;
   const disposeOk =
     hasDispose && allAccounted && !somethingRestocked && !outstandingRefund;
-  const value = goodsValue(sale, doc);
+  const value = refundValueSource.valueFor(sale, doc);
+  /** The exchange working, once the replacement's price is known. */
+  const working =
+    pickedSku && replacementPrice?.skuId === pickedSku.id
+      ? exchangeWorking(replacementPrice.unitPrice, exchangeQty, value)
+      : null;
 
   async function run(
     fn: () => Promise<{ ok: boolean; error?: string; doc?: ReturnDoc }>,
@@ -207,16 +214,48 @@ export default function OutcomePanel({
     setSearchResults(result.skus);
   }
 
+  /**
+   * Pick the replacement and look up its price — from Pricing live, from
+   * the demo prices in demo mode. The price is never typed in. A stale
+   * answer (another item picked while it was loading) is ignored: the
+   * working only shows when the price belongs to the picked item.
+   */
+  async function pickSku(sku: { id: string; name: string }): Promise<void> {
+    setPickedSku(sku);
+    setReplacementPrice(null);
+    setPriceError(null);
+    if (demo) {
+      const unitPrice = DEMO_SKU_PRICES[sku.id];
+      if (unitPrice === undefined) {
+        setPriceError('No demo price for that item.');
+        return;
+      }
+      setReplacementPrice({ skuId: sku.id, unitPrice });
+      return;
+    }
+    setPriceLoading(true);
+    try {
+      const result = await getReplacementPriceAction(sku.id);
+      if (!result.ok || result.unitPrice === undefined) {
+        setPriceError(result.error ?? 'Could not get a price for that item.');
+        return;
+      }
+      setReplacementPrice({ skuId: sku.id, unitPrice: result.unitPrice });
+    } finally {
+      setPriceLoading(false);
+    }
+  }
+
   async function exchange(): Promise<void> {
-    if (!pickedSku) {
-      onError('Choose the replacement item first.');
+    if (!pickedSku || !working) {
+      onError('Choose the replacement item first and wait for its price.');
       return;
     }
     if (demo) {
       const result = demoCreateExchange(doc, {
         newSkuId: pickedSku.id,
         qty: exchangeQty,
-        priceDifference,
+        priceDifference: working.difference,
       });
       if (!result.ok) {
         onError(result.error);
@@ -229,7 +268,7 @@ export default function OutcomePanel({
       createExchangeAction(doc.return.id, {
         newSkuId: pickedSku.id,
         qty: exchangeQty,
-        priceDifference,
+        priceDifference: working.difference,
       }),
     );
   }
@@ -345,7 +384,9 @@ export default function OutcomePanel({
               cannot go above the value of the goods coming back (
               {formatInr(value)} at the prices charged), counted across all
               refunds on this return. A failed refund frees its amount and
-              frees the return.
+              frees the return. Value source: {refundValueSource.name} — a
+              stored value can plug in here later, without changing the
+              goods themselves.
             </p>
             {doc.refunds.map((refund) => (
               <div
@@ -425,7 +466,7 @@ export default function OutcomePanel({
               </label>
               <label className="text-sm">
                 <span className="mb-1 block text-slate-400">
-                  Value of goods coming back
+                  Value of goods coming back (from the original bill)
                 </span>
                 <input
                   type="number"
@@ -451,9 +492,12 @@ export default function OutcomePanel({
 
           <Dashlet title="Exchange — swap for other goods">
             <p className="text-sm text-slate-400">
-              Give a replacement item instead of money. A negative price
-              difference means the customer is owed money — the sign is the
-              direction, not a mistake.
+              Give a replacement item instead of money. Its price is looked
+              up when you pick it, and the difference is worked out against
+              the value of the goods coming back — you confirm the working
+              before the exchange is made. A negative price difference means
+              the customer is owed money — the sign is the direction, not a
+              mistake.
             </p>
             {doc.exchanges.map((exchange) => (
               <p key={exchange.id} className="mt-2 text-sm">
@@ -489,7 +533,7 @@ export default function OutcomePanel({
                       <li key={s.id}>
                         <button
                           type="button"
-                          onClick={() => setPickedSku({ id: s.id, name: s.name })}
+                          onClick={() => void pickSku({ id: s.id, name: s.name })}
                           className={`w-full rounded-md border px-3 py-2 text-left ${
                             pickedSku?.id === s.id
                               ? 'border-accent bg-accent/10'
@@ -514,7 +558,13 @@ export default function OutcomePanel({
                     const found = DEMO_EXCHANGE_SKUS.find(
                       (s) => s.id === event.target.value,
                     );
-                    setPickedSku(found ? { id: found.id, name: found.name } : null);
+                    if (found) {
+                      void pickSku({ id: found.id, name: found.name });
+                    } else {
+                      setPickedSku(null);
+                      setReplacementPrice(null);
+                      setPriceError(null);
+                    }
                   }}
                   className={inputClass}
                 >
@@ -528,8 +578,8 @@ export default function OutcomePanel({
               </label>
             )}
             {pickedSku ? (
-              <div className="mt-3 flex max-w-xl flex-wrap items-end gap-2">
-                <label className="text-sm">
+              <div className="mt-3 max-w-xl space-y-3">
+                <label className="block text-sm">
                   <span className="mb-1 block text-slate-400">Qty</span>
                   <input
                     type="number"
@@ -542,27 +592,61 @@ export default function OutcomePanel({
                     className={`${inputClass} w-24`}
                   />
                 </label>
-                <label className="text-sm">
-                  <span className="mb-1 block text-slate-400">
-                    Price difference (₹)
-                  </span>
-                  <input
-                    type="number"
-                    step={1}
-                    value={priceDifference}
-                    onChange={(event) =>
-                      setPriceDifference(Number(event.target.value) || 0)
-                    }
-                    className={`${inputClass} w-32`}
-                  />
-                </label>
+                {priceLoading ? (
+                  <p className="text-sm text-slate-400">
+                    Looking up the price of {pickedSku.name}…
+                  </p>
+                ) : null}
+                {priceError ? (
+                  <p className="text-sm text-warning-soft">
+                    {priceError}{' '}
+                    <button
+                      type="button"
+                      onClick={() => void pickSku(pickedSku)}
+                      className="underline"
+                    >
+                      Try again
+                    </button>
+                  </p>
+                ) : null}
+                {working && replacementPrice ? (
+                  <div className="rounded-lg border border-panel-border bg-[#0b1220] p-3 text-sm">
+                    <p>
+                      Replacement: {exchangeQty} × {pickedSku.name} at{' '}
+                      {formatInr(replacementPrice.unitPrice)} each ={' '}
+                      {formatInr(working.replacementTotal)}
+                    </p>
+                    <p>
+                      Goods coming back: {formatInr(value)} at the prices
+                      charged on the bill
+                    </p>
+                    <p className="mt-1 font-medium text-white">
+                      Price difference: {formatInr(working.replacementTotal)}{' '}
+                      − {formatInr(value)} ={' '}
+                      {formatInr(working.difference)}
+                    </p>
+                    <p className="text-slate-400">
+                      {working.difference > 0
+                        ? `The customer pays ${formatInr(working.difference)} more.`
+                        : working.difference < 0
+                          ? `The customer is owed ${formatInr(-working.difference)} back.`
+                          : 'Even swap — nobody owes anything.'}
+                    </p>
+                  </div>
+                ) : null}
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || priceLoading || !working}
                   onClick={() => void exchange()}
                   className="rounded-lg bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-500 disabled:opacity-50"
                 >
-                  Exchange for {pickedSku.name}
+                  {working
+                    ? working.difference > 0
+                      ? `Exchange for ${pickedSku.name} — customer pays ${formatInr(working.difference)}`
+                      : working.difference < 0
+                        ? `Exchange for ${pickedSku.name} — customer is owed ${formatInr(-working.difference)}`
+                        : `Exchange for ${pickedSku.name} — even swap`
+                    : `Exchange for ${pickedSku.name}`}
                 </button>
               </div>
             ) : null}

@@ -16,23 +16,46 @@ import { useEffect, useRef, useState, useTransition } from 'react';
 import Dashlet from '@/components/ui/Dashlet';
 import StatusPill from '@/components/ui/StatusPill';
 import type { DaySession, Sale } from '@/lib/api';
-import type { SaleLine, SalePayment } from '@/lib/pos-api';
+import { newInvoiceNumber } from '@/lib/invoice';
+import { type SaleLine, type SalePayment } from '@/lib/pos-api';
+import {
+  LocalStorageOfflineQueueStore,
+  LocalStorageProductCacheStore,
+  cacheProduct,
+  enqueueSale,
+  newOfflineDraft,
+  searchCachedProducts,
+  type CachedProduct,
+} from '@/lib/offline-queue';
 import {
   addLine,
   addPayment,
+  capturePaymentAction,
   completeSaleAction,
   removeLine,
   replaceLine,
+  resolveBarcodeAction,
   searchProductsAction,
   startSale,
   voidSaleAction,
   type ProductHit,
   type TillMode,
 } from './actions';
-import { changeDue, formatInr, paidTotal } from './totals';
+import { changeDue, formatInr, lineTaxPaise, lineTotalPaise, paidTotal, saleTotals } from './totals';
 
-const PAYMENT_METHODS = ['CASH', 'UPI', 'CARD'] as const;
+/** The exact message the till actions return when the gateway is unreachable. */
+const UNREACHABLE = 'Could not reach the Anaya services.';
+
+const PAYMENT_METHODS = ['CASH', 'UPI', 'CARD', 'VOUCHER', 'CREDIT'] as const;
 type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+const METHOD_LABELS: Record<PaymentMethod, string> = {
+  CASH: 'Cash',
+  UPI: 'UPI',
+  CARD: 'Card',
+  VOUCHER: 'Voucher',
+  CREDIT: 'Credit',
+};
 
 const VOID_REASONS = [
   { code: 'CUSTOMER_LEFT', label: 'Customer left' },
@@ -47,6 +70,9 @@ export type TillProps = {
   billsToday: Sale[];
   /** User id (live, from the token) or the demo cashier's name. */
   currentUser: string;
+  /** Store + till labels from the store directory — never hardcoded. */
+  storeLabel: string;
+  tillLabel: string;
 };
 
 type Receipt = {
@@ -66,7 +92,7 @@ function shortId(id: string): string {
   return id.length > 8 ? `${id.slice(0, 8)}…` : id;
 }
 
-export default function Till({ mode, session, billsToday, currentUser }: TillProps) {
+export default function Till({ mode, session, billsToday, currentUser, storeLabel, tillLabel }: TillProps) {
   const [sale, setSale] = useState<Sale | null>(null);
   const [lines, setLines] = useState<SaleLine[]>([]);
   const [payments, setPayments] = useState<SalePayment[]>([]);
@@ -76,14 +102,33 @@ export default function Till({ mode, session, billsToday, currentUser }: TillPro
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<ProductHit[]>([]);
   const [searching, setSearching] = useState(false);
+  const [scanCode, setScanCode] = useState('');
   const [method, setMethod] = useState<PaymentMethod>('CASH');
   const [payAmount, setPayAmount] = useState('');
+  const [payReference, setPayReference] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [voiding, setVoiding] = useState<Sale | null>(null);
   const [voidReason, setVoidReason] = useState(VOID_REASONS[0].code);
   const [voidApprover, setVoidApprover] = useState('');
+  const [captureArmed, setCaptureArmed] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scanInput = useRef<HTMLInputElement | null>(null);
+  // Offline selling: the sale is built in the browser from the products
+  // this till has seen (last price shown, cashier confirms it), then
+  // queued in the outbox and synced when the connection is back.
+  const [offline, setOffline] = useState(false);
+  const [offlineOffer, setOfflineOffer] = useState(false);
+  const [queuedNote, setQueuedNote] = useState<string | null>(null);
+  const [cachedProducts, setCachedProducts] = useState<CachedProduct[]>([]);
+  const queueStore = useRef<LocalStorageOfflineQueueStore | null>(null);
+  const productCache = useRef<LocalStorageProductCacheStore | null>(null);
+  if (queueStore.current === null) {
+    queueStore.current = new LocalStorageOfflineQueueStore();
+  }
+  if (productCache.current === null) {
+    productCache.current = new LocalStorageProductCacheStore();
+  }
 
   const paid = paidTotal(payments);
   const grandTotal = sale?.grandTotal ?? 0;
@@ -114,18 +159,136 @@ export default function Till({ mode, session, billsToday, currentUser }: TillPro
       const result = await work();
       if (!result.ok) {
         setError(result.error ?? 'Something went wrong.');
+        if (result.error === UNREACHABLE) setOfflineOffer(true);
         return;
       }
       onOk(result);
     });
   }
 
+  // The products this till has seen, with the last price charged — the
+  // offline till's catalogue. Loaded once from the browser's storage.
+  useEffect(() => {
+    setCachedProducts(productCache.current?.load() ?? []);
+  }, []);
+
+  function rememberProduct(hit: ProductHit, unitPrice: number, taxRate: number): void {
+    const cache = productCache.current;
+    if (!cache) return;
+    const next = cacheProduct(cache, {
+      skuId: hit.skuId,
+      skuCode: hit.skuCode,
+      name: hit.name,
+      barcode: hit.barcode,
+      lastPrice: unitPrice,
+      lastTaxRate: taxRate,
+    });
+    setCachedProducts(next);
+  }
+
+  /** Re-derive an offline sale's totals from its lines (never typed). */
+  function retotalOffline(nextLines: SaleLine[], base: Sale): Sale {
+    const totals = saleTotals(nextLines);
+    return {
+      ...base,
+      subtotal: totals.subtotal,
+      discountTotal: totals.discountTotal,
+      taxTotal: totals.taxTotal,
+      grandTotal: totals.grandTotal,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  function offlineSaleSkeleton(invoiceNumber: string, idempotencyKey: string): Sale {
+    return {
+      id: `offline-${idempotencyKey}`,
+      invoiceNumber,
+      storeId: session.storeId,
+      tillId: session.tillId,
+      daySessionId: session.id,
+      customerId: null,
+      status: 'DRAFT',
+      subtotal: 0,
+      discountTotal: 0,
+      taxTotal: 0,
+      grandTotal: 0,
+      offlineCreated: true,
+      syncedAt: null,
+      idempotencyKey,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      version: 1,
+    };
+  }
+
+  function handleStartOfflineSale(): void {
+    const invoiceNumber = newInvoiceNumber();
+    const idempotencyKey = crypto.randomUUID();
+    setSale(offlineSaleSkeleton(invoiceNumber, idempotencyKey));
+    setLines([]);
+    setPayments([]);
+    setReceipt(null);
+    setOffline(true);
+    setOfflineOffer(false);
+    setError(null);
+    setQueuedNote(null);
+  }
+
+  /** Save the sale in progress to the outbox when the connection is lost. */
+  function handleQueueCurrentSale(): void {
+    if (!sale || !sale.daySessionId || !queueStore.current) return;
+    const draft = newOfflineDraft({
+      invoiceNumber: sale.invoiceNumber,
+      idempotencyKey: sale.idempotencyKey,
+      storeId: sale.storeId,
+      tillId: sale.tillId,
+      daySessionId: sale.daySessionId,
+      lines: lines.map((l) => ({
+        skuId: l.skuId,
+        qty: l.qty,
+        unitPrice: l.unitPrice,
+        discount: l.discount,
+        taxRate: l.taxRate,
+      })),
+      payments: payments.map((p) => ({
+        method: p.method,
+        amount: p.amount,
+        reference: p.reference,
+      })),
+    });
+    enqueueSale(queueStore.current, draft);
+    window.dispatchEvent(new Event('anaya-offline-queue-changed'));
+    setSale(null);
+    setLines([]);
+    setPayments([]);
+    setOffline(false);
+    setOfflineOffer(false);
+    setError(null);
+    setQueuedNote(
+      `Sale ${draft.invoiceNumber} is queued — it is not on the server yet. It syncs itself when the connection is back.`,
+    );
+  }
+
   // Debounced product search. All state updates happen inside the timer
   // callback (or the input handler), never synchronously in the effect.
+  // Offline, the till searches the products it has seen (last prices).
   useEffect(() => {
     const q = query.trim();
     if (!q) return;
     searchTimer.current = setTimeout(async () => {
+      if (offline) {
+        const hits = searchCachedProducts(cachedProducts, q).map((p) => ({
+          skuId: p.skuId,
+          skuCode: p.skuCode,
+          name: p.name,
+          hsnCode: null,
+          barcode: p.barcode,
+          price: p.lastPrice ?? 0,
+          taxRate: p.lastTaxRate,
+        }));
+        setHits(hits);
+        return;
+      }
       setSearching(true);
       const result = await searchProductsAction(mode, q);
       setSearching(false);
@@ -135,7 +298,7 @@ export default function Till({ mode, session, billsToday, currentUser }: TillPro
     return () => {
       if (searchTimer.current) clearTimeout(searchTimer.current);
     };
-  }, [query, mode]);
+  }, [query, mode, offline, cachedProducts]);
 
   function handleQueryChange(value: string): void {
     setQuery(value);
@@ -157,13 +320,128 @@ export default function Till({ mode, session, billsToday, currentUser }: TillPro
     setNames((prev) => ({ ...prev, [hit.skuId]: hit.name }));
     setQuery('');
     setHits([]);
-    run(() => addLine(mode, sale.id, { skuId: hit.skuId, qty: 1, discount: 0 }), (r) => {
+    if (offline) {
+      // Last price from the cache — the cashier confirms it against the
+      // shelf; the price cell stays editable until the sale is queued.
+      const unitPrice = hit.price ?? 0;
+      const taxRate = hit.taxRate ?? 0;
+      const line: SaleLine = {
+        id: `offline-line-${crypto.randomUUID()}`,
+        saleId: sale.id,
+        skuId: hit.skuId,
+        qty: 1,
+        unitPrice,
+        discount: 0,
+        taxRate,
+        taxAmount: lineTaxPaise({ qty: 1, unitPrice, discount: 0, taxRate }) / 100,
+        lineTotal: lineTotalPaise({ qty: 1, unitPrice, discount: 0, taxRate }) / 100,
+        batchId: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        version: 1,
+      };
+      const nextLines = [...lines, line];
+      setLines(nextLines);
+      setSale(retotalOffline(nextLines, sale));
+      return;
+    }
+    run(
+      () =>
+        addLine(mode, sale.id, {
+          skuId: hit.skuId,
+          qty: 1,
+          discount: 0,
+          hsnCode: hit.hsnCode,
+        }),
+      (r) => {
+        if (r.state) {
+          applyState(r.state);
+          const added = r.state.lines
+            .filter((l) => l.skuId === hit.skuId)
+            .at(-1);
+          if (added) rememberProduct(hit, added.unitPrice, added.taxRate);
+        }
+      },
+    );
+  }
+
+  /** A scanned code (keyboard wedge: the scanner types + Enter). */
+  function handleScan(): void {
+    if (!sale) return;
+    const code = scanCode.trim();
+    if (!code) return;
+    setScanCode('');
+    if (offline) {
+      const hits = searchCachedProducts(cachedProducts, code).map((p) => ({
+        skuId: p.skuId,
+        skuCode: p.skuCode,
+        name: p.name,
+        hsnCode: null as string | null,
+        barcode: p.barcode,
+        price: p.lastPrice ?? 0,
+        taxRate: p.lastTaxRate,
+      }));
+      const hit = hits[0];
+      if (!hit) {
+        setError(`No goods match the scanned code “${code}” in what this till has seen.`);
+        return;
+      }
+      handleAddProduct(hit);
+      scanInput.current?.focus();
+      return;
+    }
+    run(() => resolveBarcodeAction(mode, code), (r) => {
+      if (!r.ok) {
+        setError(r.error ?? 'Scan failed.');
+        return;
+      }
+      if (!r.hit) {
+        setError(`No goods match the scanned code “${code}”.`);
+        return;
+      }
+      handleAddProduct(r.hit);
+      scanInput.current?.focus();
+    });
+  }
+
+  function handleCapture(paymentId: string): void {
+    if (!sale) return;
+    if (captureArmed !== paymentId) {
+      setCaptureArmed(paymentId);
+      return;
+    }
+    setCaptureArmed(null);
+    run(() => capturePaymentAction(mode, sale.id, paymentId), (r) => {
       if (r.state) applyState(r.state);
     });
   }
 
+  function updateOfflineLines(nextLines: SaleLine[]): void {
+    if (!sale) return;
+    setLines(nextLines);
+    setSale(retotalOffline(nextLines, sale));
+  }
+
   function handleQty(line: SaleLine, nextQty: number): void {
     if (!sale || nextQty < 1) return;
+    if (offline) {
+      updateOfflineLines(
+        lines.map((l) =>
+          l.id === line.id
+            ? {
+                ...l,
+                qty: nextQty,
+                taxAmount:
+                  lineTaxPaise({ qty: nextQty, unitPrice: l.unitPrice, discount: l.discount, taxRate: l.taxRate }) / 100,
+                lineTotal:
+                  lineTotalPaise({ qty: nextQty, unitPrice: l.unitPrice, discount: l.discount, taxRate: l.taxRate }) / 100,
+                updatedAt: new Date().toISOString(),
+              }
+            : l,
+        ),
+      );
+      return;
+    }
     run(
       () => replaceLine(mode, sale.id, line, { qty: nextQty, discount: line.discount }),
       (r) => {
@@ -176,6 +454,24 @@ export default function Till({ mode, session, billsToday, currentUser }: TillPro
     if (!sale) return;
     const discount = Number(raw);
     if (!Number.isFinite(discount)) return;
+    if (offline) {
+      updateOfflineLines(
+        lines.map((l) =>
+          l.id === line.id
+            ? {
+                ...l,
+                discount,
+                taxAmount:
+                  lineTaxPaise({ qty: l.qty, unitPrice: l.unitPrice, discount, taxRate: l.taxRate }) / 100,
+                lineTotal:
+                  lineTotalPaise({ qty: l.qty, unitPrice: l.unitPrice, discount, taxRate: l.taxRate }) / 100,
+                updatedAt: new Date().toISOString(),
+              }
+            : l,
+        ),
+      );
+      return;
+    }
     run(
       () => replaceLine(mode, sale.id, line, { qty: line.qty, discount }),
       (r) => {
@@ -184,8 +480,34 @@ export default function Till({ mode, session, billsToday, currentUser }: TillPro
     );
   }
 
+  /** Offline only: the charged price is typed by the cashier (the shelf price) — it stands once queued. */
+  function handlePrice(line: SaleLine, raw: string): void {
+    if (!sale || !offline) return;
+    const unitPrice = Number(raw);
+    if (!Number.isFinite(unitPrice) || unitPrice < 0) return;
+    updateOfflineLines(
+      lines.map((l) =>
+        l.id === line.id
+          ? {
+              ...l,
+              unitPrice,
+              taxAmount:
+                lineTaxPaise({ qty: l.qty, unitPrice, discount: l.discount, taxRate: l.taxRate }) / 100,
+              lineTotal:
+                lineTotalPaise({ qty: l.qty, unitPrice, discount: l.discount, taxRate: l.taxRate }) / 100,
+              updatedAt: new Date().toISOString(),
+            }
+          : l,
+      ),
+    );
+  }
+
   function handleRemoveLine(line: SaleLine): void {
     if (!sale) return;
+    if (offline) {
+      updateOfflineLines(lines.filter((l) => l.id !== line.id));
+      return;
+    }
     run(() => removeLine(mode, sale.id, line.id), (r) => {
       if (r.state) applyState(r.state);
     });
@@ -198,16 +520,76 @@ export default function Till({ mode, session, billsToday, currentUser }: TillPro
       setError('Payment must be more than zero.');
       return;
     }
-    run(() => addPayment(mode, sale.id, { method, amount }), (r) => {
+    const reference =
+      method === 'CASH' ? null : payReference.trim() || null;
+    if (offline) {
+      const payment: SalePayment = {
+        id: `offline-payment-${crypto.randomUUID()}`,
+        saleId: sale.id,
+        method,
+        amount,
+        reference,
+        status: 'AUTHORISED',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        version: 1,
+      };
+      setPayments([...payments, payment]);
+      setPayAmount('');
+      setPayReference('');
+      return;
+    }
+    run(() => addPayment(mode, sale.id, { method, amount, reference }), (r) => {
       if (r.state) {
         applyState(r.state);
         setPayAmount('');
+        setPayReference('');
       }
     });
   }
 
   function handleComplete(): void {
     if (!sale) return;
+    if (offline) {
+      if (lines.length === 0 || paid < grandTotal || grandTotal <= 0) {
+        setError('The sale needs at least one line and payment covering the total.');
+        return;
+      }
+      const daySessionId = sale.daySessionId;
+      if (!daySessionId || !queueStore.current) {
+        setError('This sale has no day session — it cannot be queued.');
+        return;
+      }
+      const draft = newOfflineDraft({
+        invoiceNumber: sale.invoiceNumber,
+        idempotencyKey: sale.idempotencyKey,
+        storeId: sale.storeId,
+        tillId: sale.tillId,
+        daySessionId,
+        lines: lines.map((l) => ({
+          skuId: l.skuId,
+          qty: l.qty,
+          unitPrice: l.unitPrice,
+          discount: l.discount,
+          taxRate: l.taxRate,
+        })),
+        payments: payments.map((p) => ({
+          method: p.method,
+          amount: p.amount,
+          reference: p.reference,
+        })),
+      });
+      enqueueSale(queueStore.current, draft);
+      window.dispatchEvent(new Event('anaya-offline-queue-changed'));
+      setSale(null);
+      setLines([]);
+      setPayments([]);
+      setOffline(false);
+      setQueuedNote(
+        `Sale ${draft.invoiceNumber} is queued — it is not on the server yet. It syncs itself when the connection is back.`,
+      );
+      return;
+    }
     run(() => completeSaleAction(mode, sale.id), (r) => {
       if (r.state) {
         setReceipt({
@@ -248,7 +630,7 @@ export default function Till({ mode, session, billsToday, currentUser }: TillPro
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-[#1e293b] bg-[#111a2e] px-4 py-3 text-sm text-slate-300">
         <span>
-          <b className="text-white">Till 1</b> · Main Road
+          <b className="text-white">{tillLabel}</b> · {storeLabel}
         </span>
         <span>
           Opened {new Date(session.openedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
@@ -263,53 +645,97 @@ export default function Till({ mode, session, billsToday, currentUser }: TillPro
         </p>
       ) : null}
 
+      {queuedNote ? (
+        <p role="status" className="mb-4 rounded-lg border border-amber-500 bg-amber-500/10 px-4 py-3 text-sm font-semibold text-amber-300">
+          {queuedNote}
+        </p>
+      ) : null}
+
+      {offline ? (
+        <p role="status" className="mb-4 rounded-lg border border-amber-500 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+          Offline — this sale is being built in the browser from the products
+          this till has seen. Prices are the last prices charged: check each
+          one against the shelf. The sale is queued, not posted, until the
+          connection is back.
+        </p>
+      ) : null}
+
+      {offlineOffer && !offline && sale !== null ? (
+        <div className="mb-4 rounded-lg border border-amber-500 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+          <p>The connection is down. The sale in progress is safe in this till.</p>
+          <button
+            type="button"
+            className="mt-2 rounded-lg bg-teal-500 px-4 py-2 font-semibold text-[#0b1220] hover:bg-teal-400 disabled:cursor-not-allowed disabled:opacity-40"
+            onClick={handleQueueCurrentSale}
+            disabled={isPending}
+          >
+            Save this sale offline
+          </button>
+        </div>
+      ) : null}
+
       {receipt ? (
         <Dashlet
           title={`Receipt — ${receipt.sale.invoiceNumber}`}
           pill={{ label: receipt.sale.status, tone: 'green' }}
         >
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-slate-400">
-                <th className="py-1">Goods</th>
-                <th className="py-1">Price</th>
-                <th className="py-1">How many</th>
-                <th className="py-1 text-right">Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              {receipt.lines.map((l) => (
-                <tr key={l.id} className="border-t border-slate-800">
-                  <td className="py-2">{lineName(l)}</td>
-                  <td className="py-2">{formatInr(l.unitPrice)}</td>
-                  <td className="py-2">{l.qty}</td>
-                  <td className="py-2 text-right">{formatInr(l.lineTotal)}</td>
-                </tr>
-              ))}
-              <tr className="border-t border-slate-800 font-semibold">
-                <td className="py-2">Bill total</td>
-                <td />
-                <td />
-                <td className="py-2 text-right">{formatInr(receipt.sale.grandTotal)}</td>
-              </tr>
-            </tbody>
-          </table>
-          <p className="mt-2 text-sm text-slate-300">
-            Paid {formatInr(paidTotal(receipt.payments))}
-            {changeDue(receipt.sale.grandTotal, paidTotal(receipt.payments)) > 0
-              ? ` · Change ${formatInr(changeDue(receipt.sale.grandTotal, paidTotal(receipt.payments)))}`
-              : ''}
-            {' · '}
-            {receipt.payments.map((p) => p.method).join(', ')}
-          </p>
-          {mode === 'demo' ? (
-            <p className="mt-2 text-sm font-semibold text-amber-300">
-              Demo — not a real sale
+          <style>{`@media print { body * { visibility: hidden !important; } #till-receipt, #till-receipt * { visibility: visible !important; } #till-receipt { position: absolute; left: 0; top: 0; width: 100%; background: #fff !important; color: #000 !important; } #till-receipt * { color: #000 !important; background: transparent !important; border-color: #bbb !important; } }`}</style>
+          <div id="till-receipt">
+            <p className="text-sm font-semibold">Anaya Living — {storeLabel}</p>
+            <p className="text-sm text-slate-400">
+              {tillLabel} · {receipt.sale.invoiceNumber} ·{' '}
+              {new Date(receipt.sale.updatedAt).toLocaleString('en-IN')}
             </p>
-          ) : null}
-          <div className="mt-4 flex flex-wrap gap-2">
+            <table className="mt-2 w-full text-sm">
+              <thead>
+                <tr className="text-left text-slate-400">
+                  <th className="py-1">Goods</th>
+                  <th className="py-1">Price</th>
+                  <th className="py-1">How many</th>
+                  <th className="py-1 text-right">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {receipt.lines.map((l) => (
+                  <tr key={l.id} className="border-t border-slate-800">
+                    <td className="py-2">{lineName(l)}</td>
+                    <td className="py-2">{formatInr(l.unitPrice)}</td>
+                    <td className="py-2">{l.qty}</td>
+                    <td className="py-2 text-right">{formatInr(l.lineTotal)}</td>
+                  </tr>
+                ))}
+                <tr className="border-t border-slate-800 font-semibold">
+                  <td className="py-2">Bill total</td>
+                  <td />
+                  <td />
+                  <td className="py-2 text-right">{formatInr(receipt.sale.grandTotal)}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p className="mt-2 text-sm text-slate-300">
+              Paid {formatInr(paidTotal(receipt.payments))}
+              {changeDue(receipt.sale.grandTotal, paidTotal(receipt.payments)) > 0
+                ? ` · Change ${formatInr(changeDue(receipt.sale.grandTotal, paidTotal(receipt.payments)))}`
+                : ''}
+              {' · '}
+              {receipt.payments.map((p) => p.method).join(', ')}
+            </p>
+            {mode === 'demo' ? (
+              <p className="mt-2 text-sm font-semibold text-amber-300">
+                Demo — not a real sale
+              </p>
+            ) : null}
+          </div>
+          <div className="mt-4 flex flex-wrap gap-2 print:hidden">
             <button type="button" className={btnPrimary} onClick={handleNewSale} disabled={isPending}>
               New sale
+            </button>
+            <button
+              type="button"
+              className={btnSecondary}
+              onClick={() => window.print()}
+            >
+              Print receipt
             </button>
             <button
               type="button"
@@ -326,15 +752,69 @@ export default function Till({ mode, session, billsToday, currentUser }: TillPro
           <p className="text-sm text-slate-300">
             Scan or pick the goods, take the payment, hand over the bill.
           </p>
-          <button type="button" className={`${btnPrimary} mt-3`} onClick={handleNewSale} disabled={isPending}>
-            New sale
-          </button>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" className={btnPrimary} onClick={handleNewSale} disabled={isPending}>
+              New sale
+            </button>
+            {offlineOffer ? (
+              <button
+                type="button"
+                className={btnSecondary}
+                onClick={handleStartOfflineSale}
+                disabled={isPending}
+              >
+                Start offline sale
+              </button>
+            ) : null}
+          </div>
+          {offlineOffer ? (
+            <p className="mt-2 text-sm text-amber-200">
+              The services are unreachable. An offline sale uses the products
+              this till has seen, at their last prices — check each price
+              against the shelf. It queues here and syncs when you are back
+              online.
+            </p>
+          ) : null}
         </Dashlet>
       ) : (
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-5">
           <div className="lg:col-span-3">
             <Dashlet title={`Bill ${sale.invoiceNumber}`} pill={{ label: sale.status, tone: 'blue' }}>
-              <label htmlFor="till-search" className="mb-1 block text-sm font-medium text-slate-300">
+              <label htmlFor="till-scan" className="mb-1 block text-sm font-medium text-slate-300">
+                Scan a barcode
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="till-scan"
+                  ref={scanInput}
+                  type="text"
+                  value={scanCode}
+                  onChange={(e) => setScanCode(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleScan();
+                    }
+                  }}
+                  placeholder="Scan or type the code, then Enter"
+                  className={inputClass}
+                  autoComplete="off"
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  className={btnSecondary}
+                  onClick={handleScan}
+                  disabled={isPending || !scanCode.trim()}
+                >
+                  Add
+                </button>
+              </div>
+              <p className="mt-1 text-xs text-slate-500">
+                The scanner types the code and presses Enter. It matches the
+                barcode first, then the product code, then the name.
+              </p>
+              <label htmlFor="till-search" className="mb-1 mt-4 block text-sm font-medium text-slate-300">
                 Search goods
               </label>
               <input
@@ -370,10 +850,16 @@ export default function Till({ mode, session, billsToday, currentUser }: TillPro
                   ))}
                 </ul>
               ) : query.trim() ? (
-                <p className="mt-2 text-sm text-slate-400">No goods match that name.</p>
+                <p className="mt-2 text-sm text-slate-400">
+                  {offline
+                    ? 'No goods match that in what this till has seen.'
+                    : 'No goods match that name.'}
+                </p>
               ) : (
                 <p className="mt-2 text-sm text-slate-400">
-                  Prices come from Pricing at sale time — the charged price stands.
+                  {offline
+                    ? 'Searching the products this till has seen — last prices shown, check each against the shelf.'
+                    : 'Prices come from Pricing at sale time — the charged price stands.'}
                 </p>
               )}
 
@@ -395,7 +881,26 @@ export default function Till({ mode, session, billsToday, currentUser }: TillPro
                     {lines.map((line) => (
                       <tr key={line.id} className="border-t border-slate-800 align-top">
                         <td className="py-2">{lineName(line)}</td>
-                        <td className="py-2">{formatInr(line.unitPrice)}</td>
+                        <td className="py-2">
+                          {offline ? (
+                            <input
+                              type="number"
+                              min={0}
+                              step="1"
+                              defaultValue={line.unitPrice}
+                              key={`${line.id}-${line.unitPrice}`}
+                              aria-label={`Price of ${lineName(line)}`}
+                              className="w-20 rounded border border-[#334155] bg-[#0b1220] px-2 py-1 text-sm text-white"
+                              onBlur={(e) => {
+                                if (Number(e.target.value) !== line.unitPrice) {
+                                  handlePrice(line, e.target.value);
+                                }
+                              }}
+                            />
+                          ) : (
+                            formatInr(line.unitPrice)
+                          )}
+                        </td>
                         <td className="py-2">
                           <span className="inline-flex items-center gap-1">
                             <button
@@ -489,23 +994,57 @@ export default function Till({ mode, session, billsToday, currentUser }: TillPro
                 </div>
               </dl>
 
-              <div className="mt-4 flex gap-2" role="group" aria-label="Payment method">
+              <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Payment method">
                 {PAYMENT_METHODS.map((m) => (
                   <button
                     key={m}
                     type="button"
                     aria-pressed={method === m}
                     onClick={() => setMethod(m)}
-                    className={`flex-1 rounded-lg border px-3 py-2 text-sm font-semibold ${
+                    className={`rounded-lg border px-3 py-2 text-sm font-semibold ${
                       method === m
                         ? 'border-teal-500 bg-teal-500/15 text-teal-300'
                         : 'border-[#334155] text-slate-300 hover:bg-slate-800'
                     }`}
                   >
-                    {m === 'CASH' ? 'Cash' : m === 'UPI' ? 'UPI' : 'Card'}
+                    {METHOD_LABELS[m]}
                   </button>
                 ))}
               </div>
+
+              {method !== 'CASH' ? (
+                <div className="mt-3">
+                  <label
+                    htmlFor="pay-reference"
+                    className="mb-1 block text-sm font-medium text-slate-300"
+                  >
+                    {method === 'VOUCHER'
+                      ? 'Voucher code'
+                      : method === 'CREDIT'
+                        ? 'Customer reference'
+                        : method === 'UPI'
+                          ? 'UPI transaction id (optional)'
+                          : 'Card authorisation code (optional)'}
+                  </label>
+                  <input
+                    id="pay-reference"
+                    type="text"
+                    value={payReference}
+                    onChange={(e) => setPayReference(e.target.value)}
+                    placeholder={
+                      method === 'VOUCHER'
+                        ? 'Enter the voucher code'
+                        : method === 'CREDIT'
+                          ? 'Who is this credit sale for?'
+                          : method === 'UPI'
+                            ? 'e.g. the UPI transaction id'
+                            : 'e.g. the authorisation code'
+                    }
+                    className={inputClass}
+                    autoComplete="off"
+                  />
+                </div>
+              ) : null}
 
               <label htmlFor="pay-amount" className="mb-1 mt-3 block text-sm font-medium text-slate-300">
                 Amount
@@ -543,15 +1082,36 @@ export default function Till({ mode, session, billsToday, currentUser }: TillPro
               {payments.length > 0 ? (
                 <ul className="mt-3 space-y-1 text-sm text-slate-300">
                   {payments.map((p) => (
-                    <li key={p.id} className="flex justify-between border-t border-slate-800 pt-1">
+                    <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-1">
                       <span>
                         {p.method} · {p.status}
+                        {p.reference ? ` · ${p.reference}` : ''}
                       </span>
-                      <span>{formatInr(p.amount)}</span>
+                      <span className="flex items-center gap-2">
+                        <span>{formatInr(p.amount)}</span>
+                        {p.status === 'AUTHORISED' ? (
+                          <button
+                            type="button"
+                            className="rounded border border-teal-500/60 px-2 py-1 text-xs font-semibold text-teal-300 hover:bg-teal-500/10 disabled:opacity-40"
+                            onClick={() => handleCapture(p.id)}
+                            disabled={isPending}
+                          >
+                            {captureArmed === p.id
+                              ? p.method === 'CASH'
+                                ? 'Confirm capture'
+                                : 'Terminal approved — capture'
+                              : 'Capture'}
+                          </button>
+                        ) : null}
+                      </span>
                     </li>
                   ))}
                 </ul>
               ) : null}
+              <p className="mt-2 text-xs text-slate-500">
+                Capturing a UPI or Card payment confirms it was approved at
+                the terminal. Cash is captured directly.
+              </p>
 
               <button
                 type="button"
@@ -559,7 +1119,7 @@ export default function Till({ mode, session, billsToday, currentUser }: TillPro
                 onClick={handleComplete}
                 disabled={isPending || !canComplete}
               >
-                Complete sale
+                {offline ? 'Complete & queue offline' : 'Complete sale'}
               </button>
               {!canComplete && lines.length > 0 ? (
                 <p className="mt-2 text-sm text-slate-400">

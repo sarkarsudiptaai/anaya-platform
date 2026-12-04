@@ -142,20 +142,56 @@ is the same as Steps 4–5: sign in, open a day, sell a real bill, then return
 against it.
 
 **Missing in v1 — deliberately left out, not hidden:**
-- Tax rate is 0 (no per-SKU rate lookup exists yet; GST wiring is a later step).
+- Tax rate is now read from the Catalog HSN master: SKU.hsnCode →
+  hsn_masters.gst_rate, exact match, unknown/null is 0, never invented
+  (`ITaxRateSource` / `CatalogHsnTaxRateSource` in `lib/tax-rates.ts`). Limit:
+  the HSN list endpoint has no search, so the lookup lists one page (max
+  100) and matches client-side — a rate is missed if there are more than
+  100 HSN masters. Real rates arrive when the GST rates are frozen as
+  master data (M01); this code does not change then.
 - No customer linking — sales are walk-in; Meera Joshi's loyalty needs a
   customer picker on the till.
-- VOUCHER and CREDIT payment methods are not on the till (Cash/UPI/Card only).
-- No barcode scan — search by name only; "scan" in the journey wording is
-  not implemented.
-- No true offline mode — no sale queueing + sync + conflict resolution in
-  the app; the demo fallback is not offline. The backend queue exists.
-- Store/till are fixed placeholder Guids — no shops/tills master screen yet.
-- Payments stay AUTHORISED; no capture step. Receipt shows on screen;
-  no print.
-- Exchange records the price difference as entered (no SKU price lookup);
-  refund cap uses the caller-declared ReturnedValue, defaulted to the value
-  of the goods coming back at the prices charged on the bill.
+- VOUCHER and CREDIT are now on the till (VOUCHER takes a code, CREDIT a
+  customer reference). All five methods work.
+- Barcode scan is now on the till: a scan input (keyboard-wedge friendly)
+  resolves the code against SKU barcode first, then sku_code, then name
+  search.
+- Offline mode is now real: a completed sale with no connection goes to a
+  browser outbox (localStorage, idempotency key, `offlineCreated: true`)
+  and syncs through the POS offline-sync queue on reconnect, with a queue
+  panel (QUEUED / SYNCED / FAILED / CONFLICT) and conflict resolution
+  (server wins for masters, the charged price never changes). The demo
+  fallback is separate — offline is a queue of real sales.
+- Store/till no longer use hardcoded ids: `IStoreDirectory`
+  (`lib/store-directory.ts`, config-backed from `config/stores.json`,
+  Main Road + Till 1/Till 2) feeds a till picker on the open-day form.
+  When the shops/tills master service lands, only this implementation
+  is swapped.
+- Capture is now on the till: each AUTHORISED UPI/Card payment has a
+  Capture action (`PUT /pos/api/sale-payments/<id>/status`). The gateway
+  confirmation before capture is a frozen seam — `IPaymentGateway`
+  (`lib/payment-gateway.ts`), today `ManualConfirmGateway` (the cashier
+  confirms at the terminal); when the payment-gateway provider is frozen,
+  its adapter implements the same interface and the till does not change.
+  Cash captures directly. Receipt now prints (print button + receipt-only
+  print stylesheet).
+- Exchange price is now looked up when the replacement is picked (Pricing
+  effective price live, demo prices in demo mode) and the difference is
+  computed against the returned goods' value — the cashier confirms the
+  working before the exchange is created.
+- Refund value seam frozen: the cap still uses the caller-declared
+  ReturnedValue, defaulted to the value of the goods coming back at the
+  prices charged on the original bill (`IRefundValueSource` /
+  `BillValueSource` in `lib/refund-value.ts`). Storing the value on the
+  return lines needs a DDL change — still Babi's open decision; the seam
+  is where the stored value plugs in. No SQL was changed.
+- Still open from the deeper audit: no payment reference is captured (UPI
+  txn id / card auth code sent as null), no batch selection on sale lines
+  (batchId null — batch traceability cannot start from a sale), no
+  stock/ATP check before completing a sale, return bill lookup pages
+  100/page, max 10 pages (older bills unfindable), till product search
+  capped at 20 results, first page only. No Close-the-day screen yet
+  (day step 6; backend endpoint exists).
 
 ## What is demo / placeholder in v1 (not hidden)
 

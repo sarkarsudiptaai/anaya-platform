@@ -6,6 +6,7 @@
 'use server';
 
 import { getSkus, todayPeriod } from '@/lib/api';
+import { getEffectivePrice } from '@/lib/pos-api';
 import {
   addReturnLine,
   approveRefund,
@@ -321,6 +322,32 @@ export async function closeReturnAction(
   const closed = await closeReturn(returnId);
   if (!closed.live) return fail(errorForStatus(closed.status));
   return refreshedDoc(returnId);
+}
+
+export type PriceResult = {
+  ok: boolean;
+  /** The price to charge for one unit (Pricing finalPrice). */
+  unitPrice?: number;
+  error?: string;
+};
+
+/**
+ * Look up the price of a replacement item, from Pricing at this moment.
+ * A missing price and an unreachable service both come back as not-ok —
+ * the panel says so plainly instead of guessing a price.
+ */
+export async function getReplacementPriceAction(
+  skuId: string,
+): Promise<PriceResult> {
+  const result = await getEffectivePrice(skuId);
+  if (!result.live || result.data === null) {
+    return {
+      ok: false,
+      error:
+        'Could not get a price for that item — it may have no price set yet, or the services may be unreachable.',
+    };
+  }
+  return { ok: true, unitPrice: result.data.finalPrice };
 }
 
 /** Search goods by name for the exchange picker (Catalog). */

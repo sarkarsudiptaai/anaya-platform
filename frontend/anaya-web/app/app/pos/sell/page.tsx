@@ -6,14 +6,17 @@
 // open-day form inline (no separate open-day page). Live mode reads the
 // session from POS; when the gateway is unreachable the page runs the
 // whole flow in memory with the demo figures and a visible badge.
+// Stores and tills come from the store directory (config/stores.json).
 import { Suspense } from 'react';
 import { io } from 'next/cache';
 
 import PageHeader from '@/components/ui/PageHeader';
 import Till from '@/components/pos/Till';
-import OpenDayForm from '@/components/pos/OpenDayForm';
+import OpenDayForm, { type StoreOption } from '@/components/pos/OpenDayForm';
+import OfflineQueuePanel from '@/components/pos/OfflineQueuePanel';
 import { getBillsToday, type TillMode } from '@/components/pos/actions';
 import { getCurrentUserId, getOpenSession } from '@/lib/pos-api';
+import { getStoreDirectory } from '@/lib/store-directory';
 import { getDemoSession } from '@/components/pos/demo-store';
 import { DEMO } from '@/lib/demo-data';
 
@@ -42,7 +45,20 @@ export default function SellPage() {
 // on every request instead of prerendering against a dead gateway.
 async function SellContent() {
   await io();
-  const sessionResult = await getOpenSession();
+  const directory = getStoreDirectory();
+  const stores = await directory.getStores();
+  const tills = (
+    await Promise.all(stores.map((s) => directory.getTills(s.id)))
+  ).flat();
+  const storeOptions: StoreOption[] = stores.map((s) => ({
+    id: s.id,
+    code: s.code,
+    name: s.name,
+    tills: tills
+      .filter((t) => t.storeId === s.id)
+      .map((t) => ({ id: t.id, code: t.code, label: t.label })),
+  }));
+  const sessionResult = await getOpenSession(tills.map((t) => t.id));
   const mode: TillMode = sessionResult.live ? 'live' : 'demo';
   const session = sessionResult.live
     ? sessionResult.session
@@ -50,25 +66,36 @@ async function SellContent() {
   const bills = await getBillsToday(mode);
   const userId = mode === 'live' ? await getCurrentUserId() : null;
   const currentUser = userId ?? DEMO.user.name;
+  const storeLabel =
+    stores.find((s) => s.id === session?.storeId)?.name ?? DEMO.store.name;
+  const tillLabel =
+    tills.find((t) => t.id === session?.tillId)?.label ?? 'Till 1';
 
   return (
     <div>
       {mode === 'demo' && <DemoBadge />}
       <PageHeader
-        eyebrow="Today · Main Road Store"
+        eyebrow={`Today · ${storeLabel}`}
         title="Sell at the till"
         subtitle="Scan or pick the goods, take the payment, hand over the bill."
       />
       {session === null ? (
-        <OpenDayForm mode={mode} />
+        <OpenDayForm mode={mode} stores={storeOptions} />
       ) : (
         <Till
           mode={mode}
           session={session}
           billsToday={bills}
           currentUser={currentUser}
+          storeLabel={storeLabel}
+          tillLabel={tillLabel}
         />
       )}
+      {mode === 'live' ? (
+        <div className="mt-4">
+          <OfflineQueuePanel currentUser={currentUser} />
+        </div>
+      ) : null}
     </div>
   );
 }

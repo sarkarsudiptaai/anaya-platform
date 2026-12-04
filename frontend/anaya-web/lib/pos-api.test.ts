@@ -13,11 +13,15 @@ vi.mock('next/headers', () => ({
 vi.mock('server-only', () => ({}));
 
 import {
+  capturePayment,
   createSale,
+  enqueueOfflineSync,
   getEffectivePrice,
   isGuid,
+  markOfflineSyncSynced,
   newInvoiceNumber,
   openDaySession,
+  resolveSyncConflict,
   validateVoidApproval,
 } from './pos-api';
 import type { DaySession } from './api';
@@ -102,7 +106,12 @@ describe('getEffectivePrice', () => {
 describe('openDaySession', () => {
   it('returns the open session on 201', async () => {
     stubFetch([jsonResponse(201, { ...demoSession })]);
-    const result = await openDaySession(5000, demoSession.openedBy);
+    const result = await openDaySession(
+      5000,
+      demoSession.openedBy,
+      demoSession.storeId,
+      demoSession.tillId,
+    );
     expect(result.ok).toBe(true);
     expect(result.data?.status).toBe('OPEN');
   });
@@ -114,7 +123,12 @@ describe('openDaySession', () => {
         detail: 'Till 1 already has an open day session.',
       }),
     ]);
-    const result = await openDaySession(5000, demoSession.openedBy);
+    const result = await openDaySession(
+      5000,
+      demoSession.openedBy,
+      demoSession.storeId,
+      demoSession.tillId,
+    );
     expect(result.ok).toBe(false);
     expect(result.error).toBe('Till 1 already has an open day session.');
   });
@@ -181,5 +195,90 @@ describe('isGuid', () => {
     expect(isGuid('22222222-2222-4222-8222-222222222222')).toBe(true);
     expect(isGuid('Store Manager')).toBe(false);
     expect(isGuid('')).toBe(false);
+  });
+});
+
+describe('createSale with explicit offline options', () => {
+  it('returns the 200 replay as-is without retrying', async () => {
+    const fetchMock = stubFetch([
+      jsonResponse(200, {
+        id: '33333333-3333-4333-8333-333333333333',
+        invoiceNumber: 'INV-20261204-100000-123',
+        status: 'COMPLETED',
+      }),
+    ]);
+    const result = await createSale(demoSession, {
+      offlineCreated: true,
+      invoiceNumber: 'INV-20261204-100000-123',
+      idempotencyKey: 'key-1',
+    });
+    expect(result.ok).toBe(true);
+    expect(result.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('capturePayment', () => {
+  it('marks the payment CAPTURED on 200', async () => {
+    stubFetch([
+      jsonResponse(200, { id: 'pay-1', status: 'CAPTURED', amount: 330 }),
+    ]);
+    const result = await capturePayment('pay-1');
+    expect(result.ok).toBe(true);
+    expect(result.data?.status).toBe('CAPTURED');
+  });
+
+  it('surfaces the 400 on a second capture', async () => {
+    stubFetch([
+      jsonResponse(400, {
+        title: 'Invalid status transition',
+        detail: 'Only an authorised payment can be captured.',
+      }),
+    ]);
+    const result = await capturePayment('pay-1');
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe('Only an authorised payment can be captured.');
+  });
+});
+
+describe('offline sync queue', () => {
+  it('enqueues a document and marks it synced', async () => {
+    stubFetch([
+      jsonResponse(201, {
+        id: 'entry-1',
+        documentType: 'SALE',
+        documentId: 'sale-1',
+        status: 'QUEUED',
+      }),
+      jsonResponse(200, {
+        id: 'entry-1',
+        documentType: 'SALE',
+        documentId: 'sale-1',
+        status: 'SYNCED',
+      }),
+    ]);
+    const queued = await enqueueOfflineSync(
+      'SALE',
+      'sale-1',
+      '{"invoiceNumber":"INV-1"}',
+    );
+    expect(queued.ok).toBe(true);
+    expect(queued.data?.status).toBe('QUEUED');
+    const synced = await markOfflineSyncSynced('entry-1');
+    expect(synced.ok).toBe(true);
+    expect(synced.data?.status).toBe('SYNCED');
+  });
+
+  it('resolves a conflict with SERVER_WINS', async () => {
+    stubFetch([
+      jsonResponse(200, { id: 'conf-1', status: 'RESOLVED' }),
+    ]);
+    const result = await resolveSyncConflict(
+      'conf-1',
+      '22222222-2222-4222-8222-222222222222',
+      'SERVER_WINS',
+    );
+    expect(result.ok).toBe(true);
+    expect(result.data?.status).toBe('RESOLVED');
   });
 });

@@ -9,11 +9,9 @@
 // PagedResult<T> = { items, page, pageSize, total }. JSON is camelCase
 // (ASP.NET Core default).
 //
-// Till identity: the till is "Till 1" at the Main Road store. Shops and
-// tills have no master screen yet, so the store/till ids below are fixed
-// placeholder Guids — the same till every time, which is also what the
-// "one OPEN session per till" rule needs. Replace them with real master
-// ids when the shops/tills screen lands.
+// Till identity: store and till come from the store directory
+// (lib/store-directory.ts) — config-backed, swappable when the shops/tills
+// master service lands. Nothing in this file hardcodes a store or till id.
 import 'server-only';
 
 import { gatewayFetch, gatewayJson, getAccessToken } from './gateway';
@@ -26,13 +24,6 @@ import {
   type Sale,
   type Sku,
 } from './api';
-
-/** The Main Road store (placeholder id — see the note above). */
-export const MAIN_ROAD_STORE_ID = '10000000-0000-4000-8000-000000000001';
-/** Till 1 (placeholder id — see the note above). */
-export const TILL_1_ID = '20000000-0000-4000-8000-000000000001';
-export const TILL_LABEL = 'Till 1';
-export const STORE_LABEL = 'Main Road';
 
 export type SaleLine = {
   id: string;
@@ -113,23 +104,9 @@ export function validateVoidApproval(
   return null;
 }
 
-/**
- * Invoice numbers are client-supplied and must be unique (a duplicate is
- * a 409). Timestamp + 3 random digits keeps collisions away in practice;
- * createSale retries once with a fresh number on a 409.
- */
-export function newInvoiceNumber(
-  now: Date = new Date(),
-  randomDigits?: string,
-): string {
-  const pad = (n: number, len = 2) => String(n).padStart(len, '0');
-  const stamp =
-    `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
-    `-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-  const suffix =
-    randomDigits ?? String(Math.floor(Math.random() * 900) + 100);
-  return `INV-${stamp}-${suffix}`;
-}
+import { newInvoiceNumber } from './invoice';
+
+export { newInvoiceNumber };
 
 /**
  * The current user's id, read from the platform JWT's `sub` claim. The
@@ -213,8 +190,8 @@ async function mutate<T>(
   return { ok: true, status: res.status, data };
 }
 
-/** The OPEN day session for Till 1, if one exists. */
-export async function getOpenSession(): Promise<{
+/** The OPEN day session for one of the given tills, if one exists. */
+export async function getOpenSession(tillIds?: string[]): Promise<{
   live: boolean;
   session: DaySession | null;
 }> {
@@ -222,24 +199,29 @@ export async function getOpenSession(): Promise<{
   if (!result.live) return { live: false, session: null };
   const session =
     (result.data?.items ?? []).find(
-      (s) => s.status === 'OPEN' && s.tillId === TILL_1_ID,
+      (s) =>
+        s.status === 'OPEN' &&
+        (tillIds === undefined || tillIds.includes(s.tillId)),
     ) ?? null;
   return { live: true, session };
 }
 
 /**
  * POST /pos/api/day-sessions — open the day. One OPEN session per till;
- * a second open on the same till is a 400.
+ * a second open on the same till is a 400. Store and till come from the
+ * store directory (lib/store-directory.ts), never from constants here.
  */
 export async function openDaySession(
   openingCash: number,
   openedBy: string,
+  storeId: string,
+  tillId: string,
 ): Promise<MutationResult<DaySession>> {
   return mutate<DaySession>('/pos/api/day-sessions', {
     method: 'POST',
     body: JSON.stringify({
-      storeId: MAIN_ROAD_STORE_ID,
-      tillId: TILL_1_ID,
+      storeId,
+      tillId,
       openedBy,
       openingCash,
     }),
@@ -247,23 +229,37 @@ export async function openDaySession(
 }
 
 /**
- * POST /pos/api/sales — start a DRAFT sale for the open session.
- * Retries once with a fresh invoice number on a 409.
+ * POST /pos/api/sales — start a DRAFT sale for the open session. The
+ * session is the minimal identity the API needs (id, store, till) — the
+ * live till passes the open session, the offline replay passes the
+ * draft's stored ids. Without explicit options it mints a fresh invoice
+ * number + idempotency key and retries once with a fresh number on a 409.
+ * With explicit options (the offline replay) it tries exactly once and
+ * returns the result as-is: a 200 is the idempotent replay of the
+ * original sale, a 409 means another sale already holds that invoice
+ * number.
  */
 export async function createSale(
-  session: DaySession,
+  session: { id: string; storeId: string; tillId: string },
+  options?: {
+    offlineCreated?: boolean;
+    invoiceNumber?: string;
+    idempotencyKey?: string;
+  },
 ): Promise<MutationResult<Sale>> {
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const explicit = options?.invoiceNumber !== undefined;
+  const attempts = explicit ? 1 : 2;
+  for (let attempt = 0; attempt < attempts; attempt++) {
     const result = await mutate<Sale>('/pos/api/sales', {
       method: 'POST',
       body: JSON.stringify({
-        invoiceNumber: newInvoiceNumber(),
+        invoiceNumber: options?.invoiceNumber ?? newInvoiceNumber(),
         storeId: session.storeId,
         tillId: session.tillId,
         daySessionId: session.id,
         customerId: null,
-        offlineCreated: false,
-        idempotencyKey: crypto.randomUUID(),
+        offlineCreated: options?.offlineCreated ?? false,
+        idempotencyKey: options?.idempotencyKey ?? crypto.randomUUID(),
       }),
     });
     if (result.ok || result.status !== 409) return result;
@@ -367,22 +363,136 @@ export async function removeSaleLine(
 
 /**
  * POST /pos/api/sales/{id}/payments — take a payment. Methods CASH / UPI /
- * CARD. A new payment starts AUTHORISED; capturing it is a back-office
- * step, not part of selling.
+ * CARD / VOUCHER / CREDIT. A new payment starts AUTHORISED. `reference`
+ * carries the voucher code (VOUCHER) or the customer reference (CREDIT);
+ * it is null for the other methods.
  */
 export async function addSalePayment(
   saleId: string,
-  input: { method: string; amount: number },
+  input: { method: string; amount: number; reference?: string | null },
 ): Promise<MutationResult<SalePayment>> {
   return mutate<SalePayment>(`/pos/api/sales/${saleId}/payments`, {
     method: 'POST',
     body: JSON.stringify({
       method: input.method,
       amount: input.amount,
-      reference: null,
+      reference: input.reference ?? null,
       status: null,
     }),
   });
+}
+
+/**
+ * PUT /pos/api/sale-payments/{id}/status — capture an AUTHORISED payment.
+ * Capturing a second time is a 400 (AUTHORISED → CAPTURED only). The
+ * caller confirms the gateway first for UPI/Card (see lib/payment-gateway);
+ * Cash needs no gateway confirmation.
+ */
+export async function capturePayment(
+  paymentId: string,
+): Promise<MutationResult<SalePayment>> {
+  return mutate<SalePayment>(`/pos/api/sale-payments/${paymentId}/status`, {
+    method: 'PUT',
+    body: JSON.stringify({ status: 'CAPTURED' }),
+  });
+}
+
+/** One offline-sync queue entry (POS_EXIT_CHECK.md §5). */
+export type OfflineSyncEntry = {
+  id: string;
+  documentType: string;
+  documentId: string;
+  status: string;
+};
+
+/**
+ * POST /pos/api/offline-sync — record a document in the POS offline-sync
+ * queue. A second QUEUED entry for the same document is a 409.
+ */
+export async function enqueueOfflineSync(
+  documentType: string,
+  documentId: string,
+  payload: string,
+): Promise<MutationResult<OfflineSyncEntry>> {
+  return mutate<OfflineSyncEntry>('/pos/api/offline-sync', {
+    method: 'POST',
+    body: JSON.stringify({ documentType, documentId, payload }),
+  });
+}
+
+/**
+ * POST /pos/api/offline-sync/{id}/mark-synced — the queue entry is done.
+ * Only a QUEUED entry can be marked synced; retry first if it failed.
+ */
+export async function markOfflineSyncSynced(
+  entryId: string,
+): Promise<MutationResult<OfflineSyncEntry>> {
+  return mutate<OfflineSyncEntry>(
+    `/pos/api/offline-sync/${entryId}/mark-synced`,
+    { method: 'POST' },
+  );
+}
+
+/**
+ * POST /pos/api/offline-sync/{id}/retry — re-queue a FAILED or CONFLICT
+ * entry (a QUEUED entry cannot retry — that is a 400).
+ */
+export async function retryOfflineSync(
+  entryId: string,
+): Promise<MutationResult<OfflineSyncEntry>> {
+  return mutate<OfflineSyncEntry>(`/pos/api/offline-sync/${entryId}/retry`, {
+    method: 'POST',
+  });
+}
+
+/**
+ * A sync conflict opened on the server. The shape beyond id/status is
+ * read defensively — the exit check proves only that the list returns
+ * OPEN rows; the panel shows whatever document detail the API returns.
+ */
+export type SyncConflict = {
+  id: string;
+  status: string;
+  documentType?: string | null;
+  documentId?: string | null;
+  localPayload?: string | null;
+  serverPayload?: string | null;
+  createdAt?: string | null;
+};
+
+/** GET /pos/api/sync-conflicts — the server's OPEN conflicts. */
+export async function listSyncConflicts(): Promise<
+  ApiResult<Paged<SyncConflict>>
+> {
+  const result = await gatewayJson<Paged<SyncConflict>>(
+    '/pos/api/sync-conflicts?page=1&pageSize=100',
+  );
+  return { live: result.ok && result.data !== null, data: result.data };
+}
+
+/**
+ * POST /pos/api/sync-conflicts/{id}/resolve — a person resolves the
+ * conflict. Server wins for masters; the charged price on a bill never
+ * changes (POS_EXIT_CHECK.md §5).
+ */
+export async function resolveSyncConflict(
+  conflictId: string,
+  resolvedBy: string,
+  resolution: string,
+): Promise<MutationResult<SyncConflict>> {
+  return mutate<SyncConflict>(
+    `/pos/api/sync-conflicts/${conflictId}/resolve`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ resolvedBy, resolution }),
+    },
+  );
+}
+
+/** GET /catalog/api/skus/{id} — one SKU, with barcode and hsnCode. */
+export async function getSku(skuId: string): Promise<ApiResult<Sku>> {
+  const result = await gatewayJson<Sku>(`/catalog/api/skus/${skuId}`);
+  return { live: result.ok && result.data !== null, data: result.data };
 }
 
 /**

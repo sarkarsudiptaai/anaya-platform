@@ -81,6 +81,13 @@ export const DEMO_EXCHANGE_SKUS = [
   { id: 'demo-sku-amul-milk', name: 'Amul Milk' },
 ] as const;
 
+/** Demo prices for the exchange picker — the established demo figures. */
+export const DEMO_SKU_PRICES: Record<string, number> = {
+  'demo-sku-colgate': 99,
+  'demo-sku-toor-dal': 165,
+  'demo-sku-amul-milk': 66,
+};
+
 let demoCounter = 0;
 function demoId(prefix: string): string {
   demoCounter += 1;

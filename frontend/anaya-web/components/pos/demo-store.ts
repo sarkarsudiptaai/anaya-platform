@@ -7,25 +7,22 @@
 // Colgate ₹99, Toor Dal ₹165, Amul Milk ₹66 — one of each is the ₹330 bill.
 // The demo invoice is INV-1001, the established invoice number.
 import type { Sale, DaySession } from '@/lib/api';
-import {
-  MAIN_ROAD_STORE_ID,
-  TILL_1_ID,
-  TILL_LABEL,
-  type SaleLine,
-  type SalePayment,
-} from '@/lib/pos-api';
+import { DEFAULT_STORE, DEFAULT_TILL } from '@/lib/store-directory';
+import type { SaleLine, SalePayment } from '@/lib/pos-api';
 import { DEMO } from '@/lib/demo-data';
 
 export type DemoProduct = {
   skuId: string;
   name: string;
   price: number;
+  /** Demo barcode — the demo sku id, so a scan of it resolves the product. */
+  barcode: string;
 };
 
 export const DEMO_PRODUCTS: DemoProduct[] = [
-  { skuId: 'demo-colgate', name: 'Colgate', price: 99 },
-  { skuId: 'demo-toor-dal', name: 'Toor Dal', price: 165 },
-  { skuId: 'demo-amul-milk', name: 'Amul Milk', price: 66 },
+  { skuId: 'demo-colgate', name: 'Colgate', price: 99, barcode: 'demo-colgate' },
+  { skuId: 'demo-toor-dal', name: 'Toor Dal', price: 165, barcode: 'demo-toor-dal' },
+  { skuId: 'demo-amul-milk', name: 'Amul Milk', price: 66, barcode: 'demo-amul-milk' },
 ];
 
 /** The person at the till in demo mode (DEMO.user). */
@@ -60,8 +57,8 @@ function nowIso(): string {
 function demoSession(openingCash: number): DaySession {
   return {
     id: 'demo-session',
-    storeId: MAIN_ROAD_STORE_ID,
-    tillId: TILL_1_ID,
+    storeId: DEFAULT_STORE.id,
+    tillId: DEFAULT_TILL.id,
     openedBy: DEMO_CASHIER,
     openedAt: nowIso(),
     openingCash,
@@ -175,7 +172,7 @@ export function removeDemoLine(
 
 export function addDemoPayment(
   saleId: string,
-  input: { method: string; amount: number },
+  input: { method: string; amount: number; reference?: string | null },
 ): DemoSaleState | null {
   const state = store.sales.get(saleId);
   if (!state || state.sale.status !== 'DRAFT') return null;
@@ -184,13 +181,28 @@ export function addDemoPayment(
     saleId,
     method: input.method,
     amount: input.amount,
-    reference: null,
+    reference: input.reference ?? null,
     status: 'AUTHORISED',
     createdAt: nowIso(),
     updatedAt: nowIso(),
     version: 1,
   };
   state.payments.push(payment);
+  return state;
+}
+
+/** Capture an AUTHORISED demo payment. Returns null when it cannot capture. */
+export function captureDemoPayment(
+  saleId: string,
+  paymentId: string,
+): DemoSaleState | null {
+  const state = store.sales.get(saleId);
+  if (!state) return null;
+  const payment = state.payments.find((p) => p.id === paymentId);
+  if (!payment || payment.status !== 'AUTHORISED') return null;
+  payment.status = 'CAPTURED';
+  payment.updatedAt = nowIso();
+  payment.version += 1;
   return state;
 }
 
@@ -234,5 +246,5 @@ export function getDemoSaleState(saleId: string): DemoSaleState | null {
 
 /** Till label for the demo session header. */
 export function demoTillLabel(): string {
-  return TILL_LABEL;
+  return DEFAULT_TILL.label;
 }
