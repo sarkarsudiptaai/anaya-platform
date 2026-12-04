@@ -1,0 +1,21 @@
+using Microsoft.AspNetCore.Authorization;
+
+namespace Anaya.Shared.Security;
+
+/// <summary>
+/// Succeeds iff the authenticated user has a "perm" claim equal to the required code.
+/// No service call, no database lookup: the JWT is validated locally and the claims
+/// in the token are the whole basis for the decision.
+/// </summary>
+public sealed class PermissionAuthorizationHandler : AuthorizationHandler<PermissionRequirement>
+{
+    protected override Task HandleRequirementAsync(AuthorizationHandlerContext context, PermissionRequirement requirement)
+    {
+        if (context.User.HasClaim("perm", requirement.Code))
+        {
+            context.Succeed(requirement);
+        }
+
+        return Task.CompletedTask;
+    }
+}

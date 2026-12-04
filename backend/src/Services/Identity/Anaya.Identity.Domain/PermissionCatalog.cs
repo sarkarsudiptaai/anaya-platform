@@ -1,0 +1,207 @@
+namespace Anaya.Identity.Domain;
+
+/// <summary>
+/// The platform permission catalog (blueprint section 8): 36 codes, seeded as one
+/// permission row per code for every new tenant, plus the four standard roles and
+/// their v1 mappings. Roles are just named bundles of these codes — a service
+/// never checks a role name, only the <c>perm</c> claims in the JWT.
+/// </summary>
+public static class PermissionCatalog
+{
+    // Identity (6).
+    public const string TenantsManage = "identity.tenants.manage";
+    public const string UsersManage = "identity.users.manage";
+    public const string RolesManage = "identity.roles.manage";
+    public const string PermissionsManage = "identity.permissions.manage";
+    public const string StoresManage = "identity.stores.manage";
+    public const string ApprovalLimitsManage = "identity.approval-limits.manage";
+
+    // Catalog.
+    public const string CatalogRead = "catalog.read";
+    public const string CatalogWrite = "catalog.write";
+
+    // Pricing.
+    public const string PricingRead = "pricing.read";
+    public const string PricingWrite = "pricing.write";
+
+    // Procurement.
+    public const string ProcurementRead = "procurement.read";
+    public const string ProcurementWrite = "procurement.write";
+
+    // Production.
+    public const string ProductionRead = "production.read";
+    public const string ProductionWrite = "production.write";
+
+    // Inventory.
+    public const string InventoryRead = "inventory.read";
+    public const string InventoryWrite = "inventory.write";
+
+    // Warehouse.
+    public const string WarehouseRead = "warehouse.read";
+    public const string WarehouseWrite = "warehouse.write";
+
+    // POS.
+    public const string PosRead = "pos.read";
+    public const string PosWrite = "pos.write";
+
+    // Orders.
+    public const string OrdersRead = "orders.read";
+    public const string OrdersWrite = "orders.write";
+
+    // Returns.
+    public const string ReturnsRead = "returns.read";
+    public const string ReturnsWrite = "returns.write";
+
+    // Customer.
+    public const string CustomerRead = "customer.read";
+    public const string CustomerWrite = "customer.write";
+
+    // Finance.
+    public const string FinanceRead = "finance.read";
+    public const string FinanceWrite = "finance.write";
+
+    // GST.
+    public const string GstRead = "gst.read";
+    public const string GstWrite = "gst.write";
+
+    // Planning.
+    public const string PlanningRead = "planning.read";
+    public const string PlanningWrite = "planning.write";
+
+    // Exceptions.
+    public const string ExceptionsRead = "exceptions.read";
+    public const string ExceptionsWrite = "exceptions.write";
+
+    // Reporting.
+    public const string ReportingRead = "reporting.read";
+    public const string ReportingWrite = "reporting.write";
+
+    // Integration.
+    public const string IntegrationRead = "integration.read";
+    public const string IntegrationWrite = "integration.write";
+
+    /// <summary>All 36 codes (6 identity + 15 modules x read/write).</summary>
+    public static readonly IReadOnlyList<string> All = new[]
+    {
+        TenantsManage, UsersManage, RolesManage, PermissionsManage, StoresManage, ApprovalLimitsManage,
+        CatalogRead, CatalogWrite,
+        PricingRead, PricingWrite,
+        ProcurementRead, ProcurementWrite,
+        ProductionRead, ProductionWrite,
+        InventoryRead, InventoryWrite,
+        WarehouseRead, WarehouseWrite,
+        PosRead, PosWrite,
+        OrdersRead, OrdersWrite,
+        ReturnsRead, ReturnsWrite,
+        CustomerRead, CustomerWrite,
+        FinanceRead, FinanceWrite,
+        GstRead, GstWrite,
+        PlanningRead, PlanningWrite,
+        ExceptionsRead, ExceptionsWrite,
+        ReportingRead, ReportingWrite,
+        IntegrationRead, IntegrationWrite,
+    };
+
+    // Standard roles (v1 mapping — changeable later via SetRolePermissions).
+    public const string OwnerCode = "OWNER";
+    public const string StoreManagerCode = "STORE_MANAGER";
+    public const string CashierCode = "CASHIER";
+    public const string StockKeeperCode = "STOCK_KEEPER";
+
+    public const string OwnerName = "Owner";
+    public const string StoreManagerName = "Store Manager";
+    public const string CashierName = "Cashier";
+    public const string StockKeeperName = "Stock Keeper";
+
+    /// <summary>All 36 codes.</summary>
+    public static readonly IReadOnlyList<string> OwnerPermissions = All;
+
+    /// <summary>All except the four identity.*.manage codes for tenants, users, roles and permissions.</summary>
+    public static readonly IReadOnlyList<string> StoreManagerPermissions = All
+        .Where(c => c != TenantsManage && c != UsersManage && c != RolesManage && c != PermissionsManage)
+        .ToList();
+
+    public static readonly IReadOnlyList<string> CashierPermissions = new[]
+    {
+        PosRead, PosWrite, OrdersRead, ReturnsRead, ReturnsWrite, CustomerRead, InventoryRead, CatalogRead,
+    };
+
+    public static readonly IReadOnlyList<string> StockKeeperPermissions = new[]
+    {
+        InventoryRead, InventoryWrite, WarehouseRead, WarehouseWrite, CatalogRead, ProcurementRead, ProductionRead,
+    };
+
+    /// <summary>One standard role definition: its code, display name and v1 permission set.</summary>
+    public sealed record StandardRoleDefinition(string Code, string Name, IReadOnlyList<string> Permissions);
+
+    public static readonly IReadOnlyList<StandardRoleDefinition> StandardRoles = new[]
+    {
+        new StandardRoleDefinition(OwnerCode, OwnerName, OwnerPermissions),
+        new StandardRoleDefinition(StoreManagerCode, StoreManagerName, StoreManagerPermissions),
+        new StandardRoleDefinition(CashierCode, CashierName, CashierPermissions),
+        new StandardRoleDefinition(StockKeeperCode, StockKeeperName, StockKeeperPermissions),
+    };
+
+    /// <summary>The module part of a code (<c>catalog</c> in <c>catalog.read</c>).</summary>
+    public static string ModuleFor(string code) => code.Split('.')[0];
+
+    /// <summary>
+    /// A readable display name derived from the code, used when seeding permission
+    /// rows (e.g. <c>identity.tenants.manage</c> becomes "Identity — Tenants (Manage)").
+    /// </summary>
+    public static string DisplayNameFor(string code)
+    {
+        var parts = code.Split('.');
+        var module = ModuleDisplay(parts[0]);
+        if (parts.Length == 2)
+        {
+            return $"{module} ({ActionDisplay(parts[1])})";
+        }
+
+        return $"{module} — {ResourceDisplay(parts[1])} ({ActionDisplay(parts[2])})";
+    }
+
+    private static string ModuleDisplay(string module) => module switch
+    {
+        "identity" => "Identity",
+        "catalog" => "Catalog",
+        "pricing" => "Pricing",
+        "procurement" => "Procurement",
+        "production" => "Production",
+        "inventory" => "Inventory",
+        "warehouse" => "Warehouse",
+        "pos" => "POS",
+        "orders" => "Orders",
+        "returns" => "Returns",
+        "customer" => "Customer",
+        "finance" => "Finance",
+        "gst" => "GST",
+        "planning" => "Planning",
+        "exceptions" => "Exceptions",
+        "reporting" => "Reporting",
+        "integration" => "Integration",
+        _ => Capitalize(module),
+    };
+
+    private static string ResourceDisplay(string resource) => resource switch
+    {
+        "tenants" => "Tenants",
+        "users" => "Users",
+        "roles" => "Roles",
+        "permissions" => "Permissions",
+        "stores" => "Stores",
+        "approval-limits" => "Approval Limits",
+        _ => Capitalize(resource),
+    };
+
+    private static string ActionDisplay(string action) => action switch
+    {
+        "read" => "Read",
+        "write" => "Write",
+        "manage" => "Manage",
+        _ => Capitalize(action),
+    };
+
+    private static string Capitalize(string value) =>
+        value.Length == 0 ? value : char.ToUpperInvariant(value[0]) + value[1..];
+}

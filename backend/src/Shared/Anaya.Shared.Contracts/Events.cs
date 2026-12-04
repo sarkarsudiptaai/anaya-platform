@@ -1,0 +1,653 @@
+namespace Anaya.Shared.Contracts;
+
+/// <summary>
+/// Event contracts published by the Catalog service (and consumed by other
+/// services through the outbox). Records only — no behaviour, no dependencies.
+/// </summary>
+public sealed record CatalogSkuCreated(Guid TenantId, Guid SkuId, string SkuCode, string Name, DateTimeOffset OccurredAt);
+
+public sealed record CatalogSkuUpdated(Guid TenantId, Guid SkuId, string SkuCode, DateTimeOffset OccurredAt);
+
+public sealed record CatalogCategoryCreated(Guid TenantId, Guid CategoryId, string Code, string Name, DateTimeOffset OccurredAt);
+
+public sealed record CatalogUomCreated(Guid TenantId, Guid UomId, string Code, DateTimeOffset OccurredAt);
+
+/// <summary>
+/// Event contracts published by the Pricing service (port 5003).
+/// PriceChanged is published both by a direct SetPrice and by applying an
+/// approved price-change request; PriceChangeApproved is published at
+/// approval time, before the price itself changes.
+/// </summary>
+public sealed record PricingPriceChanged(Guid TenantId, Guid SkuId, Guid PriceListId,
+    decimal? OldPrice, decimal NewPrice, DateTimeOffset OccurredAt);
+
+public sealed record PricingPriceChangeApproved(Guid TenantId, Guid RequestId, Guid SkuId,
+    decimal NewPrice, Guid ApprovedBy, DateTimeOffset OccurredAt);
+
+public sealed record PricingPromotionCreated(Guid TenantId, Guid PromotionId, string Code, DateTimeOffset OccurredAt);
+
+/// <summary>
+/// Event contracts published by the Identity service (and consumed by other
+/// services through the outbox). Records only — no behaviour, no dependencies.
+/// </summary>
+public sealed record IdentityTenantCreated(Guid TenantId, string Code, string Name, DateTimeOffset OccurredAt);
+
+public sealed record IdentityUserCreated(Guid TenantId, Guid UserId, string Email, DateTimeOffset OccurredAt);
+
+public sealed record IdentityUserDeactivated(Guid TenantId, Guid UserId, DateTimeOffset OccurredAt);
+
+public sealed record IdentityRoleCreated(Guid TenantId, Guid RoleId, string Code, DateTimeOffset OccurredAt);
+
+public sealed record IdentityRolePermissionsChanged(Guid TenantId, Guid RoleId, DateTimeOffset OccurredAt);
+
+public sealed record IdentityUserRolesChanged(Guid TenantId, Guid UserId, DateTimeOffset OccurredAt);
+
+/// <summary>
+/// Event contracts published by the Procurement service (port 5004).
+/// ProcurementGoodsReceived carries the accepted lines so Inventory can post
+/// stock without a follow-up read; ProcurementSupplierReturnCompleted carries
+/// the returned quantity for the same reason. Invoice events are Finance's
+/// trigger for payables: matched at match time, approved when a person
+/// authorises payment.
+/// </summary>
+public sealed record ProcurementPurchaseOrderCreated(Guid TenantId, Guid PurchaseOrderId,
+    string PoNumber, Guid SupplierId, decimal TotalAmount, DateTimeOffset OccurredAt);
+
+public sealed record ProcurementPurchaseOrderApproved(Guid TenantId, Guid PurchaseOrderId,
+    string PoNumber, Guid ApprovedBy, DateTimeOffset OccurredAt);
+
+public sealed record ProcurementGoodsReceivedLineItem(Guid SkuId, Guid PurchaseOrderLineId,
+    decimal QtyAccepted, Guid? BatchId);
+
+public sealed record ProcurementGoodsReceived(Guid TenantId, Guid GoodsReceiptId, string GrnNumber,
+    Guid PurchaseOrderId, Guid StoreId, IReadOnlyList<ProcurementGoodsReceivedLineItem> Lines,
+    DateTimeOffset OccurredAt);
+
+public sealed record ProcurementInvoiceMatched(Guid TenantId, Guid InvoiceId, string InvoiceNumber,
+    Guid PurchaseOrderId, Guid GoodsReceiptId, decimal VarianceAmount, DateTimeOffset OccurredAt);
+
+public sealed record ProcurementInvoiceMismatch(Guid TenantId, Guid InvoiceId, string InvoiceNumber,
+    Guid PurchaseOrderId, Guid GoodsReceiptId, decimal VarianceAmount, DateTimeOffset OccurredAt);
+
+public sealed record ProcurementInvoiceApproved(Guid TenantId, Guid InvoiceId, string InvoiceNumber,
+    decimal Amount, DateTimeOffset OccurredAt);
+
+public sealed record ProcurementSupplierReturnCompleted(Guid TenantId, Guid SupplierReturnId,
+    Guid GoodsReceiptId, Guid SkuId, decimal Qty, DateTimeOffset OccurredAt);
+
+/// <summary>
+/// Event contracts published by the Production service (port 5005).
+/// ProductionReceiptPosted carries the full posting (work order, finished SKU,
+/// quantity, batch) so Inventory can post stock without a follow-up read — the
+/// same shape as ProcurementGoodsReceived, but a receipt is a single finished
+/// SKU, so there is no line-items list. ProductionRawMaterialIssued is the
+/// matching stock-out signal: Inventory decrements raw stock on it. Work-order
+/// events are Planning's trigger for replenishment follow-up; a completed order
+/// is emitted on completion, whether full or accepted-short.
+/// </summary>
+public sealed record ProductionBomCreated(Guid TenantId, Guid BomId, Guid FgSkuId,
+    int Version, DateTimeOffset OccurredAt);
+
+public sealed record ProductionWorkOrderCreated(Guid TenantId, Guid WorkOrderId, string WoNumber,
+    Guid FgSkuId, decimal QtyPlanned, DateTimeOffset OccurredAt);
+
+public sealed record ProductionWorkOrderReleased(Guid TenantId, Guid WorkOrderId,
+    string WoNumber, DateTimeOffset OccurredAt);
+
+public sealed record ProductionWorkOrderCompleted(Guid TenantId, Guid WorkOrderId, string WoNumber,
+    Guid FgSkuId, decimal QtyProduced, DateTimeOffset OccurredAt);
+
+public sealed record ProductionRawMaterialIssued(Guid TenantId, Guid RawMaterialIssueId,
+    Guid WorkOrderId, Guid StoreId, Guid RawSkuId, decimal QtyIssued, DateTimeOffset OccurredAt);
+
+public sealed record ProductionReceiptPosted(Guid TenantId, Guid ProductionReceiptId,
+    Guid WorkOrderId, Guid StoreId, Guid FgSkuId, decimal QtyReceived, Guid? BatchId, DateTimeOffset OccurredAt);
+
+/// <summary>
+/// Event contracts published by the Inventory service (port 5006).
+/// The ledger is quantities only, so every event carries quantities, never
+/// money. StockReceived is emitted per posting (one per GRN line, one per
+/// production receipt); StockAdjusted covers both approved manual adjustments
+/// (AdjustmentId set) and cycle-count variances (AdjustmentId null, reason
+/// "CYCLE_COUNT"). Reservation events are the channels' signal: created when
+/// a hold is taken, released when it is given up or expires, consumed when
+/// the sale takes the stock physically.
+/// </summary>
+public sealed record InventoryStockReceived(Guid TenantId, Guid SkuId, Guid StoreId,
+    decimal Qty, string DocumentType, Guid DocumentId, DateTimeOffset OccurredAt);
+
+public sealed record InventoryStockAdjusted(Guid TenantId, Guid? AdjustmentId, Guid SkuId,
+    Guid StoreId, decimal QtyDelta, string ReasonCode, DateTimeOffset OccurredAt);
+
+public sealed record InventoryReservationCreated(Guid TenantId, Guid ReservationId,
+    Guid SkuId, Guid StoreId, string SourceType, Guid SourceId, decimal Qty,
+    DateTimeOffset OccurredAt);
+
+public sealed record InventoryReservationReleased(Guid TenantId, Guid ReservationId,
+    Guid SkuId, Guid StoreId, decimal Qty, DateTimeOffset OccurredAt);
+
+public sealed record InventoryReservationConsumed(Guid TenantId, Guid ReservationId,
+    Guid SkuId, Guid StoreId, string SourceType, Guid SourceId, decimal Qty,
+    DateTimeOffset OccurredAt);
+
+public sealed record InventoryTransferCompleted(Guid TenantId, Guid SkuId,
+    Guid FromStoreId, Guid ToStoreId, decimal Qty, DateTimeOffset OccurredAt);
+
+public sealed record InventoryStockQuarantined(Guid TenantId, Guid SkuId, Guid StoreId,
+    decimal Qty, string? ReasonCode, DateTimeOffset OccurredAt);
+
+public sealed record InventoryQuarantineReleased(Guid TenantId, Guid SkuId, Guid StoreId,
+    decimal Qty, DateTimeOffset OccurredAt);
+
+/// <summary>
+/// Event contracts published by the Warehouse service (port 5007).
+/// Warehouse owns locations and the physical work — putaways, picks, and the
+/// transfer document — not stock quantities (Inventory owns those), so the
+/// events mark the work done, not a stock movement: a warehouse created, a
+/// putaway completed (goods are in their locations), a pick completed (goods
+/// collected, ready for dispatch), a transfer dispatched and received (the
+/// physical handover between stores). DRAFT creation of a putaway, pick or
+/// transfer emits nothing — it is internal until the work moves or completes.
+/// </summary>
+public sealed record WarehouseCreated(Guid TenantId, Guid WarehouseId, string Code,
+    string Name, DateTimeOffset OccurredAt);
+
+public sealed record WarehousePutawayCompleted(Guid TenantId, Guid PutawayId, Guid GrnId,
+    Guid WarehouseId, DateTimeOffset OccurredAt);
+
+public sealed record WarehousePickCompleted(Guid TenantId, Guid PickId, Guid OrderId,
+    Guid WarehouseId, DateTimeOffset OccurredAt);
+
+public sealed record WarehouseStockTransferDispatched(Guid TenantId, Guid TransferId,
+    string TransferNumber, Guid FromStoreId, Guid ToStoreId, DateTimeOffset OccurredAt);
+
+public sealed record WarehouseStockTransferReceived(Guid TenantId, Guid TransferId,
+    string TransferNumber, Guid FromStoreId, Guid ToStoreId, DateTimeOffset OccurredAt);
+
+/// <summary>
+/// Event contracts published by the POS service (port 5008).
+/// POS owns the till day and the sale: a day session opened/closed (the close
+/// carries counted vs expected cash and the variance), a sale completed or
+/// voided — both carrying the lines so Inventory can post the stock out (or
+/// back, on a void) and consume the reservation without a follow-up read,
+/// the same shape as ProcurementGoodsReceived. A DRAFT sale emits nothing.
+/// Offline sync events mark the queue: a document synced, a conflict raised
+/// for a person to resolve. The charged price on a completed sale never
+/// changes, even if master prices do.
+/// </summary>
+public sealed record PosSaleLineItem(Guid SkuId, decimal Qty, Guid? BatchId);
+
+public sealed record PosDaySessionOpened(Guid TenantId, Guid DaySessionId, Guid StoreId,
+    Guid TillId, decimal OpeningCash, DateTimeOffset OccurredAt);
+
+public sealed record PosDaySessionClosed(Guid TenantId, Guid DaySessionId, Guid StoreId,
+    Guid TillId, decimal ClosingCash, decimal ExpectedCash, decimal Variance,
+    DateTimeOffset OccurredAt);
+
+public sealed record PosSaleCompleted(Guid TenantId, Guid SaleId, string InvoiceNumber,
+    Guid StoreId, Guid TillId, Guid DaySessionId, decimal GrandTotal,
+    IReadOnlyList<PosSaleLineItem> Lines, DateTimeOffset OccurredAt);
+
+public sealed record PosSaleVoided(Guid TenantId, Guid SaleId, string InvoiceNumber,
+    Guid StoreId, decimal GrandTotal, IReadOnlyList<PosSaleLineItem> Lines,
+    DateTimeOffset OccurredAt);
+
+public sealed record PosOfflineSyncCompleted(Guid TenantId, Guid QueueId, string DocumentType,
+    Guid DocumentId, DateTimeOffset OccurredAt);
+
+public sealed record PosSyncConflictRaised(Guid TenantId, Guid ConflictId, string DocumentType,
+    Guid DocumentId, DateTimeOffset OccurredAt);
+
+/// <summary>
+/// Event contracts published by the Orders service (port 5009).
+/// Orders owns the multi-channel order: the channel and B2B customer masters,
+/// the order and its fulfilments and deliveries. A DRAFT order emits nothing.
+/// The credit gate is the gate: <c>OrderCreditChecked</c> records the credit
+/// decision for a B2B order (B2B-7001 blocked, B2B-7002 approved), and only
+/// an APPROVED check lets the order confirm. Confirmation carries the lines
+/// so Inventory can reserve the stock without a follow-up read, and
+/// cancellation carries them so the reservation is released. Dispatch is the
+/// point stock leaves: it carries the lines so Inventory can consume the
+/// reservation. A delivery completing marks the order delivered.
+/// </summary>
+public sealed record OrderLineItem(Guid SkuId, decimal Qty);
+
+public sealed record ChannelCreated(Guid TenantId, Guid ChannelId, string Code,
+    string Name, DateTimeOffset OccurredAt);
+
+public sealed record B2bCustomerCreated(Guid TenantId, Guid B2bCustomerId,
+    string Name, decimal CreditLimit, DateTimeOffset OccurredAt);
+
+public sealed record OrderCreditChecked(Guid TenantId, Guid OrderId, Guid B2bCustomerId,
+    decimal RequestedAmount, string Result, DateTimeOffset OccurredAt);
+
+public sealed record OrderConfirmed(Guid TenantId, Guid OrderId, string OrderNumber,
+    Guid ChannelId, Guid? StoreId, Guid? B2bCustomerId, decimal TotalAmount,
+    IReadOnlyList<OrderLineItem> Lines, DateTimeOffset OccurredAt);
+
+public sealed record OrderCancelled(Guid TenantId, Guid OrderId, string OrderNumber,
+    Guid? B2bCustomerId, IReadOnlyList<OrderLineItem> Lines,
+    DateTimeOffset OccurredAt);
+
+public sealed record OrderFulfilmentDispatched(Guid TenantId, Guid FulfilmentId,
+    Guid OrderId, Guid? WarehouseId, IReadOnlyList<OrderLineItem> Lines,
+    DateTimeOffset OccurredAt);
+
+public sealed record OrderDelivered(Guid TenantId, Guid OrderId, Guid FulfilmentId,
+    Guid DeliveryId, string Courier, string? TrackingNumber,
+    DateTimeOffset OccurredAt);
+
+/// <summary>
+/// Event contracts published by the Returns service (port 5010).
+/// Returns owns the return document: goods come back against a POS sale or an
+/// order, sit in quarantine until inspected, and leave through exactly one
+/// outcome — restocked, exchanged, refunded or disposed. The line record
+/// carries the full disposition of each line (returned / restocked / disposed
+/// plus the inspected condition) so every event that carries lines is a
+/// complete statement of what happened to the goods: ReturnReceived carries
+/// the quantities as received (restocked/disposed zero) so Inventory can
+/// quarantine them; ReturnRestocked and ReturnDisposed carry the final
+/// quantities, so Inventory can post the stock back or write the quarantined
+/// stock off without a follow-up read. ReturnReceived is also the event POS
+/// consumes to mark the original sale RETURNED (a later integration step —
+/// the sale is returned whatever the outcome). ReturnRefunded is the event
+/// Finance settles against. No event on close: closing is bookkeeping, like
+/// Orders' close.
+/// </summary>
+public sealed record ReturnLineItem(Guid SkuId, decimal QtyReturned, decimal QtyRestocked,
+    decimal QtyDisposed, string Condition);
+
+public sealed record ReturnReceived(Guid TenantId, Guid ReturnId, string ReturnNumber,
+    string SourceType, Guid SourceId, Guid? StoreId,
+    IReadOnlyList<ReturnLineItem> Lines, DateTimeOffset OccurredAt);
+
+public sealed record ReturnInspected(Guid TenantId, Guid ReturnId, Guid InspectionId,
+    Guid Inspector, string Result, DateTimeOffset OccurredAt);
+
+public sealed record ReturnRestocked(Guid TenantId, Guid ReturnId, string ReturnNumber,
+    string SourceType, Guid SourceId, Guid? StoreId,
+    IReadOnlyList<ReturnLineItem> Lines, DateTimeOffset OccurredAt);
+
+public sealed record ReturnDisposed(Guid TenantId, Guid ReturnId, string ReturnNumber,
+    string SourceType, Guid SourceId, Guid? StoreId,
+    IReadOnlyList<ReturnLineItem> Lines, DateTimeOffset OccurredAt);
+
+public sealed record ReturnRefunded(Guid TenantId, Guid ReturnId, Guid RefundId,
+    string SourceType, Guid SourceId, Guid? StoreId, decimal Amount, string Method,
+    DateTimeOffset OccurredAt);
+
+public sealed record ReturnExchanged(Guid TenantId, Guid ReturnId, Guid ExchangeId,
+    string SourceType, Guid SourceId, Guid? StoreId, Guid NewSkuId, decimal Qty,
+    decimal PriceDifference, DateTimeOffset OccurredAt);
+
+/// <summary>
+/// Event contracts published by the Customer service (port 5011).
+/// Customer owns the retail (B2C) customer master and the loyalty programme:
+/// a customer is created (structure only until the Phase 5 freeze — D-3,
+/// the customer identity key, is deferred), enrolled explicitly in the
+/// programme, and earns/redeems points through this API by the till/POS.
+/// Points changes are always a balance mutation plus an append-only
+/// transaction row in the same unit of work, and the tier is recomputed
+/// from the thresholds after every change. Points are earned through this
+/// API, not by consuming PosSaleCompleted — a sale-earned-points consumer
+/// would need the earn rule (points per rupee, tier multiplier), which the
+/// DDL does not specify, so no consumer is invented here. Expiry is an
+/// ADJUST with a negative delta: the DDL carries no EXPIRE transaction
+/// type. LoyaltyPointsEarned/Redeemed carry the points moved and the
+/// resulting balance; LoyaltyPointsAdjusted carries the signed delta.
+/// </summary>
+public sealed record CustomerCreated(Guid TenantId, Guid CustomerId, string Code,
+    string FullName, DateTimeOffset OccurredAt);
+
+public sealed record LoyaltyAccountCreated(Guid TenantId, Guid CustomerId,
+    Guid LoyaltyAccountId, DateTimeOffset OccurredAt);
+
+public sealed record LoyaltyPointsEarned(Guid TenantId, Guid CustomerId,
+    Guid LoyaltyAccountId, Guid? SaleId, int Points, int Balance,
+    DateTimeOffset OccurredAt);
+
+public sealed record LoyaltyPointsRedeemed(Guid TenantId, Guid CustomerId,
+    Guid LoyaltyAccountId, Guid? SaleId, int Points, int Balance,
+    DateTimeOffset OccurredAt);
+
+public sealed record LoyaltyPointsAdjusted(Guid TenantId, Guid CustomerId,
+    Guid LoyaltyAccountId, Guid? SaleId, int PointsDelta, int Balance,
+    DateTimeOffset OccurredAt);
+
+public sealed record LoyaltyTierChanged(Guid TenantId, Guid CustomerId,
+    Guid LoyaltyAccountId, string? OldTier, string? NewTier, int PointsBalance,
+    DateTimeOffset OccurredAt);
+
+/// <summary>
+/// Event contracts published by the Finance service (port 5012).
+/// Finance owns the money side: the GL structure (D-4, built-in GL vs
+/// external accounting, is deferred to Phase 5/6 entry — the chart of
+/// accounts and journal are structure only, no integration invented),
+/// payables and receivables, payments, settlements, bank accounts and
+/// budgets. Inventory's ledger is quantities-only; Finance's journal is
+/// money-only; the two never mix in one row. A journal entry is
+/// append-only once posted: it is never edited or deleted, and a
+/// correction is a new reversing entry with SourceType "JOURNAL_REVERSAL"
+/// and SourceId = the original entry id. JournalEntryPosted carries the
+/// totals so a downstream consumer (Reporting, GST) can read the money
+/// leg without a follow-up read. PaymentRecorded carries the parent
+/// payable/receivable id and the outstanding balance after the payment.
+/// Settlement completion is a recorded decision, not a computed proof —
+/// the DDL gives settlements no line items. A budget is a planning figure
+/// only; no enforcement is invented. Finance has no consumers: the money
+/// legs arrive through this API by operator/system calls, not by inbound
+/// events — a consumer on Procurement's InvoiceMatched, Orders'
+/// OrderConfirmed or POS's PosSaleCompleted would need the posting rules
+/// (which GL accounts each event hits), and the chart of accounts is
+/// structure only until the Phase 6 freeze, so none is invented here.
+/// </summary>
+public sealed record GlAccountCreated(Guid TenantId, Guid GlAccountId, string Code,
+    string Name, string AccountType, DateTimeOffset OccurredAt);
+
+public sealed record JournalEntryPosted(Guid TenantId, Guid JournalEntryId,
+    string SourceType, Guid? SourceId, decimal TotalDebit, decimal TotalCredit,
+    DateTimeOffset OccurredAt);
+
+public sealed record JournalEntryReversed(Guid TenantId, Guid JournalEntryId,
+    string SourceType, Guid? SourceId, DateTimeOffset OccurredAt);
+
+public sealed record PayableCreated(Guid TenantId, Guid PayableId, Guid SupplierId,
+    Guid InvoiceId, decimal Amount, DateOnly DueDate, DateTimeOffset OccurredAt);
+
+public sealed record ReceivableCreated(Guid TenantId, Guid ReceivableId,
+    Guid? B2bCustomerId, Guid? OrderId, decimal Amount, DateOnly DueDate,
+    DateTimeOffset OccurredAt);
+
+public sealed record PaymentRecorded(Guid TenantId, Guid PaymentId, Guid? PayableId,
+    Guid? ReceivableId, decimal Amount, string Method, string? Reference,
+    decimal OutstandingAfter, DateTimeOffset OccurredAt);
+
+public sealed record SettlementCompleted(Guid TenantId, Guid SettlementId,
+    DateOnly SettlementDate, string Method, decimal Amount,
+    DateTimeOffset OccurredAt);
+
+public sealed record BankAccountCreated(Guid TenantId, Guid BankAccountId,
+    string BankName, string AccountNumberMasked, DateTimeOffset OccurredAt);
+
+public sealed record BudgetApproved(Guid TenantId, Guid BudgetId, string FiscalYear,
+    string Module, decimal Amount, DateTimeOffset OccurredAt);
+
+/// <summary>
+/// Event contracts published by the GST service (port 5013).
+/// GST owns the tax-compliance side: return filings, e-invoices, e-way
+/// bills, the GST ledger, ITC claims and reconciliation runs. The GST
+/// ledger is money-adjacent but NOT the Finance journal — it records tax
+/// amounts per the DDL (CGST/SGST/IGST and ITC claimed per document); it
+/// does not re-post Finance entries, and the Finance journal never carries
+/// tax splits. No slab rates or HSN codes are seeded or invented: the
+/// sql/13 header says they come from the master-data freeze, so nothing
+/// here computes a tax amount — the ledger records what the operator or
+/// the calling system states. E-invoice and e-way bill generation against
+/// government portals is an external integration, placeholders only (no
+/// live portal calls, per Babi's standing decision) — this service
+/// records the documents and their statuses. There is no APPROVED state
+/// for ITC claims in the DDL, so no approval event is invented: a claim
+/// is CLAIMED or REVERSED. A reconciliation is a recorded decision, not a
+/// computed proof — the DDL gives it no line items and no matching rule,
+/// so no matching algorithm is invented. GstFilingSubmitted carries the
+/// filed-at stamp; ItcClaimed carries the amount so a downstream
+/// consumer can read the claim without a follow-up read. GST has no
+/// consumers: the tax legs arrive through this API by operator/system
+/// calls, not by inbound events — a consumer on Finance's
+/// JournalEntryPosted or POS's PosSaleCompleted would need the
+/// tax-computation rules (which rate applies to which document, and how
+/// the CGST/SGST/IGST split is decided), and the DDL carries no rate
+/// table, no HSN-rate mapping and no place-of-supply rule, so none is
+/// invented here.
+/// </summary>
+public sealed record GstFilingCreated(Guid TenantId, Guid GstFilingId,
+    string ReturnType, string Period, DateTimeOffset OccurredAt);
+
+public sealed record GstFilingSubmitted(Guid TenantId, Guid GstFilingId,
+    string ReturnType, string Period, DateTimeOffset FiledAt,
+    DateTimeOffset OccurredAt);
+
+public sealed record EInvoiceIssued(Guid TenantId, Guid EInvoiceId, Guid InvoiceId,
+    string? Irn, DateTimeOffset OccurredAt);
+
+public sealed record EInvoiceCancelled(Guid TenantId, Guid EInvoiceId, Guid InvoiceId,
+    DateTimeOffset OccurredAt);
+
+public sealed record EWayBillGenerated(Guid TenantId, Guid EWayBillId,
+    string DocumentType, Guid DocumentId, string? EwbNumber,
+    DateTimeOffset OccurredAt);
+
+public sealed record EWayBillCancelled(Guid TenantId, Guid EWayBillId,
+    string DocumentType, Guid DocumentId, DateTimeOffset OccurredAt);
+
+public sealed record EWayBillExpired(Guid TenantId, Guid EWayBillId,
+    string DocumentType, Guid DocumentId, DateTimeOffset OccurredAt);
+
+public sealed record GstLedgerEntryRecorded(Guid TenantId, Guid GstLedgerEntryId,
+    string DocumentType, Guid DocumentId, decimal Cgst, decimal Sgst, decimal Igst,
+    decimal ItcClaimed, string Period, DateTimeOffset OccurredAt);
+
+public sealed record ItcClaimed(Guid TenantId, Guid ItcClaimId,
+    Guid SupplierInvoiceId, decimal ItcAmount, DateTimeOffset OccurredAt);
+
+public sealed record ItcClaimReversed(Guid TenantId, Guid ItcClaimId,
+    Guid SupplierInvoiceId, decimal ItcAmount, DateTimeOffset OccurredAt);
+
+public sealed record ReconciliationCreated(Guid TenantId, Guid ReconciliationId,
+    string ReconType, string Period, DateTimeOffset OccurredAt);
+
+public sealed record ReconciliationMatched(Guid TenantId, Guid ReconciliationId,
+    string ReconType, string Period, Guid? ResolvedBy, DateTimeOffset OccurredAt);
+
+public sealed record ReconciliationDifferenceFound(Guid TenantId,
+    Guid ReconciliationId, string ReconType, string Period,
+    decimal DifferenceAmount, DateTimeOffset OccurredAt);
+
+/// <summary>
+/// Event contracts published by the Planning service (port 5014).
+/// Planning owns the planning side: plans, forecasts, forecast
+/// evaluations, replenishment suggestions, OTB budgets and assortments.
+/// No forecasting model is invented: a forecast is a quantity the caller
+/// states, and the actual is recorded as the period's sales become known.
+/// No replenishment algorithm is invented: a suggestion is a proposal a
+/// person approves or rejects, and it never orders stock by itself —
+/// approval creates a follow-on purchase order elsewhere, which this
+/// service only records (ReplenishmentOrdered). A forecast evaluation
+/// records the K47 measures (WAPE and Bias) as given — the aggregate
+/// sums live outside the row, so no computation is invented here; the
+/// evaluation carries the SKU, store and period so a downstream consumer
+/// (Reporting) can read the accuracy without a follow-up read. An OTB
+/// budget is a planning figure only — the DDL carries no cap, so none is
+/// enforced. Planning has no consumers: actual quantities arrive through
+/// this API via RecordActualQty, not by inbound events — a consumer on
+/// POS's PosSaleCompleted or Inventory's InventoryStockAdjusted would
+/// need the actuals-aggregation rule (how sales are bucketed into
+/// per-SKU/store/period actuals and how returns are treated), and the
+/// DDL carries no such rule, so none is invented here.
+/// </summary>
+public sealed record PlanCreated(Guid TenantId, Guid PlanId, string PlanType,
+    string Period, Guid? StoreId, DateTimeOffset OccurredAt);
+
+public sealed record PlanApproved(Guid TenantId, Guid PlanId, string PlanType,
+    string Period, DateTimeOffset OccurredAt);
+
+public sealed record ForecastRecorded(Guid TenantId, Guid ForecastId, Guid SkuId,
+    Guid StoreId, string Period, decimal ForecastQty, DateTimeOffset OccurredAt);
+
+public sealed record ForecastEvaluated(Guid TenantId, Guid ForecastEvaluationId,
+    Guid ForecastId, Guid SkuId, Guid StoreId, string Period, decimal Wape,
+    decimal Bias, DateTimeOffset OccurredAt);
+
+public sealed record ReplenishmentSuggested(Guid TenantId,
+    Guid ReplenishmentSuggestionId, Guid SkuId, Guid StoreId,
+    decimal SuggestedQty, DateTimeOffset OccurredAt);
+
+public sealed record ReplenishmentApproved(Guid TenantId,
+    Guid ReplenishmentSuggestionId, Guid SkuId, Guid StoreId,
+    decimal SuggestedQty, Guid ApprovedBy, DateTimeOffset OccurredAt);
+
+public sealed record ReplenishmentRejected(Guid TenantId,
+    Guid ReplenishmentSuggestionId, Guid SkuId, Guid StoreId,
+    DateTimeOffset OccurredAt);
+
+public sealed record ReplenishmentOrdered(Guid TenantId,
+    Guid ReplenishmentSuggestionId, Guid SkuId, Guid StoreId,
+    decimal SuggestedQty, DateTimeOffset OccurredAt);
+
+public sealed record OtbBudgetSet(Guid TenantId, Guid OtbBudgetId, string Period,
+    Guid? CategoryId, decimal BudgetAmount, DateTimeOffset OccurredAt);
+
+public sealed record OtbSpendingRecorded(Guid TenantId, Guid OtbBudgetId,
+    string Period, decimal Amount, decimal SpentAmount, DateTimeOffset OccurredAt);
+
+public sealed record AssortmentListed(Guid TenantId, Guid AssortmentId,
+    Guid StoreId, Guid SkuId, DateOnly EffectiveFrom, DateTimeOffset OccurredAt);
+
+public sealed record AssortmentDelisted(Guid TenantId, Guid AssortmentId,
+    Guid StoreId, Guid SkuId, DateTimeOffset OccurredAt);
+
+/// <summary>
+/// Event contracts published by the Exceptions service (port 5015).
+/// Exceptions owns the exception side: anomaly events, human-owned
+/// exception cases and their notes, AI recommendations with human
+/// approval, and the append-only audit trail. The human-approval
+/// non-negotiable lives here: an AI recommendation that would change
+/// stock, price, payment or financial records is a proposal only — a
+/// person's approval creates a follow-on document elsewhere, and the
+/// recommendation itself never applies anything (AiRecommendationApproved
+/// carries the approver so a downstream consumer can attribute the
+/// decision; EXECUTED is recorded by the system that created the
+/// follow-on document, through the MarkExecuted API). No detection rule
+/// is invented: the rule code is a string the detector supplies, and the
+/// anomaly payload is the detector's JSON document. No event is emitted
+/// for starting an investigation (a working state, not a business event
+/// for other services) and none for audit rows — an audit event IS the
+/// record, and emitting an outbox event per audit row would be noise.
+/// Exceptions has no consumers: anomalies arrive through this API from
+/// whatever detector raises them, not by inbound events — a consumer on
+/// Inventory's InventoryStockAdjusted or Planning's ForecastEvaluated
+/// would need the detection rule itself (which rule fires on which event
+/// payload, and with what severity), and the DDL carries no rule
+/// definitions, so no consumer is invented here.
+/// </summary>
+public sealed record AnomalyDetected(Guid TenantId, Guid AnomalyEventId,
+    string RuleCode, string EntityType, Guid EntityId, string Severity,
+    DateTimeOffset OccurredAt);
+
+public sealed record AnomalyResolved(Guid TenantId, Guid AnomalyEventId,
+    string RuleCode, string EntityType, Guid EntityId, string Severity,
+    DateTimeOffset OccurredAt);
+
+public sealed record AnomalyDismissed(Guid TenantId, Guid AnomalyEventId,
+    string RuleCode, string EntityType, Guid EntityId, string Severity,
+    DateTimeOffset OccurredAt);
+
+public sealed record ExceptionCaseOpened(Guid TenantId, Guid ExceptionCaseId,
+    string CaseNumber, string SourceType, Guid SourceId,
+    DateTimeOffset OccurredAt);
+
+public sealed record ExceptionCaseAssigned(Guid TenantId, Guid ExceptionCaseId,
+    string CaseNumber, Guid AssignedTo, DateTimeOffset OccurredAt);
+
+public sealed record ExceptionCaseResolved(Guid TenantId, Guid ExceptionCaseId,
+    string CaseNumber, DateTimeOffset OccurredAt);
+
+public sealed record ExceptionCaseClosed(Guid TenantId, Guid ExceptionCaseId,
+    string CaseNumber, DateTimeOffset OccurredAt);
+
+public sealed record CaseNoteAdded(Guid TenantId, Guid CaseNoteId,
+    Guid ExceptionCaseId, Guid Author, DateTimeOffset OccurredAt);
+
+public sealed record AiRecommendationMade(Guid TenantId, Guid AiRecommendationId,
+    string RecommendationType, Guid EntityId, decimal? Confidence,
+    DateTimeOffset OccurredAt);
+
+public sealed record AiRecommendationApproved(Guid TenantId, Guid AiRecommendationId,
+    string RecommendationType, Guid EntityId, Guid ApprovedBy,
+    DateTimeOffset OccurredAt);
+
+public sealed record AiRecommendationRejected(Guid TenantId, Guid AiRecommendationId,
+    string RecommendationType, Guid EntityId, Guid RejectedBy, string? Reason,
+    DateTimeOffset OccurredAt);
+
+public sealed record AiRecommendationExecuted(Guid TenantId, Guid AiRecommendationId,
+    string RecommendationType, Guid EntityId, DateTimeOffset OccurredAt);
+
+/// <summary>
+/// Event contracts published by the Reporting service (port 5016).
+/// Reporting owns the analytics store: the D8 KPI/report catalog as
+/// seeded data, computed KPI values fed by consumers on the other
+/// services' events, report snapshots computed from those values, and
+/// dashboards with dashlets. A report snapshot is computed from the
+/// values at the snapshot's own dimension level — a snapshot never
+/// aggregates across dimension levels. A dashboard is a presentation
+/// definition, not a domain document: creating one is a business event
+/// (so the UX refresh and the future Python analytics layer can follow
+/// it), but updating, deleting or reordering one emits nothing.
+/// No other service consumes these events today; they exist for the UX
+/// refresh and the future Python analytics layer (Babi's decision
+/// 2026-12-04: anomaly detection, recommendation workflows, RAG search
+/// and the NLP chatbot are planned later, Python-based — this service is
+/// the data that layer will read).
+/// </summary>
+public sealed record ReportSnapshotComputed(Guid TenantId, Guid ReportSnapshotId,
+    string ReportId, string Period, string Status, DateTimeOffset OccurredAt);
+
+public sealed record DashboardCreated(Guid TenantId, Guid DashboardId, string Name,
+    string OwnerType, string OwnerId, DateTimeOffset OccurredAt);
+
+public sealed record DashletAdded(Guid TenantId, Guid DashletId, Guid DashboardId,
+    string Title, string ChartType, DateTimeOffset OccurredAt);
+
+/// <summary>
+/// Event contracts published by the Integration service (port 5017).
+/// Integration owns the external-integration records: the 7 external
+/// points (payment gateway, marketplace/OMS, logistics/courier,
+/// e-invoice/e-way, bank, SSO/identity, import/export) as registered
+/// systems with caller-owned config, outbound webhook subscriptions with
+/// recorded deliveries, and tracked import/export jobs. External
+/// integrations stay as PLACEHOLDERS (Babi's decision 2026-12-04) — no
+/// live vendor call is built here, interfaces + config only, vendors
+/// configurable, none invented — so no event carries vendor behaviour:
+/// a delivery event records a reported outcome, a job event records a
+/// lifecycle move, and the actual HTTP dispatch is a swappable interface
+/// (IWebhookDispatcher, log-only default) no handler calls yet.
+/// Config edits and system/webhook status toggles emit nothing (working
+/// state, the Exceptions precedent); creation of a job emits nothing —
+/// the job starting is the business event. No other service consumes
+/// these events today; they exist for the vendor adapters and the future
+/// Python analytics layer.
+/// </summary>
+public sealed record ExternalSystemRegistered(Guid TenantId, Guid ExternalSystemId,
+    string Code, string SystemType, DateTimeOffset OccurredAt);
+
+public sealed record WebhookRegistered(Guid TenantId, Guid WebhookId,
+    Guid ExternalSystemId, string EventType, DateTimeOffset OccurredAt);
+
+public sealed record WebhookDeliveryRecorded(Guid TenantId, Guid WebhookDeliveryId,
+    Guid WebhookId, string Status, DateTimeOffset OccurredAt);
+
+public sealed record WebhookDeliveryDelivered(Guid TenantId, Guid WebhookDeliveryId,
+    Guid WebhookId, DateTimeOffset OccurredAt);
+
+public sealed record WebhookDeliveryFailed(Guid TenantId, Guid WebhookDeliveryId,
+    Guid WebhookId, string? LastError, DateTimeOffset OccurredAt);
+
+public sealed record ImportJobStarted(Guid TenantId, Guid ImportJobId,
+    string Source, string EntityType, DateTimeOffset OccurredAt);
+
+public sealed record ImportJobCompleted(Guid TenantId, Guid ImportJobId,
+    string Source, string EntityType, int ProcessedRows, int FailedRows,
+    DateTimeOffset OccurredAt);
+
+public sealed record ImportJobFailed(Guid TenantId, Guid ImportJobId,
+    string Source, string EntityType, DateTimeOffset OccurredAt);
+
+public sealed record ExportJobStarted(Guid TenantId, Guid ExportJobId,
+    string EntityType, DateTimeOffset OccurredAt);
+
+public sealed record ExportJobCompleted(Guid TenantId, Guid ExportJobId,
+    string EntityType, string? FileLocation, DateTimeOffset OccurredAt);
+
+public sealed record ExportJobFailed(Guid TenantId, Guid ExportJobId,
+    string EntityType, DateTimeOffset OccurredAt);

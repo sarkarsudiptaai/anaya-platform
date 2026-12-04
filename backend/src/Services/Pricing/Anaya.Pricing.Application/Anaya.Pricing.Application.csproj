@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Anaya.Pricing.Domain\Anaya.Pricing.Domain.csproj" />
+    <ProjectReference Include="..\..\..\Shared\Anaya.Shared.Kernel\Anaya.Shared.Kernel.csproj" />
+    <ProjectReference Include="..\..\..\Shared\Anaya.Shared.Contracts\Anaya.Shared.Contracts.csproj" />
+    <!-- MediatR + FluentValidation: the same versions Identity uses, so every
+         service validates and dispatches the same way. No EF Core reference:
+         Application never takes a DbContext; predicates on the repository
+         interfaces are plain Expression<Func<T, bool>>. -->
+    <PackageReference Include="MediatR" Version="12.5.0" />
+    <PackageReference Include="FluentValidation" Version="11.11.0" />
+    <!-- AddValidatorsFromAssembly lives in this companion package. -->
+    <PackageReference Include="FluentValidation.DependencyInjectionExtensions" Version="11.11.0" />
+  </ItemGroup>
+
+</Project>

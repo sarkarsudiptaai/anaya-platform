@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Anaya.Reporting.Domain\Anaya.Reporting.Domain.csproj" />
+    <ProjectReference Include="..\..\..\Shared\Anaya.Shared.Kernel\Anaya.Shared.Kernel.csproj" />
+    <ProjectReference Include="..\..\..\Shared\Anaya.Shared.Contracts\Anaya.Shared.Contracts.csproj" />
+    <!--
+      No EF Core reference: Reporting is MongoDB (REPORTING_DESIGN_SPEC.md §5).
+      The Application layer never touches provider-specific types — the
+      IReportingDbContext slice exposes no DbSet<T>, and data access goes
+      through the repository interfaces only. MediatR + FluentValidation
+      versions mirror Planning's Application project exactly.
+    -->
+    <PackageReference Include="MediatR" Version="12.5.0" />
+    <PackageReference Include="FluentValidation" Version="11.11.0" />
+    <PackageReference Include="FluentValidation.DependencyInjectionExtensions" Version="11.11.0" />
+  </ItemGroup>
+
+</Project>

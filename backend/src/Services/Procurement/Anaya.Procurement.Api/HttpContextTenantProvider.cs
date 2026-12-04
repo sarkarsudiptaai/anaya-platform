@@ -1,0 +1,37 @@
+using Anaya.Shared.Kernel;
+
+namespace Anaya.Procurement.Api;
+
+/// <summary>
+/// Tenant for the current request: the tenant_id claim from the JWT when the
+/// caller is authenticated, else the configured Tenancy:DefaultTenantId (dev
+/// default 00000000-0000-0000-0000-000000000001). Registered scoped — one
+/// instance per request, so the tenant can never leak across requests.
+/// </summary>
+public sealed class HttpContextTenantProvider : ITenantProvider
+{
+    private readonly IHttpContextAccessor _httpContextAccessor;
+    private readonly Guid _defaultTenantId;
+
+    public HttpContextTenantProvider(IHttpContextAccessor httpContextAccessor, IConfiguration config)
+    {
+        _httpContextAccessor = httpContextAccessor;
+        _defaultTenantId = Guid.TryParse(config["Tenancy:DefaultTenantId"], out var configured)
+            ? configured
+            : Guid.Parse("00000000-0000-0000-0000-000000000001");
+    }
+
+    public Guid TenantId
+    {
+        get
+        {
+            var claim = _httpContextAccessor.HttpContext?.User.FindFirst("tenant_id")?.Value;
+            if (claim is not null && Guid.TryParse(claim, out var tenantId) && tenantId != Guid.Empty)
+            {
+                return tenantId;
+            }
+
+            return _defaultTenantId;
+        }
+    }
+}
