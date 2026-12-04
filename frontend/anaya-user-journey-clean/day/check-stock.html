@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Check stock — Anaya Living</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:#e2e8f0;background:#0b1220;line-height:1.6}
+a{color:#2dd4bf}
+.topbar{background:#0b1220;border-bottom:1px solid #1e293b;padding:10px 16px;display:flex;align-items:center;gap:16px;position:sticky;top:0;z-index:10;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:#f8fafc}
+.brandmark{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;background:#14b8a6;color:#0b1220;font-weight:800;font-size:19px;border-radius:8px}
+.brandname{display:block;font-size:18px;font-weight:700;line-height:1.1}
+.brandsub{display:block;font-size:10px;letter-spacing:2px;color:#94a3b8}
+.searchbox{flex:1;min-width:200px;max-width:480px;background:#111a2e;border:1px solid #1e293b;border-radius:8px;padding:8px 12px;color:#94a3b8;font-size:14px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.kbd{border:1px solid #334155;border-radius:4px;padding:1px 6px;font-size:11px;color:#94a3b8;white-space:nowrap}
+.switchers{display:flex;align-items:center;gap:10px;margin-left:auto;flex-wrap:wrap}
+.switcher{display:block;text-decoration:none;background:#111a2e;border:1px solid #1e293b;border-radius:8px;padding:5px 12px;color:#e2e8f0}
+.sw-label{display:block;font-size:10px;letter-spacing:1.5px;color:#94a3b8}
+.sw-value{display:block;font-size:14px;font-weight:600;line-height:1.2}
+.bell{position:relative;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border:1px solid #1e293b;border-radius:50%;background:#111a2e}
+.badge{position:absolute;top:-6px;right:-6px;background:#ef4444;color:#fff;font-size:11px;font-weight:700;min-width:18px;height:18px;border-radius:999px;display:flex;align-items:center;justify-content:center;padding:0 4px}
+.avatar{width:36px;height:36px;border-radius:50%;background:#14b8a6;color:#0b1220;font-weight:700;display:inline-flex;align-items:center;justify-content:center;font-size:13px}
+.layout{display:flex;align-items:flex-start}
+.sidenav{width:240px;flex:0 0 240px;background:#0f172a;padding:12px 12px 20px;position:sticky;top:57px;max-height:calc(100vh - 57px);overflow:auto}
+.sidenav h4{font-size:11px;text-transform:uppercase;letter-spacing:1.5px;color:#64748b;margin:18px 8px 6px}
+.sidenav a.navlink{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:7px 10px;font-size:14px;text-decoration:none;color:#cbd5e1;border-left:3px solid transparent;border-radius:0 6px 6px 0}
+.sidenav a.navlink:hover{background:#1e293b;color:#f8fafc}
+.sidenav a.navlink.active{background:#1e293b;color:#f8fafc;border-left-color:#14b8a6}
+.navbadge{background:#1e293b;border:1px solid #334155;color:#e2e8f0;border-radius:999px;font-size:11px;font-weight:700;min-width:20px;text-align:center;padding:1px 6px}
+.sidenav a.navlink.active .navbadge{background:#14b8a6;color:#0b1220;border-color:#14b8a6}
+.navfoot{margin:20px 8px 0;font-size:13px;color:#94a3b8;border-top:1px solid #1e293b;padding-top:12px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#22c55e;margin-right:6px}
+main{flex:1;min-width:0;max-width:1180px;padding:16px 24px 40px}
+.eyebrow{font-size:12px;letter-spacing:2px;text-transform:uppercase;color:#94a3b8;margin:4px 0 0}
+h1{font-size:28px;margin:4px 0 4px;color:#f8fafc}
+.greetsub{color:#94a3b8;font-size:15px;margin:0 0 8px}
+h2{font-size:19px;margin:24px 0 8px;border-bottom:2px solid #14b8a6;padding-bottom:4px;color:#f8fafc}
+h3{font-size:16px;margin:16px 0 6px;color:#f8fafc}
+.crumb{font-size:13px;color:#94a3b8}
+.crumb a{color:#94a3b8}
+.statgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0}
+.stat{background:#111a2e;border:1px solid #1e293b;border-radius:10px;padding:14px 16px}
+.stat-label{font-size:13px;color:#94a3b8}
+.stat-value{font-size:28px;font-weight:700;color:#f8fafc;line-height:1.2;margin:2px 0}
+.stat-trend{font-size:13px;color:#94a3b8}
+.stat-trend.up{color:#22c55e}
+.stat-trend.down{color:#ef4444}
+.spark{width:100%;height:36px;margin-top:6px}
+.dashgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}
+.dashlet{background:#111a2e;border:1px solid #1e293b;border-radius:10px;padding:14px 16px}
+.dashlet h2{border-bottom:none;margin:0 0 6px;padding-bottom:0}
+.dashrow{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:10px 0;border-bottom:1px solid #1e293b}
+.dashrow:last-child{border-bottom:none}
+.modtag{display:inline-block;background:#1e293b;border:1px solid #334155;color:#cbd5e1;border-radius:4px;padding:1px 8px;font-size:12px;margin-right:6px}
+.muted{color:#94a3b8;font-size:13px}
+.pill{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600;white-space:nowrap}
+.pill-green{background:rgba(34,197,94,.15);color:#4ade80;border:1px solid rgba(34,197,94,.4)}
+.pill-amber{background:rgba(245,158,11,.15);color:#fbbf24;border:1px solid rgba(245,158,11,.4)}
+.pill-red{background:rgba(239,68,68,.15);color:#f87171;border:1px solid rgba(239,68,68,.4)}
+.card{background:#111a2e;border:1px solid #1e293b;border-radius:10px;padding:14px 16px;margin:12px 0}
+.kv{border-collapse:collapse;width:100%;background:#111a2e}
+.kv th,.kv td{border:1px solid #1e293b;padding:8px 10px;text-align:left;font-size:14px;vertical-align:top}
+.kv th{background:#0f172a;width:200px;color:#e2e8f0}
+.tablewrap{overflow-x:auto;background:#111a2e;border:1px solid #1e293b;border-radius:10px}
+table.data{border-collapse:collapse;width:100%;min-width:520px}
+table.data th,table.data td{border:1px solid #1e293b;padding:8px 10px;text-align:left;font-size:14px;vertical-align:top}
+table.data th{background:#0f172a}
+.btn{display:inline-block;background:#14b8a6;color:#0b1220 !important;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:700;margin:6px 6px 6px 0}
+.btn.secondary{background:transparent;color:#2dd4bf !important;border:1px solid #14b8a6}
+.tag{display:inline-block;background:#111a2e;border:1px solid #14b8a6;color:#2dd4bf;border-radius:999px;padding:2px 10px;font-size:12px;margin:2px 4px 2px 0}
+.note{background:#111a2e;border:1px solid #f59e0b;border-left:4px solid #f59e0b;border-radius:8px;padding:12px 14px;margin:12px 0;font-size:14px}
+.nextbox{background:#111a2e;border:2px solid #14b8a6;border-radius:10px;padding:14px 16px;margin:20px 0}
+.nextbox h2{border-bottom:none;margin:0 0 6px}
+.prevnext{margin-top:24px;font-size:14px;color:#94a3b8}
+.foot{margin-top:28px;font-size:13px;color:#64748b;border-top:1px solid #1e293b;padding-top:10px}
+label{display:block;font-weight:600;margin:12px 0 2px}
+input,select{width:100%;max-width:420px;padding:9px 10px;border:1px solid #334155;border-radius:6px;font-size:15px;background:#0f172a;color:#e2e8f0}
+.done{color:#2dd4bf;font-weight:700}
+@media (max-width:768px){.layout{flex-direction:column}.sidenav{width:100%;flex:none;position:static;max-height:none;border-bottom:1px solid #1e293b}.statgrid{grid-template-columns:1fr}.dashgrid{grid-template-columns:1fr}.topbar{gap:10px}.searchbox{max-width:none;flex:1 1 100%;order:3}}
+
+</style>
+</head>
+<body>
+<div class="topbar"><a class="brand" href="../index.html"><span class="brandmark">A</span><span><span class="brandname">Anaya Living</span><span class="brandsub">PRODUCTION</span></span></a><div class="searchbox"><span>Search shops, goods, bills, reports…</span><span class="kbd">Ctrl K</span></div><div class="switchers"><a class="switcher" href="../index.html"><span class="sw-label">TENANT</span><span class="sw-value">Anaya Living</span></a><a class="switcher" href="../admin/shops.html"><span class="sw-label">COMPANY</span><span class="sw-value">Main Road · INR</span></a><a class="switcher" href="../entry/dashboard-cashier.html"><span class="sw-label">ROLE</span><span class="sw-value">Cashier</span></a><span class="bell"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#e2e8f0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg></span><span class="avatar">CA</span></div></div>
+<div class="layout"><nav class="sidenav"><a class="navlink" href="../index.html">Home</a><a class="navlink" href="../business/what-needs-you.html">Approvals<span class="navbadge">5</span></a><a class="navlink" href="../index.html">All sections</a><h4>Data & Insight</h4><a class="navlink" href="../admin/products-prices.html">Master data</a><a class="navlink" href="../business/index.html">Business reports</a><a class="navlink" href="../business/reports-list.html">Documents</a><h4>Platform</h4><a class="navlink" href="../admin/company.html">Administration</a><a class="navlink" href="../map/fits-together.html">How it connects</a><h4>Administration & Operations</h4><a class="navlink" href="../admin/shops.html">Shops & companies</a><a class="navlink" href="../admin/team-roles.html">Team & roles</a><a class="navlink" href="../tills/index.html">Tills</a><a class="navlink" href="../entry/set-up-shop.html">Settings</a><div class="navfoot"><span class="dot"></span>All systems normal</div></nav>
+<main>
+<p class="crumb"><a href="../index.html">Home</a> › Today › Check stock</p>
+<p class="eyebrow">Today · Main Road Store</p>
+<h1>Check stock</h1>
+
+<p>See what you have, what is low, and what is free to sell.</p>
+<table class="data"><tr><th>Goods</th><th>In stock</th><th>Available to sell</th><th>Say</th></tr>
+<tr><td>Colgate</td><td>28</td><td>18</td><td>Fine for today</td></tr>
+<tr><td>Toor Dal</td><td>6</td><td>6</td><td>Low — order more</td></tr>
+<tr><td>Amul Milk</td><td>41</td><td>41</td><td>Plenty</td></tr></table>
+<p>"Available to sell" is what is left after setting aside goods already promised to other customers and goods kept aside for checking. If it reaches zero, the till will not sell it — that stops you promising goods you don't have.</p>
+<p><a class="btn" href="../cycle/order-stock.html">Order more Toor Dal</a></p>
+<div class="nextbox"><h2>What do I do next?</h2><p><a class="btn" href="../cycle/order-stock.html">Order stock</a></p></div>
+<p class="prevnext"><a href="receive-stock.html">← Previous: Receive stock</a> &nbsp;·&nbsp; <a href="../cycle/order-stock.html">Next: Order stock →</a></p>
+<p class="foot">Demo example — Anaya Living</p>
+</main></div>
+</body>
+</html>
