@@ -6,7 +6,7 @@ One package with the three layers as they stand today. Open `STATUS.md`
 ## What's in this zip
 
 - `db/` — the database schema: 16 PostgreSQL files + 1 auth delta
-  (`01`–`16`, `01b`), 155 tables, 17 services, 16 databases.
+  (`01`–`16`, `01b`), 157 tables, 17 services, 16 databases.
   Conventions and run instructions are in `db/CONVENTIONS.md`,
   `db/README.md`, `db/RUN_AND_VERIFY.md`.
 - `backend/` — the .NET service template: solution, Shared Kernel,

@@ -29,6 +29,7 @@ for svc in identity catalog pricing procurement production inventory warehouse \
   createdb anaya_$svc
 done
 psql -d anaya_identity    -f sql/01_identity.sql
+psql -d anaya_identity    -f sql/01b_identity_auth.sql
 psql -d anaya_catalog     -f sql/02_catalog.sql
 psql -d anaya_pricing     -f sql/03_pricing.sql
 psql -d anaya_procurement -f sql/04_procurement.sql
@@ -64,7 +65,7 @@ Expected table counts (from the delivered files, verified by count):
 
 | DB | Tables | DB | Tables |
 |----|--------|----|--------|
-| anaya_identity | 14 | anaya_pos | 9 |
+| anaya_identity | 16 | anaya_pos | 9 |
 | anaya_catalog | 11 | anaya_orders | 10 |
 | anaya_pricing | 9 | anaya_returns | 7 |
 | anaya_procurement | 10 | anaya_customer | 7 |
@@ -74,8 +75,11 @@ Expected table counts (from the delivered files, verified by count):
 | | | anaya_exceptions | 8 |
 | | | anaya_integration | 8 |
 
-**Total: 155.** Every database should also contain `outbox_events` and
-`inbox_events` (32 of the 155, two per service, by design).
+**Total: 157** (corrected 2026-12-13: identity is 14 from
+`01_identity.sql` + 2 from `01b_identity_auth.sql` — `user_identities`,
+`refresh_tokens`; this table previously said 14 / 155 and §2 omitted
+`01b`). Every database should also contain `outbox_events` and
+`inbox_events` (32 of the 157, two per service, by design).
 
 Spot checks worth one minute:
 

@@ -33,9 +33,9 @@ one API gateway, RabbitMQ for events, Redis as the single central cache, MongoDB
 | 16 | reporting | MongoDB (no SQL) | — | 5016 | — |
 | 17 | integration | anaya_integration | integration | 5017 | 8 |
 
-**Total: 155 tables across 16 SQL files.** API Gateway on port 5000.
+**Total: 157 tables across 17 SQL files** (01–16 plus 01b identity auth; identity is 16 tables incl. 01b). API Gateway on port 5000.
 Every service database also carries `outbox_events` and `inbox_events`
-(16 + 16 = 32 of the 155 tables) — the transactional outbox/inbox pattern, so no
+(16 + 16 = 32 of the 157 tables) — the transactional outbox/inbox pattern, so no
 service ever calls another service's database and no distributed transaction is needed.
 
 ## .NET solution tree
@@ -131,7 +131,7 @@ and can be applied in any order (no cross-database dependencies by design).
 ## Verification performed (2026-11-17)
 
 - All 16 files parsed with the real PostgreSQL parser (pglast): **705 statements, 0 parse errors**.
-- **155 tables** counted from the files; no duplicate business table names
+- **155 tables** counted from the files at the time (157 with 01b, added later); no duplicate business table names
   (only `outbox_events`/`inbox_events` repeat, once per service, by design).
 - Every foreign key checked: all targets are defined in the same file — no cross-service FKs.
 - Zero `INSERT` statements. Every table has a `COMMENT ON TABLE`.

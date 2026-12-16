@@ -4,7 +4,7 @@ Framework-first, Step 3 of the Anaya platform plan: one service template, proven
 end-to-end with one module, before any business module is built. Catalog is that
 first module — Master Data, Phase 1, port 5002, database `anaya_catalog`.
 
-Target framework: **net8.0** everywhere (`global.json` pins SDK 8.0.400, rollForward latestFeature).
+Target framework: **net8.0** everywhere (`global.json` sets SDK 8.0.400 as the minimum, rollForward latestMajor — see BUILD_NOTES.md 2026-11-20; a machine with SDK 8.0.4xx installed and a crashing newer SDK should pin latestFeature locally instead, see MACHINE_UNBLOCK_CHECKLIST.md).
 No external packages except where a service's own brief lists them. The two shared
 projects are dependency-free on purpose.
 

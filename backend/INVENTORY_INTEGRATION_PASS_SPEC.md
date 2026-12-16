@@ -2,7 +2,12 @@
 
 Status: SPEC ONLY. No code changed. To be built after the services land,
 in the same blueprint-v2 pattern as the existing Inventory consumers.
-Owner decision needed on §4 only; everything else follows the proven pattern.
+Owner decisions needed: §4 store pick (settles §7.2 too), L5 partial
+consume vs per-fulfilment reservations (§5), L4 draft-cancel payload
+(§5), L9/L10 disposition lines on exchange/refund events (§7), and
+the L11–L13 payload fixes (§8, added 2026-12-13).
+Everything else follows the proven pattern. The last three were found
+by reading emit sites 2026-12-12; each has a recommended option in place.
 
 ## 1. Why this exists
 
@@ -23,8 +28,8 @@ This pass does not change that queue and is not a substitute for running it.
 
 | # | Event (publisher) | Inventory effect | Payload already carries |
 |---|---|---|---|
-| L1 | `PosSaleCompleted` (POS 5008) | Consume the POS reservation per line; ledger OUT is written by the consume itself (§3) | TenantId, SaleId, InvoiceNumber, StoreId (non-null), TillId, DaySessionId, GrandTotal, Lines: SkuId, Qty, BatchId? |
-| L2 | `PosSaleVoided` (POS 5008) | Stock back: release reservation if still ACTIVE, else post ledger IN | TenantId, SaleId, InvoiceNumber, StoreId (non-null), GrandTotal, Lines: SkuId, Qty, BatchId? |
+| L1 | `PosSaleCompleted` (POS 5008) | Stock out per line — POS creates no reservation today (verified 2026-12-12), so direct `PostOutAsync` unless POS gains reservation creation; see §5 L1 note | TenantId, SaleId, InvoiceNumber, StoreId (non-null), TillId, DaySessionId, GrandTotal, Lines: SkuId, Qty, BatchId? |
+| L2 | `PosSaleVoided` (POS 5008) | Stock back: post ledger IN per line (release-reservation branch only if POS gains reservation creation, §5) | TenantId, SaleId, InvoiceNumber, StoreId (non-null), GrandTotal, Lines: SkuId, Qty, BatchId? |
 | L3 | `OrderConfirmed` (Orders 5009) | Create reservation per line, SourceType B2B, SourceId OrderId | TenantId, OrderId, OrderNumber, ChannelId, StoreId (NULLABLE — see §4), B2bCustomerId?, TotalAmount, Lines: SkuId, Qty |
 | L4 | `OrderCancelled` (Orders 5009) | Release reservations per line | TenantId, OrderId, OrderNumber, B2bCustomerId?, Lines: SkuId, Qty — NO StoreId (lookup by source finds it, §3) |
 | L5 | `OrderFulfilmentDispatched` (Orders 5009) | Consume reservations per line (stock leaves at dispatch, not at delivery) | TenantId, FulfilmentId, OrderId, WarehouseId?, Lines: SkuId, Qty — NO StoreId (lookup by source finds it, §3) |
@@ -105,14 +110,24 @@ recover the store from the reservation row found by source lookup.
 
 ## 5. Open points for the build (not decisions, just notes)
 
-- L1, no reservation found: a sale whose reservation expired (or an
-  offline sale completed after the reservation lapsed) has nothing to
-  consume. Fall back to a direct `PostOutAsync` (ledger OUT + physical
-  down, document type POS / document id SaleId, as
-  `ProductionRawMaterialIssuedHandler` does) or fail loudly and nack?
-  Recommend: post OUT directly and emit the same consumed event only if
-  a reservation existed; log the fallback. Do not silently skip — the
-  till and the ledger would then disagree.
+- L1, no reservation found — VERIFIED 2026-12-12: this is not the edge
+  case, it is the only case today. POS never creates a reservation:
+  no `HttpClient`, no reservation call anywhere in `Services/Pos`
+  (grep `reserv|HttpClient` hits only doc comments), and
+  `CompleteSaleCommand` only emits `PosSaleCompleted`. The frontend
+  makes no reservation call either. So L1 as written (consume the POS
+  reservation) has nothing to consume on every sale. Two honest shapes:
+  (i) L1 posts OUT directly per line (`PostOutAsync`, document type POS
+  / document id SaleId, as `ProductionRawMaterialIssuedHandler` does)
+  and L2 posts IN directly — no reservation involved, matching how a
+  walk-in till actually works; or (ii) POS gains a reservation-creation
+  call at draft/line-add time so L1/L2 consume/release as first written
+  — holds stock for every open draft, including abandoned ones, until
+  expiry. Recommend (i): simpler, no new cross-service call, and the
+  ATP check at completion already guards oversell. Either way, do not
+  silently skip — the till and the ledger would then disagree. The
+  exit-check line "POS sale → reservation consumed" changes to
+  "POS sale → stock down, ledger OUT" under (i).
 - L2, reservation already CONSUMED: the stock is already out, so release
   is wrong — post a ledger IN row instead (document type POS /
   document id SaleId). If still ACTIVE, release it. Either way the void
@@ -121,6 +136,36 @@ recover the store from the reservation row found by source lookup.
   reservation (e.g. option (b) above, or confirm leg not yet run). The
   dispatch handler must treat "no ACTIVE reservation" as an error to
   nack/retry, not as a skip.
+- L5 partial dispatch — VERIFIED 2026-12-12, spec as first written is
+  WRONG for split fulfilments: `DispatchFulfilmentCommand` explicitly
+  allows several fulfilments to split one order line ("Several
+  fulfilments may split one order line"), each emitting
+  `OrderFulfilmentDispatched` with only that fulfilment's quantities.
+  But `StockReservation.Qty` is immutable and `Consume()` /
+  `ConsumeReservationCommand` consume the WHOLE reservation — there is
+  no partial-consume path. L3 creates one reservation per order line at
+  full ordered qty, so a first partial dispatch (order 10, dispatch 4)
+  would post all 10 out, and the second dispatch (6) would find no
+  ACTIVE reservation and nack forever. The pass therefore needs one of:
+  (i) partial consume on the reservation (reduce Qty, stay ACTIVE until
+  zero; ledger OUT per dispatched qty) — domain + command change in
+  Inventory; or (ii) L3 creates reservations per fulfilment at
+  allocate/pack time instead of per order line at confirm — changes
+  when stock is held. Recommend (i): the hold should start at confirm,
+  and partial consume is also what a partial cancel would need.
+- L4 draft cancel — VERIFIED 2026-12-12: `CancelOrderCommand` accepts
+  DRAFT orders and emits `OrderCancelled` with lines exactly as for a
+  CONFIRMED/ALLOCATED cancel; the event carries no prior status. A
+  draft was never confirmed, so L3 never created a reservation —
+  "no ACTIVE reservation" is the CORRECT outcome here, not an error.
+  But §3's rule (never silently succeed) exists for the confirmed
+  case where L3 has not run yet or failed. The consumer cannot tell
+  the two apart from the payload: nack/retry poisons the queue on
+  every draft cancel; silent skip can strand a real reservation.
+  Fix at source, same principle as §4(a): `OrderCancelled` should
+  carry whether the order had been confirmed (or the prior status),
+  or Orders should not emit it for drafts. Until then L4 cannot be
+  built safely either.
 - L1/L2 BatchId: `PosSaleLineItem.BatchId` is nullable; consume/release
   work at reservation level, batch is informational unless batch-tracked
   SKUs need FIFO allocation — out of scope for this pass.
@@ -143,10 +188,11 @@ recover the store from the reservation row found by source lookup.
   required) and `StockReservation.cs` (SourceType/SourceId/StoreId).
 - Read `InventoryDbContext.cs` L186–197 (source_type CHECK, (SourceType,
   SourceId) index).
-- NOT verified: whether POS actually creates the reservation through
-  Inventory's API at sale time (stated in the POS handover; not re-checked
-  in code here). Returns event shapes HAVE now been read (Events.cs
-  L241–281) — see §7.
+- VERIFIED 2026-12-12: POS does NOT create a reservation through
+  Inventory's API at sale time — no reservation call exists in
+  `Services/Pos` or the frontend; `CompleteSaleCommand` only emits
+  `PosSaleCompleted`. See the L1 note in §5 for what that changes.
+  Returns event shapes HAVE now been read (Events.cs L241–281) — see §7.
 
 ## 7. Returns legs (added 2026-12-04 — Returns 5010 has landed)
 
@@ -161,13 +207,51 @@ line-carrying event is a complete statement — no follow-up read is needed.
 | # | Event (publisher) | Inventory effect | Payload already carries |
 |---|---|---|---|
 | L6 | `ReturnReceived` (Returns 5010) | Per line with `QtyReturned > 0`: post the goods back IN, then quarantine them (see trap below) | TenantId, ReturnId, ReturnNumber, SourceType, SourceId, StoreId (NULLABLE — see §7.1), Lines: SkuId, QtyReturned, QtyRestocked (= 0), QtyDisposed (= 0), Condition |
-| L7 | `ReturnRestocked` (Returns 5010) | Per line with `QtyRestocked > 0`: release the quarantine (`ReleaseQuarantineCommand`) — hold lifts, available rises, no ledger row | TenantId, ReturnId, ReturnNumber, SourceType, SourceId, StoreId (nullable), Lines with final `QtyRestocked` |
+| L7 | `ReturnRestocked` (Returns 5010) | Per line: release the quarantine for `QtyRestocked` (`ReleaseQuarantineCommand`, no ledger row) AND dispose the `QtyDisposed` portion (`DisposeQuarantinedStockCommand`) — see mixed-disposition note below | TenantId, ReturnId, ReturnNumber, SourceType, SourceId, StoreId (nullable), Lines with final `QtyRestocked` + `QtyDisposed` |
 | L8 | `ReturnDisposed` (Returns 5010) | Per line with `QtyDisposed > 0`: write the quarantined stock off (`DisposeQuarantinedStockCommand`) — physical down, ledger OUT `QUARANTINE_DISPOSAL` | TenantId, ReturnId, ReturnNumber, SourceType, SourceId, StoreId (nullable), Lines with final `QtyDisposed` |
-| L9 | `ReturnExchanged` (Returns 5010) | Post the replacement out: `PostOutAsync(NewSkuId, StoreId, Qty)` — document type EXCHANGE / document id ReturnId. The returned goods' own disposition is covered by L6–L8 on the same return's lines. | TenantId, ReturnId, ExchangeId, SourceType, SourceId, StoreId (nullable), NewSkuId, Qty, PriceDifference |
+| L9 | `ReturnExchanged` (Returns 5010) | Post the replacement out: `PostOutAsync(NewSkuId, StoreId, Qty)` — document type EXCHANGE / document id ReturnId. PLUS the returned goods' disposition — which today NO event carries; see stranded-quarantine note below | TenantId, ReturnId, ExchangeId, SourceType, SourceId, StoreId (nullable), NewSkuId, Qty, PriceDifference — NO returned lines |
+| L10 | `ReturnRefunded` (Returns 5010) | Returned goods' disposition only (release restocked portion, dispose disposed portion, as L7). The money leg is Finance's (§7.3); this Inventory leg was missing from the spec until 2026-12-12 | TenantId, ReturnId, RefundId, SourceType, SourceId, StoreId (nullable), Amount, Method — NO returned lines |
 
 `ReturnInspected` needs no leg: inspection is a decision, not a stock
 movement — the movement happens at L7/L8. No event on close: closing is
 bookkeeping, like Orders' close.
+
+Mixed disposition (verified in the emit sites 2026-12-12):
+`MarkRestockedCommand` allows a mixed outcome — every line fully
+accounted (`QtyRestocked + QtyDisposed = QtyReturned`), total restocked
+> 0, disposed portion may also be > 0 — and emits only
+`ReturnRestocked`, carrying both final quantities per line.
+`MarkDisposedCommand` is stricter: any restocked quantity at all
+rejects it. So a return of 10 with 7 restocked / 3 disposed produces
+exactly one event, and an L7 that only releases quarantine would leave
+the 3 disposed units quarantined forever — no `ReturnDisposed` ever
+follows. L7 must therefore do both movements per line in one
+transaction: release `QtyRestocked`, dispose `QtyDisposed`. L8 stays
+as written for the all-disposed case.
+
+Stranded quarantine on exchange/refund (verified at the emit sites
+2026-12-12 — this corrects the earlier L9 claim that L6–L8 cover the
+returned goods): the return lifecycle is single-outcome
+(RECEIVED → UNDER_INSPECTION → RESTOCKED / EXCHANGED / REFUNDED /
+DISPOSED → CLOSED), and `MarkRestocked` / `MarkDisposed` both require
+UNDER_INSPECTION. `CreateExchangeCommand` and `ProcessRefundCommand`
+move the return to EXCHANGED / REFUNDED without checking that lines
+are fully accounted (`QtyRestocked + QtyDisposed = QtyReturned` is
+guarded only by the restock/dispose commands) and emit
+`ReturnExchanged` / `ReturnRefunded` with no returned lines at all.
+So on either outcome the goods L6 quarantined can never leave
+quarantine: no later restock/dispose is possible, and no event tells
+Inventory the disposition. Physical stays up, quarantined stays up,
+available is never restored and damaged goods are never written off.
+Fix options: (i) add `Lines` (ReturnLineItem list) to
+`ReturnExchanged` and `ReturnRefunded`, guard fully-accounted lines
+in both handlers exactly as MarkRestocked does, and let L9/L10 do
+the L7 disposition movements (L9 additionally posts the replacement
+out) — contract + guard change, mirrors L7; (ii) split disposition
+from money/exchange outcome in the state machine — larger change;
+(iii) Inventory assumes all returned goods restock on exchange/refund
+— a guess, wrong for damaged goods, not recommended. Recommend (i).
+Until then L9/L10 are specified but unbuildable, same as L3/L6–L8.
 
 ### 7.1 The trap L6 catches — quarantine alone is wrong for returns
 
@@ -234,6 +318,88 @@ same as L3.
   never raises physical; `ReleaseQuarantined` fails above quarantined).
 - Read `StockPostingService` (`PostInAsync` / `PostOutAsync` /
   `PostLedgerOnlyAsync` exist for the consumer to call directly).
-- NOT verified: whether Returns actually emits these events with
-  `QtyRestocked`/`QtyDisposed` zero on receipt and final on outcome
-  (stated in the Events.cs doc comment; not re-checked in the emit sites).
+- VERIFIED 2026-12-12 at the emit sites: `CreateExchangeCommand` and
+  `ProcessRefundCommand` neither guard fully-accounted lines nor carry
+  returned lines on `ReturnExchanged` / `ReturnRefunded`, and the
+  single-outcome lifecycle blocks any later restock/dispose — the
+  stranded-quarantine gap recorded under the L6–L10 table. Also
+  verified the same day: split fulfilments vs whole-reservation
+  consume (L5) and draft-cancel emitting `OrderCancelled` with no
+  prior status (L4), both in §5.
+- VERIFIED 2026-12-12 at the emit sites: `ReturnLine.Create` never sets
+  `QtyRestocked`/`QtyDisposed` (decimal defaults, 0), and
+  `CreateReturnCommand` emits `ReturnReceived` with
+  `ReturnHelpers.ToLineItems(lines)` — zero on receipt, as contracted.
+  `MarkRestockedCommand` / `MarkDisposedCommand` both guard
+  `QtyRestocked + QtyDisposed = QtyReturned` on every line before
+  emitting, so outcome events carry final quantities. The one asymmetry
+  found is the mixed-disposition case recorded under the L6–L9 table.
+
+## 8. Supplier-return and warehouse-transfer legs (added 2026-12-13)
+
+Found by sweeping every event contract against every consumer worker:
+`Events.cs` defines 124 events (128 records minus 4 line-item records);
+22 consumer workers exist (Pricing 1, Inventory 3, Reporting 18),
+covering 21 distinct events (`ProcurementGoodsReceived` is consumed
+twice). Most of the other 103 need no leg — they are informational, or
+their consumer is deliberately deferred with the reason recorded in
+the contract header (Finance posting rules to the Phase 6 freeze, GST
+tax rules, Planning actuals rule, Exceptions detection rules, Customer
+earn rule). Two operational stock movements are NOT in that class and
+were missing from this spec:
+
+| # | Event (publisher) | Inventory effect | Payload problem |
+|---|---|---|---|
+| L11 | `ProcurementSupplierReturnCompleted` (Procurement 5004) | Stock out: `PostOutAsync(SkuId, StoreId, Qty)`, document type SUPPLIER_RETURN / document id SupplierReturnId | NO StoreId — not on the event, not on the `SupplierReturn` entity |
+| L12 | `WarehouseStockTransferDispatched` (Warehouse 5007) | Stock out of FromStoreId per line (or hold in-transit) | NO lines at all — no SkuId/Qty on the event |
+| L13 | `WarehouseStockTransferReceived` (Warehouse 5007) | Stock in to ToStoreId per received line | NO lines — short receipts (`QtyReceived < Qty`) are invisible to Inventory |
+
+L11 detail (verified at the emit site 2026-12-13):
+`CompleteSupplierReturnCommand` emits TenantId, SupplierReturnId,
+GoodsReceiptId, SkuId, Qty — the contract header (Events.cs L47–49)
+and the domain comment both say the stock movement is Inventory's,
+but Inventory has no such consumer, so completing a supplier return
+leaves physical stock overstated forever. The store is knowable at
+source: `CreateSupplierReturnCommand` already loads the GRN (which
+carries a non-null StoreId) and caps Qty at the GRN's accepted
+quantity for the SKU, so the goods being returned are exactly goods
+L-GRN posted into that store. Fix options, same principle as §4(a):
+(i) copy StoreId from the GRN onto `SupplierReturn` at create (one
+column) and onto the event — recommend; (ii) Inventory resolves the
+store from its own GRN ledger rows (DocumentType GRN, DocumentId =
+GoodsReceiptId, SkuId) — works only if the GRN leg ran, and breaks
+silently if it did not. One more guard the build needs either way:
+the create cap is per return, not cumulative — two returns of the
+full accepted quantity both pass, so L11's stock-out can exceed what
+was posted in and will fail on negative stock. Cap cumulatively in
+Procurement (sum of non-DRAFT returns against the GRN line) or let
+L11 nack; recommend the cumulative cap at source.
+
+L12/L13 detail (verified 2026-12-13): both Warehouse transfer
+commands state "moves no stock by itself — Inventory owns
+quantities", and the events carry only TransferId, TransferNumber,
+FromStoreId, ToStoreId. The lines (SkuId, Qty, QtyReceived) exist on
+`StockTransferLine` but never leave Warehouse. Today quantities move
+only if an operator separately calls Inventory's `TransferStock`
+API — a second, unlinked entry that can be skipped, duplicated, or
+typed with different quantities, and a short receipt has no
+representation at all (the shortfall is recorded in Warehouse as an
+Exceptions concern, but Inventory would still show it at the source
+or destination depending on what was typed). Fix: add lines to both
+events (`SkuId, Qty` on dispatch; `SkuId, QtyReceived` on receipt),
+then L12 posts out of FromStoreId and L13 posts in to ToStoreId —
+the gap between them is genuine in-transit stock, and a short
+receipt leaves the difference out of both stores until Exceptions
+resolves it, which is the honest state. The alternative, one
+transfer posting at receipt only, keeps stock sellable at the source
+while it is on a truck; not recommended. Once L12/L13 land, the
+manual `TransferStock` API remains for direct adjustments but is no
+longer the transfer document's quantity leg — the exit check should
+say so, or the double-entry path stays open.
+
+Not legs, checked and closed 2026-12-13: `WarehousePutawayCompleted`
+(GRN leg already posted the stock; putaway is location work) and
+`WarehousePickCompleted` (stock leaves at L5 dispatch, not at pick)
+need no Inventory consumer. `ProductionWorkOrder*` → Planning is a
+recorded deferral (Planning header, Events.cs L461–466), not a gap
+in this pass.
