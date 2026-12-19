@@ -20,7 +20,7 @@ tests via `WebApplicationFactory<Program>` with auth enforced.
 | `InventoryApiTests.cs` | Real API in memory via `WebApplicationFactory<Program>` with auth enforced: `/health` → 200, `/health/ready` → 503 without a database, anonymous → 401, read-only token → 403, invalid reservation body → 400, unknown balance → 404, full flow (seed 28 → reserve 5 → ATP 23 → allocate 3 → approve → complete → transfer 4 → balance 21/16 → cycle count 21→20 → post → balance 20/15, then the wrong-state post → 400, over-reservation → 400, and the outbox rows are checked in the database), adjustment flow (DRAFT → PENDING_APPROVAL → APPROVED → POSTED, physical 10 → 8) — 9 tests, 3 of them database-gated | Partly (see below) |
 | `InventoryDbTests.cs` | Same handlers wired to the real EF Core repositories and a real PostgreSQL database: stock receipt → ledger IN row + balance with the generated `available_qty` column reading 10; ATP through real repositories (28 − 5 − 3 − 2 = 18, both the `Available()` formula and the generated column); each of the three consumers recorded exactly once in `inbox_events` (one row, status PROCESSED, second call a no-op) — ProcurementGoodsReceived posts two GRN lines with two `InventoryStockReceived` outbox rows, ProductionReceiptPosted posts the finished goods, ProductionRawMaterialIssued decrements raw stock with no outbox event; the event tenant (not the ambient provider) stamps the consumer's rows — 6 tests, all database-gated | Yes |
 
-Total: 178 tests — 169 run with no database, 9 are database-gated.
+Total: 211 tests — 202 run with no database, 9 are database-gated.
 
 Database tests are marked `[RequiresPostgres]` and are **skipped, not failed**,
 when `INVENTORY_TEST_CONNECTION` is not set. Each test run uses a fresh tenant id

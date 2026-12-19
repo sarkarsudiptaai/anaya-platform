@@ -13,7 +13,7 @@ without a DB, Swagger 200, anonymous calls 401, 27 API paths).
 
 1. `04_procurement.sql` applied: 10 tables in `anaya_procurement`, including
    `outbox_events` and `inbox_events`.
-2. `dotnet test`: 271 unit tests pass, 12 database tests pass (not skipped).
+2. `dotnet test`: 275 unit tests pass, 12 database tests pass (not skipped).
 3. API running: `GET /health` → 200, `GET /health/ready` → 200.
 4. One PO created, approved, submitted, received (GRN posted) and invoiced
    through the API, with the 3-way match coming back MATCHED — and the
@@ -111,7 +111,7 @@ export PROCUREMENT_TEST_CONNECTION="Host=localhost;Database=anaya_procurement;Us
 dotnet test
 ```
 
-Expect: **271 unit tests pass; the 12 database tests pass** (they skip, not
+Expect: **275 unit tests pass; the 12 database tests pass** (they skip, not
 fail, if the connection string is missing — a skip here means the string was
 not picked up, so re-check the export). The database tests prove PO create →
 outbox row with the real id, duplicate PO number → Conflict, GRN post flowing
@@ -152,6 +152,51 @@ from Identity and the SKU id from the Catalog check.
 
 Try the guards once: receive 11 against the 10 ordered (expect 400, nothing
 saved), and delete the supplier (expect 409 — the PO exists).
+
+## Step 2b — Supplier return, cumulative cap, stock-out leg L11 (built 2026-12-19)
+
+`supplier_returns.store_id` is copied from the GRN at create (integration
+pass §8 L11) and carried on `ProcurementSupplierReturnCompleted` so
+Inventory posts the returned goods out of the GRN's store. On a
+procurement database created before 2026-12-19, backfill it first (fresh
+installs from `sql/04_procurement.sql` already have the column) — run
+this **before** starting the new Procurement build, or EF reads of
+legacy rows fail:
+
+```sql
+ALTER TABLE procurement.supplier_returns
+  ADD COLUMN IF NOT EXISTS store_id uuid;
+UPDATE procurement.supplier_returns sr
+   SET store_id = gr.store_id
+  FROM procurement.goods_receipts gr
+ WHERE gr.id = sr.grn_id AND sr.store_id IS NULL;
+ALTER TABLE procurement.supplier_returns
+  ALTER COLUMN store_id SET NOT NULL;
+```
+
+Also drain or discard pre-2026-12-19 `ProcurementSupplierReturnCompleted`
+outbox rows: they carry no StoreId, so Inventory's L11 leg fails and
+requeues on them (INVENTORY_EXIT_CHECK §2h).
+
+Against the posted GRN from Step 2 (10 accepted at `<store-id>`):
+
+1. `POST /api/supplier-returns`
+   `{"grnId":"<grn-id>","skuId":"<sku-id>","qty":4,"reasonCode":"DAMAGED"}`
+   Expect 201, status DRAFT, and `storeId` in the response equal to the
+   GRN's store — copied, not supplied by the caller. Copy the return `id`.
+2. `POST /api/supplier-returns/{id}/approve` → 200 APPROVED.
+   `POST /api/supplier-returns/{id}/complete` → 200 COMPLETED. The outbox
+   payload for `ProcurementSupplierReturnCompleted` must carry `storeId`,
+   `skuId` and `qty` 4; with Inventory + RabbitMQ up, Store stock drops
+   by 4 (INVENTORY_EXIT_CHECK §2h step 1).
+3. **Cumulative cap.** Create a second return of 7 against the same GRN:
+   expect **400** — 4 already committed (approved/completed) + 7 exceeds
+   the 10 accepted. Create one of 6 instead → 201; approve it → 200
+   (4 + 6 = 10 exactly). Create two further drafts of 10 each against a
+   fresh GRN: both creates succeed (DRAFTs do not count — there is no
+   draft cancel/delete, so an abandoned draft must not block a correct
+   return), the first approve succeeds, the second approve must return
+   **400**. That is the cap biting at the committing transition.
 
 ## Step 3 — Verify in the database (the proof)
 

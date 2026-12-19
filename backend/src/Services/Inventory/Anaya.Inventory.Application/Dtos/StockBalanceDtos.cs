@@ -2,6 +2,12 @@ using Anaya.Inventory.Domain;
 
 namespace Anaya.Inventory.Application;
 
+/// <summary>
+/// Direct manual transfer between stores. NOT the quantity leg of a
+/// Warehouse stock-transfer document — that movement posts from the
+/// dispatch/receipt events (integration pass §8 L12/L13); using this for a
+/// transfer document too would double-post.
+/// </summary>
 public sealed record TransferStockRequest(Guid FromStoreId, Guid ToStoreId, Guid SkuId,
     decimal Qty, Guid? BatchId, string? IdempotencyKey);
 

@@ -18,10 +18,15 @@ namespace Anaya.Returns.Application.Commands.Returns;
 /// IdempotencyKey are both unique — a duplicate returns 409, and a repeated
 /// idempotency key returns the original return instead of creating a second
 /// one. SourceId is a cross-service reference (pos.sales or orders.orders)
-/// and is not validated against the other service's database. Emits
-/// <c>ReturnReceived</c> with the lines, so Inventory can quarantine the
-/// returned quantities and POS can mark the original sale RETURNED (a later
-/// integration step — the sale is returned whatever the outcome).
+/// and is not validated against the other service's database. The receiving
+/// store is required (integration pass §7.2 option (a), adopted 2026-12-19):
+/// a missing or empty StoreId is refused, because the goods are physically
+/// in exactly one store and Inventory posts them back in and quarantines
+/// them there. Each line's ReturnedValue snapshot (from the source
+/// sale/order) is stored at receipt and caps later refunds (D-A9). Emits
+/// <c>ReturnReceived</c> with the lines, so Inventory can post the goods in
+/// and quarantine them (L6) and POS can mark the original sale RETURNED (a
+/// later integration step — the sale is returned whatever the outcome).
 /// </summary>
 public sealed record CreateReturnCommand(CreateReturnRequest Request)
     : ICommand<ReturnResponse>;
@@ -36,7 +41,7 @@ public sealed class CreateReturnCommandValidator : AbstractValidator<CreateRetur
             .WithMessage("SourceType must be POS_SALE or ORDER.");
         RuleFor(x => x.Request.SourceId).NotEmpty();
         RuleFor(x => x.Request.StoreId).NotEmpty()
-            .When(x => x.Request.StoreId.HasValue);
+            .WithMessage("StoreId is required: a return is received into exactly one store.");
         RuleFor(x => x.Request.CustomerId).NotEmpty()
             .When(x => x.Request.CustomerId.HasValue);
         RuleFor(x => x.Request.ReasonCode).NotEmpty().MaximumLength(64);
@@ -51,6 +56,7 @@ public sealed class CreateReturnCommandValidator : AbstractValidator<CreateRetur
             line.RuleFor(l => l.Condition).Must(c => c is Domain.ReturnLine.Good
                     or Domain.ReturnLine.Damaged or Domain.ReturnLine.Expired)
                 .WithMessage("Condition must be GOOD, DAMAGED or EXPIRED.");
+            line.RuleFor(l => l.ReturnedValue).GreaterThanOrEqualTo(0);
         });
     }
 }
@@ -106,7 +112,7 @@ public sealed class CreateReturnCommandHandler
         foreach (var line in request.Lines)
         {
             var createdLine = Domain.ReturnLine.Create(ret.Id, line.SkuId,
-                line.QtyReturned, line.Condition);
+                line.QtyReturned, line.Condition, line.ReturnedValue);
             if (createdLine.IsFailure)
             {
                 return Result<ReturnResponse>.Failure(createdLine.Error!);
@@ -123,7 +129,7 @@ public sealed class CreateReturnCommandHandler
 
         await _outbox.AddAsync("Return", ret.Id, nameof(ReturnReceived),
             new ReturnReceived(_tenant.TenantId, ret.Id, ret.ReturnNumber, ret.SourceType,
-                ret.SourceId, ret.StoreId, ReturnHelpers.ToLineItems(lines),
+                ret.SourceId, ret.StoreId!.Value, ReturnHelpers.ToLineItems(lines),
                 DateTimeOffset.UtcNow), ct);
 
         try

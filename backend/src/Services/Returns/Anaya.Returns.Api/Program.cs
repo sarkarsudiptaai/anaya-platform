@@ -81,11 +81,13 @@ builder.Services.AddSwaggerGen(options =>
 
 // No event consumers in this service: Returns owns the return document and
 // publishes its own events (ReturnReceived, ReturnInspected, ReturnRestocked,
-// ReturnDisposed, ReturnRefunded, ReturnExchanged). It consumes nothing —
-// a return is always started by an operator through this API, and Inventory
-// is the one that reacts to the outcome events (posting stock back or writing
-// quarantined stock off). POS consumes ReturnReceived to mark the original
-// sale RETURNED — that consumer lives in POS, not here.
+// ReturnDisposed, ReturnRefunded, ReturnExchanged — all carrying the
+// receiving store, required at receipt since 2026-12-19, and the final
+// returned lines on every outcome). It consumes nothing — a return is
+// always started by an operator through this API, and Inventory is the one
+// that reacts (integration legs L6–L10: post in + quarantine, then
+// release/dispose, exchange replacement out). POS consumes ReturnReceived
+// to mark the original sale RETURNED — that consumer lives in POS, not here.
 builder.Services.AddHostedService<OutboxRelayWorker>();
 builder.Services.AddHealthChecks().AddDbContextCheck<ReturnsDbContext>("returns-db");
 

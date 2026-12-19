@@ -13,7 +13,8 @@ namespace Anaya.Warehouse.Application.Commands.StockTransfers;
 /// repeated IdempotencyKey returns the original transfer instead of creating
 /// a second one. No outbox event: a DRAFT transfer is internal until it is
 /// dispatched. This service owns the transfer document, NOT the stock
-/// movement — Inventory moves the quantities on its own TransferStock call.
+/// movement — Inventory moves the quantities on the dispatch/receipt
+/// events (integration pass §8 L12/L13), not on a separate manual call.
 /// </summary>
 public sealed record CreateStockTransferCommand(CreateStockTransferRequest Request)
     : ICommand<StockTransferResponse>;

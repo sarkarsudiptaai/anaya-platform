@@ -7,10 +7,14 @@ namespace Anaya.Returns.Application.Commands.Returns;
 
 /// <summary>
 /// Shared reads for the Returns handlers: loading a return's lines and
-/// inspections past the 100-row page size, and the outstanding-refund check
+/// inspections past the 100-row page size, the outstanding-refund check
 /// that keeps the single-outcome model honest (a return with a PENDING or
 /// APPROVED refund cannot take the restock, dispose or exchange outcome
-/// while the money is still in flight).
+/// while the money is still in flight), and the two guards every outcome
+/// shares since 2026-12-19 — every line fully accounted, and a receiving
+/// store present (required at receipt; a legacy store-less return cannot
+/// take an outcome, because its event could not name the store Inventory
+/// must move stock in).
 /// </summary>
 internal static class ReturnHelpers
 {
@@ -82,6 +86,27 @@ internal static class ReturnHelpers
         IRefundRepository refunds, Guid returnId, CancellationToken ct)
         => refunds.ExistsAsync(r => r.ReturnId == returnId
             && (r.Status == Refund.Pending || r.Status == Refund.Approved), ct);
+
+    /// <summary>
+    /// Every line fully accounted (restocked + disposed = returned), and at
+    /// least one line — the guard MarkRestocked has always applied, now
+    /// shared by all four outcomes so no outcome event can strand
+    /// quarantined goods (integration pass §7, option (i)).
+    /// </summary>
+    public static bool LinesFullyAccounted(IReadOnlyList<ReturnLine> lines)
+        => lines.Count > 0
+            && lines.All(l => l.QtyRestocked + l.QtyDisposed == l.QtyReturned);
+
+    /// <summary>
+    /// The receiving store for the outcome event, or null for a legacy
+    /// return created before the store was required at receipt.
+    /// </summary>
+    public static Guid? ReceivingStore(Return ret)
+        => ret.StoreId is { } storeId && storeId != Guid.Empty ? storeId : null;
+
+    /// <summary>The refund cap: the ReturnedValue snapshot stored on the lines.</summary>
+    public static decimal StoredReturnedValue(IEnumerable<ReturnLine> lines)
+        => lines.Sum(l => l.ReturnedValue);
 
     /// <summary>Maps a return's lines to the outbox line record.</summary>
     public static List<ReturnLineItem> ToLineItems(IEnumerable<ReturnLine> lines)

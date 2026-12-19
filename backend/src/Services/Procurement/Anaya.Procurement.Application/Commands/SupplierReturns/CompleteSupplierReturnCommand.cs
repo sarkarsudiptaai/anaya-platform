@@ -9,8 +9,11 @@ namespace Anaya.Procurement.Application.Commands.SupplierReturns;
 
 /// <summary>
 /// Completes an APPROVED return — the goods have left. Outbox
-/// <c>ProcurementSupplierReturnCompleted</c> carries the SKU and quantity for
-/// Inventory.
+/// <c>ProcurementSupplierReturnCompleted</c> carries the SKU, quantity and
+/// the store copied from the GRN at create (integration pass §8 L11) so
+/// Inventory posts the stock out of that store. A legacy return with no
+/// store (created before the column, not backfilled) is refused rather
+/// than emitting an empty store Inventory would have to guess at.
 /// </summary>
 public sealed record CompleteSupplierReturnCommand(Guid SupplierReturnId) : ICommand<SupplierReturnResponse>;
 
@@ -46,6 +49,14 @@ public sealed class CompleteSupplierReturnCommandHandler : IRequestHandler<Compl
             return Result<SupplierReturnResponse>.Failure(Errors.NotFound($"Supplier return {cmd.SupplierReturnId} was not found."));
         }
 
+        if (supplierReturn.StoreId == Guid.Empty)
+        {
+            return Result<SupplierReturnResponse>.Failure(Errors.Validation(
+                "This supplier return carries no StoreId (created before the store " +
+                "was copied from the GRN); backfill supplier_returns.store_id from " +
+                "the GRN before completing it."));
+        }
+
         var completed = supplierReturn.Complete();
         if (completed.IsFailure)
         {
@@ -54,7 +65,8 @@ public sealed class CompleteSupplierReturnCommandHandler : IRequestHandler<Compl
 
         await _outbox.AddAsync("SupplierReturn", supplierReturn.Id, nameof(ProcurementSupplierReturnCompleted),
             new ProcurementSupplierReturnCompleted(_tenant.TenantId, supplierReturn.Id,
-                supplierReturn.GrnId, supplierReturn.SkuId, supplierReturn.Qty, DateTimeOffset.UtcNow), ct);
+                supplierReturn.GrnId, supplierReturn.StoreId, supplierReturn.SkuId,
+                supplierReturn.Qty, DateTimeOffset.UtcNow), ct);
         await _uow.SaveChangesAsync(ct);
         return Result<SupplierReturnResponse>.Success(SupplierReturnResponse.From(supplierReturn));
     }

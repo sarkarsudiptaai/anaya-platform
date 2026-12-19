@@ -2,7 +2,13 @@ using Anaya.Returns.Domain;
 
 namespace Anaya.Returns.Application;
 
-public sealed record CreateRefundRequest(decimal Amount, string Method, decimal ReturnedValue);
+/// <summary>
+/// No ReturnedValue here any more (D-A9, 2026-12-19): the cap is the
+/// snapshot stored on the return lines at receipt, so the refund caller
+/// cannot declare the value it is capped against. A stale client still
+/// sending returnedValue is ignored by JSON binding — the stored cap wins.
+/// </summary>
+public sealed record CreateRefundRequest(decimal Amount, string Method);
 
 public sealed record RefundResponse(Guid Id, Guid ReturnId, decimal Amount, string Method,
     string Status, DateTimeOffset? ProcessedAt,

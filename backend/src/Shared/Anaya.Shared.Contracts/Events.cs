@@ -46,9 +46,11 @@ public sealed record IdentityUserRolesChanged(Guid TenantId, Guid UserId, DateTi
 /// Event contracts published by the Procurement service (port 5004).
 /// ProcurementGoodsReceived carries the accepted lines so Inventory can post
 /// stock without a follow-up read; ProcurementSupplierReturnCompleted carries
-/// the returned quantity for the same reason. Invoice events are Finance's
-/// trigger for payables: matched at match time, approved when a person
-/// authorises payment.
+/// the returned quantity and the GRN's store (copied onto the return at
+/// create, integration pass §8 L11, 2026-12-19) for the same reason — the
+/// goods leave exactly the store the GRN posted them into. Invoice events are
+/// Finance's trigger for payables: matched at match time, approved when a
+/// person authorises payment.
 /// </summary>
 public sealed record ProcurementPurchaseOrderCreated(Guid TenantId, Guid PurchaseOrderId,
     string PoNumber, Guid SupplierId, decimal TotalAmount, DateTimeOffset OccurredAt);
@@ -73,7 +75,7 @@ public sealed record ProcurementInvoiceApproved(Guid TenantId, Guid InvoiceId, s
     decimal Amount, DateTimeOffset OccurredAt);
 
 public sealed record ProcurementSupplierReturnCompleted(Guid TenantId, Guid SupplierReturnId,
-    Guid GoodsReceiptId, Guid SkuId, decimal Qty, DateTimeOffset OccurredAt);
+    Guid GoodsReceiptId, Guid StoreId, Guid SkuId, decimal Qty, DateTimeOffset OccurredAt);
 
 /// <summary>
 /// Event contracts published by the Production service (port 5005).
@@ -143,11 +145,16 @@ public sealed record InventoryQuarantineReleased(Guid TenantId, Guid SkuId, Guid
 /// Event contracts published by the Warehouse service (port 5007).
 /// Warehouse owns locations and the physical work — putaways, picks, and the
 /// transfer document — not stock quantities (Inventory owns those), so the
-/// events mark the work done, not a stock movement: a warehouse created, a
-/// putaway completed (goods are in their locations), a pick completed (goods
-/// collected, ready for dispatch), a transfer dispatched and received (the
-/// physical handover between stores). DRAFT creation of a putaway, pick or
-/// transfer emits nothing — it is internal until the work moves or completes.
+/// events mark the work done: a warehouse created, a putaway completed (goods
+/// are in their locations), a pick completed (goods collected, ready for
+/// dispatch). The transfer events are the exception that carries quantities:
+/// dispatch carries the sent lines and receipt the received lines
+/// (integration pass §8 L12/L13, 2026-12-19) so Inventory can post the stock
+/// out of the source store at dispatch and into the destination at receipt
+/// without a follow-up read — the gap between the two is genuine in-transit
+/// stock, and a short receipt leaves the difference in neither store until
+/// Exceptions resolves it. DRAFT creation of a putaway, pick or transfer
+/// emits nothing — it is internal until the work moves or completes.
 /// </summary>
 public sealed record WarehouseCreated(Guid TenantId, Guid WarehouseId, string Code,
     string Name, DateTimeOffset OccurredAt);
@@ -158,11 +165,17 @@ public sealed record WarehousePutawayCompleted(Guid TenantId, Guid PutawayId, Gu
 public sealed record WarehousePickCompleted(Guid TenantId, Guid PickId, Guid OrderId,
     Guid WarehouseId, DateTimeOffset OccurredAt);
 
+public sealed record WarehouseStockTransferDispatchedLineItem(Guid SkuId, decimal Qty);
+
 public sealed record WarehouseStockTransferDispatched(Guid TenantId, Guid TransferId,
-    string TransferNumber, Guid FromStoreId, Guid ToStoreId, DateTimeOffset OccurredAt);
+    string TransferNumber, Guid FromStoreId, Guid ToStoreId,
+    IReadOnlyList<WarehouseStockTransferDispatchedLineItem> Lines, DateTimeOffset OccurredAt);
+
+public sealed record WarehouseStockTransferReceivedLineItem(Guid SkuId, decimal QtyReceived);
 
 public sealed record WarehouseStockTransferReceived(Guid TenantId, Guid TransferId,
-    string TransferNumber, Guid FromStoreId, Guid ToStoreId, DateTimeOffset OccurredAt);
+    string TransferNumber, Guid FromStoreId, Guid ToStoreId,
+    IReadOnlyList<WarehouseStockTransferReceivedLineItem> Lines, DateTimeOffset OccurredAt);
 
 /// <summary>
 /// Event contracts published by the POS service (port 5008).
@@ -259,39 +272,56 @@ public sealed record OrderDelivered(Guid TenantId, Guid OrderId, Guid Fulfilment
 /// plus the inspected condition) so every event that carries lines is a
 /// complete statement of what happened to the goods: ReturnReceived carries
 /// the quantities as received (restocked/disposed zero) so Inventory can
-/// quarantine them; ReturnRestocked and ReturnDisposed carry the final
-/// quantities, so Inventory can post the stock back or write the quarantined
-/// stock off without a follow-up read. ReturnReceived is also the event POS
-/// consumes to mark the original sale RETURNED (a later integration step —
-/// the sale is returned whatever the outcome). ReturnRefunded is the event
-/// Finance settles against. No event on close: closing is bookkeeping, like
-/// Orders' close.
+/// post them back in and quarantine them (integration pass L6);
+/// ReturnRestocked and ReturnDisposed carry the final quantities, so
+/// Inventory can release the restocked portion and write the disposed
+/// portion off without a follow-up read (L7/L8 — a mixed 7-restocked /
+/// 3-disposed return emits only ReturnRestocked, carrying both quantities).
+/// ReturnExchanged and ReturnRefunded also carry the final returned lines
+/// (L9/L10, added 2026-12-19): exchange and refund are single outcomes, so
+/// without the lines the quarantined goods could never leave quarantine —
+/// the publishers guard every line fully accounted
+/// (restocked + disposed = returned) before emitting, exactly as
+/// MarkRestocked does, and Inventory applies the same disposition
+/// movements as L7 (L9 additionally posts the replacement out). StoreId is
+/// non-nullable on every event: the receiving store is required at receipt
+/// (the goods are physically in exactly one store; §7.2 option (a),
+/// adopted 2026-12-19), so a consumer never guesses it. ReturnReceived is
+/// also the event POS consumes to mark the original sale RETURNED and
+/// accumulate returned quantity per sale line (consumer built 2026-12-19,
+/// S-E1.8 — the sale is returned whatever the outcome; only POS_SALE
+/// sources are POS's, ORDER returns ack as a no-op there).
+/// ReturnRefunded is the event Finance settles against; its Amount is
+/// capped in Returns against the ReturnedValue snapshot stored on the
+/// return lines at receipt, not a caller-declared value. No event on
+/// close: closing is bookkeeping, like Orders' close.
 /// </summary>
 public sealed record ReturnLineItem(Guid SkuId, decimal QtyReturned, decimal QtyRestocked,
     decimal QtyDisposed, string Condition);
 
 public sealed record ReturnReceived(Guid TenantId, Guid ReturnId, string ReturnNumber,
-    string SourceType, Guid SourceId, Guid? StoreId,
+    string SourceType, Guid SourceId, Guid StoreId,
     IReadOnlyList<ReturnLineItem> Lines, DateTimeOffset OccurredAt);
 
 public sealed record ReturnInspected(Guid TenantId, Guid ReturnId, Guid InspectionId,
     Guid Inspector, string Result, DateTimeOffset OccurredAt);
 
 public sealed record ReturnRestocked(Guid TenantId, Guid ReturnId, string ReturnNumber,
-    string SourceType, Guid SourceId, Guid? StoreId,
+    string SourceType, Guid SourceId, Guid StoreId,
     IReadOnlyList<ReturnLineItem> Lines, DateTimeOffset OccurredAt);
 
 public sealed record ReturnDisposed(Guid TenantId, Guid ReturnId, string ReturnNumber,
-    string SourceType, Guid SourceId, Guid? StoreId,
+    string SourceType, Guid SourceId, Guid StoreId,
     IReadOnlyList<ReturnLineItem> Lines, DateTimeOffset OccurredAt);
 
 public sealed record ReturnRefunded(Guid TenantId, Guid ReturnId, Guid RefundId,
-    string SourceType, Guid SourceId, Guid? StoreId, decimal Amount, string Method,
-    DateTimeOffset OccurredAt);
+    string SourceType, Guid SourceId, Guid StoreId, decimal Amount, string Method,
+    IReadOnlyList<ReturnLineItem> Lines, DateTimeOffset OccurredAt);
 
 public sealed record ReturnExchanged(Guid TenantId, Guid ReturnId, Guid ExchangeId,
-    string SourceType, Guid SourceId, Guid? StoreId, Guid NewSkuId, decimal Qty,
-    decimal PriceDifference, DateTimeOffset OccurredAt);
+    string SourceType, Guid SourceId, Guid StoreId, Guid NewSkuId, decimal Qty,
+    decimal PriceDifference, IReadOnlyList<ReturnLineItem> Lines,
+    DateTimeOffset OccurredAt);
 
 /// <summary>
 /// Event contracts published by the Customer service (port 5011).

@@ -7,6 +7,14 @@ namespace Anaya.Returns.Domain;
 /// and re-assessed at inspection; the restocked/disposed quantities are
 /// written by the inspector — nothing is restocked before inspection, and a
 /// line is fully accounted when restocked + disposed equals returned.
+/// <see cref="ReturnedValue"/> is the price snapshot of the returned goods
+/// on this line, taken from the source sale/order at receipt and stored
+/// once (adopted decision D-A9, 2026-12-19): the refund cap is enforced
+/// against the sum of the lines' stored values, cumulatively across
+/// non-FAILED refunds, instead of a value the refund caller declares. It
+/// is the line total for QtyReturned (tax-inclusive as charged), never
+/// re-priced afterwards; zero means no value was recorded, and a return
+/// whose lines total zero cannot be refunded at all.
 /// </summary>
 public sealed class ReturnLine : IAuditable
 {
@@ -23,6 +31,8 @@ public sealed class ReturnLine : IAuditable
     public decimal QtyReturned { get; private set; }
     public decimal QtyRestocked { get; private set; }
     public decimal QtyDisposed { get; private set; }
+    /// <summary>Stored price snapshot for this line's returned goods (line total).</summary>
+    public decimal ReturnedValue { get; private set; }
     public string Condition { get; private set; } = Good;
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
@@ -35,17 +45,19 @@ public sealed class ReturnLine : IAuditable
     {
     }
 
-    private ReturnLine(Guid returnId, Guid skuId, decimal qtyReturned, string condition)
+    private ReturnLine(Guid returnId, Guid skuId, decimal qtyReturned, string condition,
+        decimal returnedValue)
     {
         Id = Guid.NewGuid();
         ReturnId = returnId;
         SkuId = skuId;
         QtyReturned = qtyReturned;
         Condition = condition;
+        ReturnedValue = returnedValue;
     }
 
     public static Result<ReturnLine> Create(Guid returnId, Guid skuId, decimal qtyReturned,
-        string condition)
+        string condition, decimal returnedValue = 0m)
     {
         if (returnId == Guid.Empty)
         {
@@ -69,7 +81,14 @@ public sealed class ReturnLine : IAuditable
                 "Condition must be GOOD, DAMAGED or EXPIRED."));
         }
 
-        return Result<ReturnLine>.Success(new ReturnLine(returnId, skuId, qtyReturned, condition));
+        if (returnedValue < 0)
+        {
+            return Result<ReturnLine>.Failure(Errors.Validation(
+                "ReturnedValue cannot be negative."));
+        }
+
+        return Result<ReturnLine>.Success(new ReturnLine(returnId, skuId, qtyReturned,
+            condition, returnedValue));
     }
 
     /// <summary>

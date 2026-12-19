@@ -35,8 +35,9 @@ public sealed class ValidatorTests
     private static readonly DateOnly Today = DateOnly.FromDateTime(DateTime.UtcNow);
 
     private static CreateReturnRequest ValidCreateRequest(string number = "RET-1001") =>
-        new(number, Return.SourcePosSale, Guid.NewGuid(), null, null, "DAMAGED", Today,
-            "key-1", new[] { new AddReturnLineRequest(Guid.NewGuid(), 1m, ReturnLine.Good) });
+        new(number, Return.SourcePosSale, Guid.NewGuid(), Guid.NewGuid(), null, "DAMAGED",
+            Today, "key-1",
+            new[] { new AddReturnLineRequest(Guid.NewGuid(), 1m, ReturnLine.Good, 330m) });
 
     // ------------------------------------------------------------------
     // Return commands.
@@ -58,6 +59,9 @@ public sealed class ValidatorTests
             { SourceId = Guid.Empty }), "Request.SourceId");
         Invalid(validator, new CreateReturnCommand(ValidCreateRequest() with
             { StoreId = Guid.Empty }), "Request.StoreId");
+        // Required at receipt since 2026-12-19: missing store is refused too.
+        Invalid(validator, new CreateReturnCommand(ValidCreateRequest() with
+            { StoreId = null }), "Request.StoreId");
         Invalid(validator, new CreateReturnCommand(ValidCreateRequest() with
             { CustomerId = Guid.Empty }), "Request.CustomerId");
         Invalid(validator, new CreateReturnCommand(ValidCreateRequest() with
@@ -73,17 +77,25 @@ public sealed class ValidatorTests
         Invalid(validator, new CreateReturnCommand(ValidCreateRequest() with
             { Lines = Array.Empty<AddReturnLineRequest>() }), "Request.Lines");
         Invalid(validator, new CreateReturnCommand(new CreateReturnRequest(
-            "RET-1001", Return.SourcePosSale, Guid.NewGuid(), null, null, "DAMAGED", Today,
+            "RET-1001", Return.SourcePosSale, Guid.NewGuid(), Guid.NewGuid(), null,
+            "DAMAGED", Today,
             "key-1", new[] { new AddReturnLineRequest(Guid.Empty, 1m, ReturnLine.Good) })),
             "Request.Lines[0].SkuId");
         Invalid(validator, new CreateReturnCommand(new CreateReturnRequest(
-            "RET-1001", Return.SourcePosSale, Guid.NewGuid(), null, null, "DAMAGED", Today,
+            "RET-1001", Return.SourcePosSale, Guid.NewGuid(), Guid.NewGuid(), null,
+            "DAMAGED", Today,
             "key-1", new[] { new AddReturnLineRequest(Guid.NewGuid(), 0m, ReturnLine.Good) })),
             "Request.Lines[0].QtyReturned");
         Invalid(validator, new CreateReturnCommand(new CreateReturnRequest(
-            "RET-1001", Return.SourcePosSale, Guid.NewGuid(), null, null, "DAMAGED", Today,
+            "RET-1001", Return.SourcePosSale, Guid.NewGuid(), Guid.NewGuid(), null,
+            "DAMAGED", Today,
             "key-1", new[] { new AddReturnLineRequest(Guid.NewGuid(), 1m, "USED") })),
             "Request.Lines[0].Condition");
+        Invalid(validator, new CreateReturnCommand(new CreateReturnRequest(
+            "RET-1001", Return.SourcePosSale, Guid.NewGuid(), Guid.NewGuid(), null,
+            "DAMAGED", Today,
+            "key-1", new[] { new AddReturnLineRequest(Guid.NewGuid(), 1m, ReturnLine.Good, -1m) })),
+            "Request.Lines[0].ReturnedValue");
     }
 
     [Fact]
@@ -105,6 +117,9 @@ public sealed class ValidatorTests
         Invalid(validator, new AddReturnLineCommand(Guid.NewGuid(),
             new AddReturnLineRequest(Guid.NewGuid(), 1m, "USED")),
             "Request.Condition");
+        Invalid(validator, new AddReturnLineCommand(Guid.NewGuid(),
+            new AddReturnLineRequest(Guid.NewGuid(), 1m, ReturnLine.Good, -1m)),
+            "Request.ReturnedValue");
     }
 
     [Fact]
@@ -214,23 +229,20 @@ public sealed class ValidatorTests
     {
         var validator = new CreateRefundCommandValidator();
         Valid(validator, new CreateRefundCommand(Guid.NewGuid(),
-            new CreateRefundRequest(100m, Refund.Cash, 330m)));
+            new CreateRefundRequest(100m, Refund.Cash)));
 
         Invalid(validator, new CreateRefundCommand(Guid.Empty,
-            new CreateRefundRequest(100m, Refund.Cash, 330m)),
+            new CreateRefundRequest(100m, Refund.Cash)),
             "ReturnId");
         Invalid(validator, new CreateRefundCommand(Guid.NewGuid(),
-            new CreateRefundRequest(0m, Refund.Cash, 330m)),
+            new CreateRefundRequest(0m, Refund.Cash)),
             "Request.Amount");
         Invalid(validator, new CreateRefundCommand(Guid.NewGuid(),
-            new CreateRefundRequest(100m, "CHEQUE", 330m)),
+            new CreateRefundRequest(100m, "CHEQUE")),
             "Request.Method");
-        Invalid(validator, new CreateRefundCommand(Guid.NewGuid(),
-            new CreateRefundRequest(100m, Refund.Cash, 0m)),
-            "Request.ReturnedValue");
-        Invalid(validator, new CreateRefundCommand(Guid.NewGuid(),
-            new CreateRefundRequest(331m, Refund.Cash, 330m)),
-            "Request.Amount");
+        // No caller-declared ReturnedValue any more (D-A9): the cap is the
+        // snapshot stored on the return lines, enforced in the handler, so
+        // the amount's ceiling is not a validator concern.
     }
 
     [Fact]

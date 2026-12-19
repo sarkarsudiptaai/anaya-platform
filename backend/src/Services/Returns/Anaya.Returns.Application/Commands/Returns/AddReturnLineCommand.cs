@@ -26,6 +26,7 @@ public sealed class AddReturnLineCommandValidator : AbstractValidator<AddReturnL
         RuleFor(x => x.Request.Condition).Must(c => c is Domain.ReturnLine.Good
                 or Domain.ReturnLine.Damaged or Domain.ReturnLine.Expired)
             .WithMessage("Condition must be GOOD, DAMAGED or EXPIRED.");
+        RuleFor(x => x.Request.ReturnedValue).GreaterThanOrEqualTo(0);
     }
 }
 
@@ -60,7 +61,7 @@ public sealed class AddReturnLineCommandHandler
         }
 
         var created = Domain.ReturnLine.Create(cmd.ReturnId, cmd.Request.SkuId,
-            cmd.Request.QtyReturned, cmd.Request.Condition);
+            cmd.Request.QtyReturned, cmd.Request.Condition, cmd.Request.ReturnedValue);
         if (created.IsFailure)
         {
             return Result<ReturnLineResponse>.Failure(created.Error!);

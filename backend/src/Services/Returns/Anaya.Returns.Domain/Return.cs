@@ -41,7 +41,11 @@ public sealed class Return : IAuditable
     public string SourceType { get; private set; } = string.Empty;
     /// <summary>References pos.sales or orders.orders; no FK across services.</summary>
     public Guid SourceId { get; private set; }
-    /// <summary>References identity.stores; no FK across services.</summary>
+    /// <summary>
+    /// The receiving store (references identity.stores; no FK across
+    /// services). Required at receipt since 2026-12-19; nullable only so
+    /// pre-rule rows still load.
+    /// </summary>
     public Guid? StoreId { get; private set; }
     /// <summary>References customer.customers; no FK across services.</summary>
     public Guid? CustomerId { get; private set; }
@@ -95,10 +99,10 @@ public sealed class Return : IAuditable
             return Result<Return>.Failure(Errors.Validation("SourceId is required."));
         }
 
-        if (storeId.HasValue && storeId.Value == Guid.Empty)
+        if (!storeId.HasValue || storeId.Value == Guid.Empty)
         {
             return Result<Return>.Failure(Errors.Validation(
-                "StoreId must not be empty when given."));
+                "StoreId is required: a return is received into exactly one store."));
         }
 
         if (customerId.HasValue && customerId.Value == Guid.Empty)

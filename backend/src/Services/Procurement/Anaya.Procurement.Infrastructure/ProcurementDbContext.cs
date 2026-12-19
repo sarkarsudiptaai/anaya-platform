@@ -261,6 +261,10 @@ public sealed class ProcurementDbContext : DbContext, IProcurementDbContext, IUn
     {
         ConfigureAuditable(e, "supplier_returns", tb => tb.HasCheckConstraint("CK_SupplierReturns_Status", "status IN ('DRAFT', 'APPROVED', 'COMPLETED')"));
         e.Property(x => x.GrnId).HasColumnName("grn_id");
+        // Copied from the GRN at create (integration pass §8 L11): the store
+        // the returned goods leave. Existing databases need the backfill
+        // ALTER in PROCUREMENT_EXIT_CHECK before this code runs.
+        e.Property(x => x.StoreId).HasColumnName("store_id");
         e.Property(x => x.SkuId).HasColumnName("sku_id");
         e.Property(x => x.Qty).HasColumnName("qty").HasColumnType("numeric(18,4)");
         e.Property(x => x.ReasonCode).HasColumnName("reason_code");

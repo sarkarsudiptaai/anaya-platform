@@ -19,7 +19,7 @@ auth enforced.
 | `ProcurementApiTests.cs` | Real API in memory via `WebApplicationFactory<Program>` with auth enforced: `/health` → 200, `/health/ready` → 503 without a database, anonymous → 401, read-only token → 403, full exit-check flow (supplier → PO → approve → submit → GRN → QC → post → invoice → match, then the database outbox rows are checked for the PO/GRN ids), mismatch → 201 with MISMATCH, approve in the wrong state → 400, guarded supplier delete in use → 409, unused delete → 204 — 13 tests, 8 of them database-gated | Partly (see below) |
 | `ProcurementDbTests.cs` | Same handlers wired to the real EF Core repositories and a real PostgreSQL database: PO create → outbox row with the real id, duplicate PO number → Conflict, GRN post flows quantities into the PO line (order → RECEIVED), invoice three-way match → MATCHED with variance 0 — 4 tests, all database-gated | Yes |
 
-Total: 283 tests — 271 run with no database, 12 are database-gated.
+Total: 287 tests — 275 run with no database, 12 are database-gated.
 
 Database tests are marked `[RequiresPostgres]` and are **skipped, not failed**,
 when `PROCUREMENT_TEST_CONNECTION` is not set. Each test run uses a fresh tenant id

@@ -308,6 +308,52 @@ public sealed class DomainTests
     }
 
     [Fact]
+    public void Sale_MarkReturned_Completed_Succeeds_AndStaysReturned()
+    {
+        var sale = Sale.Create("INV-1", StoreId, TillId, Guid.NewGuid(), null, false, "key-1").Value!;
+        sale.Complete();
+
+        sale.MarkReturned().IsSuccess.Should().BeTrue();
+        sale.Status.Should().Be(Sale.Returned);
+
+        // A second partial return against the same bill stays RETURNED.
+        sale.MarkReturned().IsSuccess.Should().BeTrue();
+        sale.Status.Should().Be(Sale.Returned);
+    }
+
+    [Fact]
+    public void Sale_MarkReturned_DraftAndVoided_Fail()
+    {
+        var draft = Sale.Create("INV-1", StoreId, TillId, Guid.NewGuid(), null, false, "key-1").Value!;
+        draft.MarkReturned().IsFailure.Should().BeTrue();
+        draft.Status.Should().Be(Sale.Draft);
+
+        var voided = Sale.Create("INV-2", StoreId, TillId, Guid.NewGuid(), null, false, "key-2").Value!;
+        voided.Complete();
+        voided.Void();
+        voided.MarkReturned().IsFailure.Should().BeTrue();
+        voided.Status.Should().Be(Sale.Voided);
+    }
+
+    [Fact]
+    public void SaleLine_RecordReturn_AccumulatesUpToSoldQty_ThenFails()
+    {
+        var line = SaleLine.Create(Guid.NewGuid(), Guid.NewGuid(), 10m, 100m, 0m, 0m, null).Value!;
+
+        line.RecordReturn(4m).IsSuccess.Should().BeTrue();
+        line.QtyReturned.Should().Be(4m);
+        line.RemainingToReturn.Should().Be(6m);
+
+        line.RecordReturn(7m).IsFailure.Should().BeTrue();
+        line.QtyReturned.Should().Be(4m);
+
+        line.RecordReturn(6m).IsSuccess.Should().BeTrue();
+        line.RemainingToReturn.Should().Be(0m);
+        line.RecordReturn(1m).IsFailure.Should().BeTrue();
+        line.RecordReturn(0m).IsFailure.Should().BeTrue();
+    }
+
+    [Fact]
     public void Sale_MarkSynced_Offline_Succeeds_AndSecondMark_Fails()
     {
         var sale = Sale.Create("INV-1", StoreId, TillId, Guid.NewGuid(), null, true, "key-1").Value!;

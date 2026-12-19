@@ -1012,7 +1012,8 @@ public sealed class HandlerTests
 
         var refunded = await world.ReturnsHandler().HandleAsync(
             new ReturnRefunded(world.TenantId, returnId, Guid.NewGuid(), "POS_SALE",
-                Guid.NewGuid(), storeId, 100m, "UPI", Day),
+                Guid.NewGuid(), storeId, 100m, "UPI",
+                new[] { new ReturnLineItem(skuA, 2m, 2m, 0m, "GOOD") }, Day),
             CancellationToken.None);
         refunded.IsSuccess.Should().BeTrue();
         var k33 = world.KpiValues.Items.Single(v => v.KpiId == "K33");

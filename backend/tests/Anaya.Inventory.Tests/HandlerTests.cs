@@ -15,6 +15,7 @@ using Anaya.Inventory.Application.Queries.Batches;
 using Anaya.Inventory.Application.Queries.CycleCounts;
 using Anaya.Inventory.Application.Queries.Ledger;
 using Anaya.Inventory.Application.Queries.ReasonCodes;
+using Anaya.Inventory.Application.Queries.Reconciliation;
 using Anaya.Inventory.Application.Queries.Reservations;
 using Anaya.Inventory.Application.Repositories;
 using Anaya.Inventory.Application.Services;
@@ -48,17 +49,21 @@ namespace Anaya.Inventory.Tests;
 ///     CompleteCycleCount, PostCycleCount; CreateReasonCode,
 ///     UpdateReasonCode, DeleteReasonCode; TransferStock, QuarantineStock,
 ///     ReleaseQuarantine, DisposeQuarantinedStock.
-///   Queries (18): GetBatchById, ListBatches; GetLedgerEntryById,
+///   Queries (19, incl. ReconcileStock leg reconciliation S-E1.9): GetBatchById, ListBatches; GetLedgerEntryById,
 ///     ListLedgerEntries; GetStockBalance, GetAvailableToPromise,
 ///     ListStockBalances; GetReservationById, ListReservations;
 ///     GetAllocationById, ListAllocations; GetAdjustmentById,
 ///     ListAdjustments; GetCycleCountById, ListCycleCounts,
 ///     ListCycleCountLines; GetReasonCodeById, ListReasonCodes.
-///   Consumers (3): ProcurementGoodsReceived, ProductionReceiptPosted,
-///     ProductionRawMaterialIssued — idempotent via IInboxStore; tenant and
-///     store both come from the event (Production puts the work order's
-///     store on its events — store_id on work_orders, added 2026-12-04,
-///     which closed the store gap the D+A agent had flagged).
+///   Consumers (16): ProcurementGoodsReceived, ProductionReceiptPosted,
+///     ProductionRawMaterialIssued, plus integration-pass legs L1–L13
+///     (POS sale/void, order confirm/cancel/dispatch, returns
+///     received/restocked/disposed/exchanged/refunded, supplier-return
+///     completed, warehouse transfer dispatched/received) — idempotent via
+///     IInboxStore; tenant and store both come from the event (Production
+///     puts the work order's store on its events — store_id on
+///     work_orders, added 2026-12-04, which closed the store gap the D+A
+///     agent had flagged; L4/L5 recover the store from the reservation).
 ///   Outbox events (8, Shared.Contracts): InventoryStockReceived (per GRN
 ///     line / production receipt, aggregate "InventoryLedger"),
 ///     InventoryStockAdjusted (adjustment post + cycle-count post,
@@ -565,7 +570,8 @@ public sealed class HandlerTests
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("validation");
-        world.Db.Ledger.Should().BeEmpty();
+        // No transfer rows (the seed stock's SEED row is already in the ledger).
+        world.Db.Ledger.Should().NotContain(l => l.DocumentType == "TRANSFER");
         world.Outbox.Written.Should().BeEmpty();
         world.Balance(skuId, fromStore).PhysicalQty.Should().Be(10m);
     }
@@ -589,7 +595,9 @@ public sealed class HandlerTests
         replay.Value!.OutLedgerId.Should().Be(first.Value!.OutLedgerId);
         replay.Value.InLedgerId.Should().Be(first.Value!.InLedgerId);
 
-        world.Db.Ledger.Should().HaveCount(2);
+        // Exactly the two transfer rows — the replay moved nothing again
+        // (the seed stock's SEED row is the third ledger row).
+        world.Db.Ledger.Count(l => l.DocumentType == "TRANSFER").Should().Be(2);
         world.Balance(skuId, fromStore).PhysicalQty.Should().Be(6m);
         world.Balance(skuId, toStore).PhysicalQty.Should().Be(4m);
         world.Outbox.Written.Should().ContainSingle();
@@ -1735,6 +1743,706 @@ public sealed class HandlerTests
     }
 
     // ------------------------------------------------------------------
+    // Integration pass L6–L10 returns consumers (2026-12-19).
+    // ------------------------------------------------------------------
+
+    private static ReturnReceived ReceivedEvent(Guid tenantId, Guid returnId, Guid storeId,
+        params ReturnLineItem[] lines) =>
+        new(tenantId, returnId, "RET-1", "POS_SALE", Guid.NewGuid(), storeId, lines,
+            DateTimeOffset.UtcNow);
+
+    [Fact]
+    public async Task L6_ReturnReceived_SoldThroughSku_PostsInThenQuarantines_AvailableUnchanged()
+    {
+        // The §7.1 trap: the SKU sold through (available 0), so quarantine
+        // alone would fail. L6 posts the goods back in first, then holds
+        // exactly those goods.
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m, tenantId: world.TenantId);
+        await world.PosSaleCompletedHandler().HandleAsync(new PosSaleCompleted(
+            world.TenantId, Guid.NewGuid(), "INV-1", storeId, Guid.NewGuid(),
+            Guid.NewGuid(), 300m, new[] { new PosSaleLineItem(skuId, 10m, null) },
+            DateTimeOffset.UtcNow));
+        world.Balance(skuId, storeId, world.TenantId).Available().Should().Be(0m);
+        world.Outbox.Written.Clear();
+        var returnId = Guid.NewGuid();
+        var evt = ReceivedEvent(world.TenantId, returnId, storeId,
+            new ReturnLineItem(skuId, 10m, 0m, 0m, "GOOD"));
+
+        var result = await world.ReturnReceivedHandler().HandleAsync(evt);
+        var redelivery = await world.ReturnReceivedHandler().HandleAsync(evt);
+
+        result.IsSuccess.Should().BeTrue();
+        redelivery.IsSuccess.Should().BeTrue();
+        var balance = world.Balance(skuId, storeId, world.TenantId);
+        balance.PhysicalQty.Should().Be(10m);
+        balance.QuarantinedQty.Should().Be(10m);
+        balance.Available().Should().Be(0m); // unchanged by the receipt
+        var row = world.Db.Ledger.Should().ContainSingle(
+            l => l.MovementType == InventoryLedger.In && l.DocumentType == "RETURN").Subject;
+        row.DocumentId.Should().Be(returnId);
+        row.DocumentNumber.Should().Be("RET-1");
+        row.Qty.Should().Be(10m);
+        row.TenantId.Should().Be(world.TenantId);
+        var quarantined = world.Outbox.Written.Should().ContainSingle(
+            w => w.EventType == nameof(InventoryStockQuarantined)).Subject;
+        ((InventoryStockQuarantined)quarantined.Payload).Qty.Should().Be(10m);
+    }
+
+    [Fact]
+    public async Task L6_ReturnReceived_NeverStockedSku_CreatesBalance_AggregatesDuplicates()
+    {
+        var world = new World();
+        var skuId = Guid.NewGuid();
+        var storeId = Guid.NewGuid();
+        var evt = ReceivedEvent(world.TenantId, Guid.NewGuid(), storeId,
+            new ReturnLineItem(skuId, 4m, 0m, 0m, "GOOD"),
+            new ReturnLineItem(skuId, 6m, 0m, 0m, "DAMAGED"));
+
+        var result = await world.ReturnReceivedHandler().HandleAsync(evt);
+
+        result.IsSuccess.Should().BeTrue();
+        var balance = world.Balance(skuId, storeId, world.TenantId);
+        balance.PhysicalQty.Should().Be(10m);
+        balance.QuarantinedQty.Should().Be(10m);
+        balance.Available().Should().Be(0m);
+        world.Db.Ledger.Should().ContainSingle(l => l.DocumentType == "RETURN")
+            .Which.Qty.Should().Be(10m);
+    }
+
+    [Fact]
+    public async Task L6_ReturnReceived_EmptyStore_Fails_NothingPosted()
+    {
+        var world = new World();
+        var evt = ReceivedEvent(world.TenantId, Guid.NewGuid(), Guid.Empty,
+            new ReturnLineItem(Guid.NewGuid(), 1m, 0m, 0m, "GOOD"));
+
+        var result = await world.ReturnReceivedHandler().HandleAsync(evt);
+
+        result.IsFailure.Should().BeTrue();
+        world.Db.Balances.Should().BeEmpty();
+        world.Db.Ledger.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task L7_ReturnRestocked_Mixed7Restock3Dispose_OneTransaction_RedeliveryNoOp()
+    {
+        var world = new World();
+        var skuId = Guid.NewGuid();
+        var storeId = Guid.NewGuid();
+        var returnId = Guid.NewGuid();
+        await world.ReturnReceivedHandler().HandleAsync(
+            ReceivedEvent(world.TenantId, returnId, storeId,
+                new ReturnLineItem(skuId, 10m, 0m, 0m, "DAMAGED")));
+        world.Outbox.Written.Clear();
+        var evt = new ReturnRestocked(world.TenantId, returnId, "RET-1", "POS_SALE",
+            Guid.NewGuid(), storeId,
+            new[] { new ReturnLineItem(skuId, 10m, 7m, 3m, "DAMAGED") },
+            DateTimeOffset.UtcNow);
+
+        var result = await world.ReturnRestockedHandler().HandleAsync(evt);
+        var redelivery = await world.ReturnRestockedHandler().HandleAsync(evt);
+
+        result.IsSuccess.Should().BeTrue();
+        redelivery.IsSuccess.Should().BeTrue();
+        var balance = world.Balance(skuId, storeId, world.TenantId);
+        balance.PhysicalQty.Should().Be(7m); // 10 in, 3 written off
+        balance.QuarantinedQty.Should().Be(0m);
+        balance.Available().Should().Be(7m);
+        // Exactly one OUT row, for the disposed portion only — the release
+        // writes no ledger row and the disposal must not double-post.
+        var outRow = world.Db.Ledger.Should().ContainSingle(
+            l => l.MovementType == InventoryLedger.Out).Subject;
+        outRow.DocumentType.Should().Be("QUARANTINE_DISPOSAL");
+        outRow.DocumentId.Should().Be(returnId);
+        outRow.Qty.Should().Be(3m);
+        var released = world.Outbox.Written
+            .Where(w => w.EventType == nameof(InventoryQuarantineReleased))
+            .Select(w => ((InventoryQuarantineReleased)w.Payload).Qty).ToList();
+        released.Should().Equal(7m, 3m);
+    }
+
+    [Fact]
+    public async Task L7_ReturnRestocked_MoreThanQuarantined_Fails_NothingMoved()
+    {
+        // L6 has not landed for the full quantity: fail and nack, never skip.
+        var world = new World();
+        var skuId = Guid.NewGuid();
+        var storeId = Guid.NewGuid();
+        await world.ReturnReceivedHandler().HandleAsync(
+            ReceivedEvent(world.TenantId, Guid.NewGuid(), storeId,
+                new ReturnLineItem(skuId, 4m, 0m, 0m, "GOOD")));
+
+        var result = await world.ReturnRestockedHandler().HandleAsync(
+            new ReturnRestocked(world.TenantId, Guid.NewGuid(), "RET-2", "POS_SALE",
+                Guid.NewGuid(), storeId,
+                new[] { new ReturnLineItem(skuId, 10m, 7m, 3m, "GOOD") },
+                DateTimeOffset.UtcNow));
+
+        result.IsFailure.Should().BeTrue();
+        var balance = world.Balance(skuId, storeId, world.TenantId);
+        balance.PhysicalQty.Should().Be(4m);
+        balance.QuarantinedQty.Should().Be(4m);
+        world.Db.Ledger.Should().NotContain(l => l.MovementType == InventoryLedger.Out);
+    }
+
+    [Fact]
+    public async Task L8_ReturnDisposed_WritesOffQuarantined_OneOutRow_RedeliveryNoOp()
+    {
+        var world = new World();
+        var skuId = Guid.NewGuid();
+        var storeId = Guid.NewGuid();
+        var returnId = Guid.NewGuid();
+        await world.ReturnReceivedHandler().HandleAsync(
+            ReceivedEvent(world.TenantId, returnId, storeId,
+                new ReturnLineItem(skuId, 5m, 0m, 0m, "EXPIRED")));
+        var evt = new ReturnDisposed(world.TenantId, returnId, "RET-1", "POS_SALE",
+            Guid.NewGuid(), storeId,
+            new[] { new ReturnLineItem(skuId, 5m, 0m, 5m, "EXPIRED") },
+            DateTimeOffset.UtcNow);
+
+        var result = await world.ReturnDisposedHandler().HandleAsync(evt);
+        var redelivery = await world.ReturnDisposedHandler().HandleAsync(evt);
+
+        result.IsSuccess.Should().BeTrue();
+        redelivery.IsSuccess.Should().BeTrue();
+        var balance = world.Balance(skuId, storeId, world.TenantId);
+        balance.PhysicalQty.Should().Be(0m);
+        balance.QuarantinedQty.Should().Be(0m);
+        balance.Available().Should().Be(0m);
+        var outRow = world.Db.Ledger.Should().ContainSingle(
+            l => l.MovementType == InventoryLedger.Out).Subject;
+        outRow.DocumentType.Should().Be("QUARANTINE_DISPOSAL");
+        outRow.DocumentId.Should().Be(returnId);
+        outRow.Qty.Should().Be(5m);
+    }
+
+    [Fact]
+    public async Task L9_ReturnExchanged_DispositionsReturned_AndPostsReplacementOut()
+    {
+        var world = new World();
+        var returnedSku = Guid.NewGuid();
+        var storeId = Guid.NewGuid();
+        var (replacementSku, _) = world.SeedStock(5m, storeId: storeId,
+            tenantId: world.TenantId);
+        var returnId = Guid.NewGuid();
+        await world.ReturnReceivedHandler().HandleAsync(
+            ReceivedEvent(world.TenantId, returnId, storeId,
+                new ReturnLineItem(returnedSku, 10m, 0m, 0m, "DAMAGED")));
+        var evt = new ReturnExchanged(world.TenantId, returnId, Guid.NewGuid(),
+            "POS_SALE", Guid.NewGuid(), storeId, replacementSku, 1m, 50m,
+            new[] { new ReturnLineItem(returnedSku, 10m, 7m, 3m, "DAMAGED") },
+            DateTimeOffset.UtcNow);
+
+        var result = await world.ReturnExchangedHandler().HandleAsync(evt);
+        var redelivery = await world.ReturnExchangedHandler().HandleAsync(evt);
+
+        result.IsSuccess.Should().BeTrue();
+        redelivery.IsSuccess.Should().BeTrue();
+        var returned = world.Balance(returnedSku, storeId, world.TenantId);
+        returned.PhysicalQty.Should().Be(7m);
+        returned.QuarantinedQty.Should().Be(0m); // no stranded quarantine
+        returned.Available().Should().Be(7m);
+        world.Balance(replacementSku, storeId, world.TenantId).PhysicalQty.Should().Be(4m);
+        var exchangeRow = world.Db.Ledger.Should().ContainSingle(
+            l => l.DocumentType == "EXCHANGE").Subject;
+        exchangeRow.DocumentId.Should().Be(returnId);
+        exchangeRow.SkuId.Should().Be(replacementSku);
+        exchangeRow.Qty.Should().Be(1m);
+        world.Db.Ledger.Should().ContainSingle(
+            l => l.DocumentType == "QUARANTINE_DISPOSAL" && l.Qty == 3m);
+    }
+
+    [Fact]
+    public async Task L9_ReturnExchanged_SameSkuReplacement_UsesRestockedUnit()
+    {
+        // No other stock: the replacement is the restocked unit itself, so
+        // availability must be judged after the disposition release.
+        var world = new World();
+        var skuId = Guid.NewGuid();
+        var storeId = Guid.NewGuid();
+        var returnId = Guid.NewGuid();
+        await world.ReturnReceivedHandler().HandleAsync(
+            ReceivedEvent(world.TenantId, returnId, storeId,
+                new ReturnLineItem(skuId, 1m, 0m, 0m, "GOOD")));
+
+        var result = await world.ReturnExchangedHandler().HandleAsync(
+            new ReturnExchanged(world.TenantId, returnId, Guid.NewGuid(), "POS_SALE",
+                Guid.NewGuid(), storeId, skuId, 1m, 0m,
+                new[] { new ReturnLineItem(skuId, 1m, 1m, 0m, "GOOD") },
+                DateTimeOffset.UtcNow));
+
+        result.IsSuccess.Should().BeTrue();
+        var balance = world.Balance(skuId, storeId, world.TenantId);
+        balance.PhysicalQty.Should().Be(0m);
+        balance.QuarantinedQty.Should().Be(0m);
+        balance.Available().Should().Be(0m);
+    }
+
+    [Fact]
+    public async Task L9_ReturnExchanged_ReplacementUnavailable_Fails_NothingMoved()
+    {
+        var world = new World();
+        var returnedSku = Guid.NewGuid();
+        var storeId = Guid.NewGuid();
+        var returnId = Guid.NewGuid();
+        await world.ReturnReceivedHandler().HandleAsync(
+            ReceivedEvent(world.TenantId, returnId, storeId,
+                new ReturnLineItem(returnedSku, 2m, 0m, 0m, "GOOD")));
+
+        var result = await world.ReturnExchangedHandler().HandleAsync(
+            new ReturnExchanged(world.TenantId, returnId, Guid.NewGuid(), "POS_SALE",
+                Guid.NewGuid(), storeId, Guid.NewGuid(), 1m, 0m,
+                new[] { new ReturnLineItem(returnedSku, 2m, 2m, 0m, "GOOD") },
+                DateTimeOffset.UtcNow));
+
+        result.IsFailure.Should().BeTrue();
+        var balance = world.Balance(returnedSku, storeId, world.TenantId);
+        balance.PhysicalQty.Should().Be(2m);
+        balance.QuarantinedQty.Should().Be(2m); // disposition not half-applied
+        world.Db.Ledger.Should().NotContain(l => l.MovementType == InventoryLedger.Out);
+    }
+
+    [Fact]
+    public async Task L10_ReturnRefunded_DispositionsReturned_MoneyUntouched_RedeliveryNoOp()
+    {
+        var world = new World();
+        var skuId = Guid.NewGuid();
+        var storeId = Guid.NewGuid();
+        var returnId = Guid.NewGuid();
+        await world.ReturnReceivedHandler().HandleAsync(
+            ReceivedEvent(world.TenantId, returnId, storeId,
+                new ReturnLineItem(skuId, 10m, 0m, 0m, "DAMAGED")));
+        var evt = new ReturnRefunded(world.TenantId, returnId, Guid.NewGuid(),
+            "POS_SALE", Guid.NewGuid(), storeId, 330m, "UPI",
+            new[] { new ReturnLineItem(skuId, 10m, 7m, 3m, "DAMAGED") },
+            DateTimeOffset.UtcNow);
+
+        var result = await world.ReturnRefundedHandler().HandleAsync(evt);
+        var redelivery = await world.ReturnRefundedHandler().HandleAsync(evt);
+
+        result.IsSuccess.Should().BeTrue();
+        redelivery.IsSuccess.Should().BeTrue();
+        var balance = world.Balance(skuId, storeId, world.TenantId);
+        balance.PhysicalQty.Should().Be(7m);
+        balance.QuarantinedQty.Should().Be(0m); // no stranded quarantine
+        balance.Available().Should().Be(7m);
+        world.Db.Ledger.Should().ContainSingle(
+            l => l.DocumentType == "QUARANTINE_DISPOSAL" && l.Qty == 3m
+                && l.DocumentId == returnId);
+    }
+
+    [Fact]
+    public async Task L10_ReturnRefunded_NoLines_Fails_NotSilentSkip()
+    {
+        // A stale pre-2026-12-19 payload deserializes with Lines null: the
+        // disposition is unknown, so the leg must fail (nack), never skip.
+        var world = new World();
+        var evt = new ReturnRefunded(world.TenantId, Guid.NewGuid(), Guid.NewGuid(),
+            "POS_SALE", Guid.NewGuid(), Guid.NewGuid(), 100m, "CASH", null!,
+            DateTimeOffset.UtcNow);
+
+        var result = await world.ReturnRefundedHandler().HandleAsync(evt);
+
+        result.IsFailure.Should().BeTrue();
+        world.Db.Balances.Should().BeEmpty();
+    }
+
+    // ------------------------------------------------------------------
+    // Integration pass L11–L13 consumers (2026-12-19).
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task L11_SupplierReturnCompleted_PostsOutOfGrnStore_AndRedeliveryIsNoOp()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m, tenantId: world.TenantId);
+        var supplierReturnId = Guid.NewGuid();
+        var evt = new ProcurementSupplierReturnCompleted(world.TenantId, supplierReturnId,
+            Guid.NewGuid(), storeId, skuId, 4m, DateTimeOffset.UtcNow);
+
+        var result = await world.ProcurementSupplierReturnCompletedHandler().HandleAsync(evt);
+        var redelivery = await world.ProcurementSupplierReturnCompletedHandler().HandleAsync(evt);
+
+        result.IsSuccess.Should().BeTrue();
+        redelivery.IsSuccess.Should().BeTrue();
+        world.Balance(skuId, storeId, world.TenantId).PhysicalQty.Should().Be(6m);
+        var row = world.Db.Ledger.Should().ContainSingle(
+            l => l.DocumentType == "SUPPLIER_RETURN").Subject;
+        row.MovementType.Should().Be(InventoryLedger.Out);
+        row.DocumentId.Should().Be(supplierReturnId);
+        row.StoreId.Should().Be(storeId);
+        row.Qty.Should().Be(4m);
+        row.TenantId.Should().Be(world.TenantId);
+        world.Outbox.Written.Should().BeEmpty(); // mirrors Procurement's own event
+    }
+
+    [Fact]
+    public async Task L11_SupplierReturnCompleted_InsufficientStock_Fails_NothingPosted()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(2m, tenantId: world.TenantId);
+        var evt = new ProcurementSupplierReturnCompleted(world.TenantId, Guid.NewGuid(),
+            Guid.NewGuid(), storeId, skuId, 5m, DateTimeOffset.UtcNow);
+
+        var result = await world.ProcurementSupplierReturnCompletedHandler().HandleAsync(evt);
+
+        result.IsFailure.Should().BeTrue();
+        world.Balance(skuId, storeId, world.TenantId).PhysicalQty.Should().Be(2m);
+        world.Db.Ledger.Should().NotContain(l => l.DocumentType == "SUPPLIER_RETURN");
+    }
+
+    [Fact]
+    public async Task L11_SupplierReturnCompleted_NoStore_Fails_NotSilentSkip()
+    {
+        // A stale pre-2026-12-19 payload deserializes with StoreId empty:
+        // the store is unknown, so the leg must fail (nack), never guess.
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m, tenantId: world.TenantId);
+        var evt = new ProcurementSupplierReturnCompleted(world.TenantId, Guid.NewGuid(),
+            Guid.NewGuid(), Guid.Empty, skuId, 4m, DateTimeOffset.UtcNow);
+
+        var result = await world.ProcurementSupplierReturnCompletedHandler().HandleAsync(evt);
+
+        result.IsFailure.Should().BeTrue();
+        world.Balance(skuId, storeId, world.TenantId).PhysicalQty.Should().Be(10m);
+        world.Db.Ledger.Should().NotContain(l => l.DocumentType == "SUPPLIER_RETURN");
+    }
+
+    [Fact]
+    public async Task L12L13_TransferDispatchAndReceipt_MoveStock_AndRedeliveryIsNoOp()
+    {
+        var world = new World();
+        var fromStore = Guid.NewGuid();
+        var toStore = Guid.NewGuid();
+        var (skuId, _) = world.SeedStock(10m, storeId: fromStore, tenantId: world.TenantId);
+        var transferId = Guid.NewGuid();
+        var dispatched = new WarehouseStockTransferDispatched(world.TenantId, transferId,
+            "TRF-1", fromStore, toStore,
+            new[] { new WarehouseStockTransferDispatchedLineItem(skuId, 10m) },
+            DateTimeOffset.UtcNow);
+        var received = new WarehouseStockTransferReceived(world.TenantId, transferId,
+            "TRF-1", fromStore, toStore,
+            new[] { new WarehouseStockTransferReceivedLineItem(skuId, 10m) },
+            DateTimeOffset.UtcNow);
+
+        var dispatchResult = await world.WarehouseStockTransferDispatchedHandler()
+            .HandleAsync(dispatched);
+        // In transit: out of the source, not yet in the destination.
+        world.Balance(skuId, fromStore, world.TenantId).PhysicalQty.Should().Be(0m);
+        var receiveResult = await world.WarehouseStockTransferReceivedHandler()
+            .HandleAsync(received);
+        var dispatchRedelivery = await world.WarehouseStockTransferDispatchedHandler()
+            .HandleAsync(dispatched);
+        var receiveRedelivery = await world.WarehouseStockTransferReceivedHandler()
+            .HandleAsync(received);
+
+        dispatchResult.IsSuccess.Should().BeTrue();
+        receiveResult.IsSuccess.Should().BeTrue();
+        dispatchRedelivery.IsSuccess.Should().BeTrue();
+        receiveRedelivery.IsSuccess.Should().BeTrue();
+        world.Balance(skuId, fromStore, world.TenantId).PhysicalQty.Should().Be(0m);
+        world.Balance(skuId, toStore, world.TenantId).PhysicalQty.Should().Be(10m);
+        var outRow = world.Db.Ledger.Should().ContainSingle(
+            l => l.MovementType == InventoryLedger.TransferOut).Subject;
+        outRow.DocumentType.Should().Be("TRANSFER");
+        outRow.DocumentId.Should().Be(transferId);
+        outRow.DocumentNumber.Should().Be("TRF-1");
+        outRow.StoreId.Should().Be(fromStore);
+        outRow.Qty.Should().Be(10m);
+        var inRow = world.Db.Ledger.Should().ContainSingle(
+            l => l.MovementType == InventoryLedger.TransferIn).Subject;
+        inRow.DocumentType.Should().Be("TRANSFER");
+        inRow.DocumentId.Should().Be(transferId);
+        inRow.DocumentNumber.Should().Be("TRF-1");
+        inRow.StoreId.Should().Be(toStore);
+        inRow.Qty.Should().Be(10m);
+        world.Outbox.Written.Should().BeEmpty(); // mirrors Warehouse's own events
+    }
+
+    [Fact]
+    public async Task L12L13_ShortReceipt_DifferenceInNeitherStore()
+    {
+        // Sent 10, received 8: source −10, destination +8, and the missing
+        // 2 are in neither store until Exceptions resolves the shortfall —
+        // Inventory holds no in-transit balance to park them in.
+        var world = new World();
+        var fromStore = Guid.NewGuid();
+        var toStore = Guid.NewGuid();
+        var (skuId, _) = world.SeedStock(10m, storeId: fromStore, tenantId: world.TenantId);
+        var transferId = Guid.NewGuid();
+
+        await world.WarehouseStockTransferDispatchedHandler().HandleAsync(
+            new WarehouseStockTransferDispatched(world.TenantId, transferId, "TRF-2",
+                fromStore, toStore,
+                new[] { new WarehouseStockTransferDispatchedLineItem(skuId, 10m) },
+                DateTimeOffset.UtcNow));
+        var result = await world.WarehouseStockTransferReceivedHandler().HandleAsync(
+            new WarehouseStockTransferReceived(world.TenantId, transferId, "TRF-2",
+                fromStore, toStore,
+                new[] { new WarehouseStockTransferReceivedLineItem(skuId, 8m) },
+                DateTimeOffset.UtcNow));
+
+        result.IsSuccess.Should().BeTrue();
+        world.Balance(skuId, fromStore, world.TenantId).PhysicalQty.Should().Be(0m);
+        world.Balance(skuId, toStore, world.TenantId).PhysicalQty.Should().Be(8m);
+        world.Db.Ledger.Should().ContainSingle(
+            l => l.MovementType == InventoryLedger.TransferIn && l.Qty == 8m);
+    }
+
+    [Fact]
+    public async Task L12_Dispatch_DuplicateSkus_AggregatedIntoOneRow()
+    {
+        var world = new World();
+        var fromStore = Guid.NewGuid();
+        var (skuId, _) = world.SeedStock(10m, storeId: fromStore, tenantId: world.TenantId);
+
+        var result = await world.WarehouseStockTransferDispatchedHandler().HandleAsync(
+            new WarehouseStockTransferDispatched(world.TenantId, Guid.NewGuid(), "TRF-3",
+                fromStore, Guid.NewGuid(),
+                new[]
+                {
+                    new WarehouseStockTransferDispatchedLineItem(skuId, 4m),
+                    new WarehouseStockTransferDispatchedLineItem(skuId, 6m),
+                },
+                DateTimeOffset.UtcNow));
+
+        result.IsSuccess.Should().BeTrue();
+        world.Balance(skuId, fromStore, world.TenantId).PhysicalQty.Should().Be(0m);
+        world.Db.Ledger.Should().ContainSingle(
+            l => l.MovementType == InventoryLedger.TransferOut && l.Qty == 10m);
+    }
+
+    [Fact]
+    public async Task L13_Receipt_DuplicateSkus_Aggregated_ZeroLinePostsNothing()
+    {
+        var world = new World();
+        var toStore = Guid.NewGuid();
+        var skuId = Guid.NewGuid();
+        var zeroSkuId = Guid.NewGuid();
+
+        var result = await world.WarehouseStockTransferReceivedHandler().HandleAsync(
+            new WarehouseStockTransferReceived(world.TenantId, Guid.NewGuid(), "TRF-4",
+                Guid.NewGuid(), toStore,
+                new[]
+                {
+                    new WarehouseStockTransferReceivedLineItem(skuId, 3m),
+                    new WarehouseStockTransferReceivedLineItem(skuId, 5m),
+                    new WarehouseStockTransferReceivedLineItem(zeroSkuId, 0m),
+                },
+                DateTimeOffset.UtcNow));
+
+        result.IsSuccess.Should().BeTrue();
+        world.Balance(skuId, toStore, world.TenantId).PhysicalQty.Should().Be(8m);
+        world.Db.Ledger.Should().ContainSingle(
+            l => l.MovementType == InventoryLedger.TransferIn && l.Qty == 8m);
+        world.Db.Balances.Should().NotContain(b => b.SkuId == zeroSkuId);
+    }
+
+    [Fact]
+    public async Task L12_Dispatch_OneLineInsufficient_Fails_NothingPosted()
+    {
+        // Every line is validated before any movement: the stocked SKU must
+        // not leave when a second line cannot be covered.
+        var world = new World();
+        var fromStore = Guid.NewGuid();
+        var (skuId, _) = world.SeedStock(10m, storeId: fromStore, tenantId: world.TenantId);
+        var shortSkuId = Guid.NewGuid();
+        world.SeedStock(1m, skuId: shortSkuId, storeId: fromStore, tenantId: world.TenantId);
+
+        var result = await world.WarehouseStockTransferDispatchedHandler().HandleAsync(
+            new WarehouseStockTransferDispatched(world.TenantId, Guid.NewGuid(), "TRF-5",
+                fromStore, Guid.NewGuid(),
+                new[]
+                {
+                    new WarehouseStockTransferDispatchedLineItem(skuId, 5m),
+                    new WarehouseStockTransferDispatchedLineItem(shortSkuId, 5m),
+                },
+                DateTimeOffset.UtcNow));
+
+        result.IsFailure.Should().BeTrue();
+        world.Balance(skuId, fromStore, world.TenantId).PhysicalQty.Should().Be(10m);
+        world.Balance(shortSkuId, fromStore, world.TenantId).PhysicalQty.Should().Be(1m);
+        world.Db.Ledger.Should().NotContain(
+            l => l.MovementType == InventoryLedger.TransferOut);
+    }
+
+    [Fact]
+    public async Task L12L13_NoLines_Fail_NotSilentSkip()
+    {
+        // Stale pre-2026-12-19 payloads deserialize with Lines null: the
+        // movement is unknown, so both legs must fail (nack), never skip.
+        var world = new World();
+        var fromStore = Guid.NewGuid();
+        var toStore = Guid.NewGuid();
+        var (skuId, _) = world.SeedStock(10m, storeId: fromStore, tenantId: world.TenantId);
+
+        var dispatch = await world.WarehouseStockTransferDispatchedHandler().HandleAsync(
+            new WarehouseStockTransferDispatched(world.TenantId, Guid.NewGuid(), "TRF-6",
+                fromStore, toStore, null!, DateTimeOffset.UtcNow));
+        var receipt = await world.WarehouseStockTransferReceivedHandler().HandleAsync(
+            new WarehouseStockTransferReceived(world.TenantId, Guid.NewGuid(), "TRF-6",
+                fromStore, toStore, null!, DateTimeOffset.UtcNow));
+
+        dispatch.IsFailure.Should().BeTrue();
+        receipt.IsFailure.Should().BeTrue();
+        world.Balance(skuId, fromStore, world.TenantId).PhysicalQty.Should().Be(10m);
+        world.Db.Ledger.Should().NotContain(l => l.DocumentType == "TRANSFER");
+    }
+
+
+    // ------------------------------------------------------------------
+    // Leg reconciliation (S-E1.9): stock <-> ledger, holds, adjustments.
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task ReconcileStock_CleanStock_ZeroBreaks()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m);
+        await world.SeedReservationAsync(skuId, storeId, 3m);
+        await world.SeedApprovedAllocationAsync(skuId, storeId, Guid.NewGuid(), 2m);
+
+        var result = await world.ReconcileStockHandler().Handle(
+            new ReconcileStockQuery(null, null), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.CheckedPairs.Should().Be(1);
+        result.Value.BreakCount.Should().Be(0);
+        result.Value.Breaks.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ReconcileStock_LedgerWithoutBalanceMove_SeededBreakDetected()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m);
+        // Seeded break: a ledger IN with no matching balance move.
+        world.SeedLedgerRow(skuId, storeId, "GRN", Guid.NewGuid(), null,
+            InventoryLedger.In, 5m, null);
+
+        var result = await world.ReconcileStockHandler().Handle(
+            new ReconcileStockQuery(null, null), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.BreakCount.Should().Be(1);
+        var row = result.Value.Breaks.Single();
+        row.SkuId.Should().Be(skuId);
+        row.StoreId.Should().Be(storeId);
+        row.PhysicalQty.Should().Be(10m);
+        row.LedgerProjectedQty.Should().Be(15m);
+        row.DiscrepancyQty.Should().Be(-5m);
+        row.Breaks.Should().Contain(ReconcileStockQueryHandler.PhysicalVsLedger);
+    }
+
+    [Fact]
+    public async Task ReconcileStock_BalanceMoveWithoutLedger_SeededBreakDetected()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m);
+        // Seeded break the other way: physical moved, ledger did not.
+        world.Balance(skuId, storeId).Receive(4m).IsSuccess.Should().BeTrue();
+
+        var result = await world.ReconcileStockHandler().Handle(
+            new ReconcileStockQuery(storeId, skuId), CancellationToken.None);
+
+        result.Value!.BreakCount.Should().Be(1);
+        result.Value.Breaks.Single().DiscrepancyQty.Should().Be(4m);
+    }
+
+    [Fact]
+    public async Task ReconcileStock_ReservedBucketDrift_Detected()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m);
+        await world.SeedReservationAsync(skuId, storeId, 3m);
+        // Bucket lifted without releasing the reservation document.
+        world.Balance(skuId, storeId).ReleaseReserved(3m).IsSuccess.Should().BeTrue();
+
+        var result = await world.ReconcileStockHandler().Handle(
+            new ReconcileStockQuery(null, null), CancellationToken.None);
+
+        var row = result.Value!.Breaks.Single();
+        row.ReservedQty.Should().Be(0m);
+        row.ReservationsRemainingQty.Should().Be(3m);
+        row.Breaks.Should().Contain(ReconcileStockQueryHandler.ReservedVsReservations);
+    }
+
+    [Fact]
+    public async Task ReconcileStock_SignedAdjustment_RecoveredFromSourceDocument_Clean()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m);
+        // A -3 adjustment as PostAdjustment writes it: balance down 3,
+        // ledger ADJUSTMENT row with positive qty 3, sign only on the
+        // StockAdjustment document.
+        var adjustment = StockAdjustment.Create(skuId, storeId, -3m, "DAMAGE").Value!;
+        world.Adjustments.Add(adjustment);
+        world.Balance(skuId, storeId).Adjust(-3m).IsSuccess.Should().BeTrue();
+        world.SeedLedgerRow(skuId, storeId, "ADJUSTMENT", adjustment.Id, null,
+            InventoryLedger.Adjustment, 3m, null);
+
+        var result = await world.ReconcileStockHandler().Handle(
+            new ReconcileStockQuery(null, null), CancellationToken.None);
+
+        result.Value!.BreakCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ReconcileStock_CycleCountVariance_RecoveredFromLines_Clean()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m);
+        var count = CycleCount.Create(storeId, new DateOnly(2026, 12, 19), null).Value!;
+        world.Counts.Add(count);
+        world.CountLines.Add(CycleCountLine.Create(count.Id, skuId, 10m, 8m).Value!);
+        world.Balance(skuId, storeId).Adjust(-2m).IsSuccess.Should().BeTrue();
+        world.SeedLedgerRow(skuId, storeId, "CYCLE_COUNT", count.Id, null,
+            InventoryLedger.Adjustment, 2m, null);
+
+        var result = await world.ReconcileStockHandler().Handle(
+            new ReconcileStockQuery(null, null), CancellationToken.None);
+
+        result.Value!.BreakCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ReconcileStock_UnresolvableAdjustment_ReportedNeverClean()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m);
+        // ADJUSTMENT row pointing at a document that does not exist: the
+        // direction cannot be proven, so the pair must not read clean.
+        world.SeedLedgerRow(skuId, storeId, "ADJUSTMENT", Guid.NewGuid(), null,
+            InventoryLedger.Adjustment, 3m, null);
+
+        var result = await world.ReconcileStockHandler().Handle(
+            new ReconcileStockQuery(null, null), CancellationToken.None);
+
+        var row = result.Value!.Breaks.Single();
+        row.UnresolvedAdjustmentQty.Should().Be(3m);
+        row.Breaks.Should().Contain(ReconcileStockQueryHandler.UnresolvedAdjustment);
+    }
+
+    [Fact]
+    public async Task ReconcileStock_LedgerOnlyPair_MissingBalanceDetected()
+    {
+        var world = new World();
+        var skuId = Guid.NewGuid();
+        var storeId = Guid.NewGuid();
+        world.SeedLedgerRow(skuId, storeId, "GRN", Guid.NewGuid(), null,
+            InventoryLedger.In, 7m, null);
+
+        var result = await world.ReconcileStockHandler().Handle(
+            new ReconcileStockQuery(null, null), CancellationToken.None);
+
+        var row = result.Value!.Breaks.Single();
+        row.HasBalance.Should().BeFalse();
+        row.Breaks.Should().Contain(ReconcileStockQueryHandler.MissingBalance);
+        row.Breaks.Should().Contain(ReconcileStockQueryHandler.PhysicalVsLedger);
+    }
+
+    // ------------------------------------------------------------------
     // World + fakes.
     // ------------------------------------------------------------------
 
@@ -1847,6 +2555,8 @@ public sealed class HandlerTests
         public GetCycleCountByIdQueryHandler GetCycleCountByIdHandler() => new(Counts);
         public ListCycleCountsQueryHandler ListCycleCountsHandler() => new(Counts);
         public ListCycleCountLinesQueryHandler ListCycleCountLinesHandler() => new(CountLines);
+        public ReconcileStockQueryHandler ReconcileStockHandler() =>
+            new(Balances, Ledger, Reservations, Allocations, Adjustments, CountLines);
         public GetReasonCodeByIdQueryHandler GetReasonCodeByIdHandler() => new(ReasonCodes);
         public ListReasonCodesQueryHandler ListReasonCodesHandler() => new(ReasonCodes);
 
@@ -1866,6 +2576,22 @@ public sealed class HandlerTests
             new(Inbox, Reservations, Balances, Uow, Outbox);
         public OrderFulfilmentDispatchedHandler OrderFulfilmentDispatchedHandler() =>
             new(Inbox, Reservations, Balances, Posting, Uow, Outbox);
+        public ReturnReceivedHandler ReturnReceivedHandler() =>
+            new(Inbox, Balances, Posting, Uow, Outbox);
+        public ReturnRestockedHandler ReturnRestockedHandler() =>
+            new(Inbox, Balances, Posting, Uow, Outbox);
+        public ReturnDisposedHandler ReturnDisposedHandler() =>
+            new(Inbox, Balances, Posting, Uow, Outbox);
+        public ReturnExchangedHandler ReturnExchangedHandler() =>
+            new(Inbox, Balances, Posting, Uow, Outbox);
+        public ReturnRefundedHandler ReturnRefundedHandler() =>
+            new(Inbox, Balances, Posting, Uow, Outbox);
+        public ProcurementSupplierReturnCompletedHandler ProcurementSupplierReturnCompletedHandler() =>
+            new(Inbox, Balances, Posting, Uow);
+        public WarehouseStockTransferDispatchedHandler WarehouseStockTransferDispatchedHandler() =>
+            new(Inbox, Balances, Posting, Uow);
+        public WarehouseStockTransferReceivedHandler WarehouseStockTransferReceivedHandler() =>
+            new(Inbox, Posting, Uow);
 
         // -- seeds ---------------------------------------------------------
 

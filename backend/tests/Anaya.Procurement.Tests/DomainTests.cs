@@ -22,7 +22,8 @@ namespace Anaya.Procurement.Tests;
 ///       decimal qtyReceived, decimal qtyAccepted, Guid? batchId)
 ///   SupplierInvoice.Create(string invoiceNumber, Guid supplierId, Guid? poId,
 ///       DateOnly invoiceDate, decimal amount, decimal taxAmount)
-///   SupplierReturn.Create(Guid grnId, Guid skuId, decimal qty, string reasonCode)
+///   SupplierReturn.Create(Guid grnId, Guid storeId, Guid skuId, decimal qty,
+///       string reasonCode) — storeId copied from the GRN (L11)
 ///   ThreeWayMatch.Create(Guid poId, Guid grnId, Guid invoiceId, decimal varianceAmount)
 /// Tenant is not a factory argument — the DbContext stamps TenantId on save.
 ///
@@ -728,16 +729,29 @@ public sealed class DomainTests
     [Fact]
     public void SupplierReturn_Create_WithValidInput_SucceedsAsDraft()
     {
-        var result = SupplierReturn.Create(Guid.NewGuid(), Guid.NewGuid(), 2m, "DAMAGED");
+        var storeId = Guid.NewGuid();
+        var result = SupplierReturn.Create(Guid.NewGuid(), storeId, Guid.NewGuid(), 2m, "DAMAGED");
 
         result.IsSuccess.Should().BeTrue();
         result.Value!.Status.Should().Be(SupplierReturn.Draft);
+        result.Value!.StoreId.Should().Be(storeId);
+    }
+
+    [Fact]
+    public void SupplierReturn_Create_WithEmptyStore_FailsValidation()
+    {
+        // L11: the store copied from the GRN is required — without it the
+        // completion event cannot name the store the goods leave.
+        var result = SupplierReturn.Create(Guid.NewGuid(), Guid.Empty, Guid.NewGuid(), 2m, "DAMAGED");
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("validation");
     }
 
     [Fact]
     public void SupplierReturn_Create_WithZeroQty_FailsValidation()
     {
-        var result = SupplierReturn.Create(Guid.NewGuid(), Guid.NewGuid(), 0m, "DAMAGED");
+        var result = SupplierReturn.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 0m, "DAMAGED");
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("validation");
@@ -746,7 +760,7 @@ public sealed class DomainTests
     [Fact]
     public void SupplierReturn_Create_WithBlankReason_FailsValidation()
     {
-        var result = SupplierReturn.Create(Guid.NewGuid(), Guid.NewGuid(), 2m, "  ");
+        var result = SupplierReturn.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 2m, "  ");
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("validation");
@@ -755,7 +769,7 @@ public sealed class DomainTests
     [Fact]
     public void SupplierReturn_Approve_FromDraft_Succeeds()
     {
-        var supplierReturn = SupplierReturn.Create(Guid.NewGuid(), Guid.NewGuid(), 2m, "DAMAGED").Value!;
+        var supplierReturn = SupplierReturn.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 2m, "DAMAGED").Value!;
 
         var result = supplierReturn.Approve();
 
@@ -766,7 +780,7 @@ public sealed class DomainTests
     [Fact]
     public void SupplierReturn_Complete_FromDraft_FailsValidation()
     {
-        var supplierReturn = SupplierReturn.Create(Guid.NewGuid(), Guid.NewGuid(), 2m, "DAMAGED").Value!;
+        var supplierReturn = SupplierReturn.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 2m, "DAMAGED").Value!;
 
         var result = supplierReturn.Complete();
 
@@ -777,7 +791,7 @@ public sealed class DomainTests
     [Fact]
     public void SupplierReturn_Complete_FromApproved_Succeeds()
     {
-        var supplierReturn = SupplierReturn.Create(Guid.NewGuid(), Guid.NewGuid(), 2m, "DAMAGED").Value!;
+        var supplierReturn = SupplierReturn.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 2m, "DAMAGED").Value!;
         supplierReturn.Approve();
 
         var result = supplierReturn.Complete();
@@ -789,7 +803,7 @@ public sealed class DomainTests
     [Fact]
     public void SupplierReturn_Create_AssignsNonEmptyId()
     {
-        var result = SupplierReturn.Create(Guid.NewGuid(), Guid.NewGuid(), 2m, "DAMAGED");
+        var result = SupplierReturn.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 2m, "DAMAGED");
 
         result.IsSuccess.Should().BeTrue();
         result.Value!.Id.Should().NotBe(Guid.Empty);

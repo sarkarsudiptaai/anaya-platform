@@ -8,8 +8,12 @@ namespace Anaya.Procurement.Application.Commands.SupplierReturns;
 
 /// <summary>
 /// Creates a return of goods to the supplier against a posted goods receipt
-/// (DRAFT). The quantity cannot exceed what the receipt accepted for that SKU.
-/// No outbox event — stock moves only when the return is completed.
+/// (DRAFT). The store is copied from the GRN (integration pass §8 L11) so
+/// completion can name the store the goods leave. The quantity is capped
+/// cumulatively: already-committed (APPROVED/COMPLETED) returns against the
+/// GRN/SKU plus this quantity must not exceed what the receipt accepted —
+/// see <see cref="SupplierReturnCap"/>. No outbox event — stock moves only
+/// when the return is completed.
 /// </summary>
 public sealed record CreateSupplierReturnCommand(CreateSupplierReturnRequest Request) : ICommand<SupplierReturnResponse>;
 
@@ -56,23 +60,26 @@ public sealed class CreateSupplierReturnCommandHandler : IRequestHandler<CreateS
                 $"Goods can only be returned against a POSTED goods receipt (current status: {receipt.Status})."));
         }
 
-        var lines = await _receiptLines.ListAsync(l => l.GrnId == request.GrnId
-            && l.SkuId == request.SkuId, new PaginationParams(1, 500), ct);
-        var accepted = lines.Items.Sum(l => l.QtyAccepted);
-        if (lines.Items.Count == 0)
+        var accepted = await SupplierReturnCap.AcceptedQtyAsync(_receiptLines,
+            request.GrnId, request.SkuId, ct);
+        var skuOnReceipt = await _receiptLines.ExistsAsync(
+            l => l.GrnId == request.GrnId && l.SkuId == request.SkuId, ct);
+        if (!skuOnReceipt)
         {
             return Result<SupplierReturnResponse>.Failure(Errors.Validation(
                 "This SKU was not received on the goods receipt."));
         }
 
-        if (request.Qty > accepted)
+        var committed = await SupplierReturnCap.CommittedQtyAsync(_returns,
+            request.GrnId, request.SkuId, excludeReturnId: null, ct);
+        var cap = SupplierReturnCap.Check(accepted, committed, request.Qty);
+        if (cap.IsFailure)
         {
-            return Result<SupplierReturnResponse>.Failure(Errors.Validation(
-                $"Cannot return {request.Qty}: the receipt accepted {accepted} of this SKU."));
+            return Result<SupplierReturnResponse>.Failure(cap.Error!);
         }
 
-        var created = Domain.SupplierReturn.Create(request.GrnId, request.SkuId,
-            request.Qty, request.ReasonCode);
+        var created = Domain.SupplierReturn.Create(request.GrnId, receipt.StoreId,
+            request.SkuId, request.Qty, request.ReasonCode);
         if (created.IsFailure)
         {
             return Result<SupplierReturnResponse>.Failure(created.Error!);

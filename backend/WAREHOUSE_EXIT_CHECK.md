@@ -99,6 +99,42 @@ check for `<grn-id>`, and any Guids for the two stores.
     `TRF-1` → **409**. (A repeated `idempotencyKey` returns the original
     transfer instead of creating a second one.)
 
+## 3b. Transfer quantity leg L12/L13 (built 2026-12-19 — needs Inventory + RabbitMQ)
+
+Dispatch and receipt events now carry their lines
+(`WarehouseStockTransferDispatched` sent SkuId/Qty,
+`WarehouseStockTransferReceived` SkuId/QtyReceived), and Inventory posts
+the quantities: out of the source store at dispatch, into the destination
+at receipt (INVENTORY_EXIT_CHECK §2h steps 2–3). The manual Inventory
+`POST /api/stock/transfer` API is **no longer this document's quantity
+leg** — direct adjustments only; calling it for a Warehouse transfer as
+well double-posts, and there is no document reference on that request
+for Inventory to reject against, so the fence is documentary.
+
+First drain or discard pre-2026-12-19 transfer outbox rows: they carry
+no lines, so Inventory's L12/L13 legs fail and requeue on them.
+
+Prove it against a SKU stocked 10 at Store A in Inventory:
+
+1. Transfer Store A → Store B, line qty 10, dispatch (§3 steps 10–12
+   shape). Check the `WarehouseStockTransferDispatched` outbox payload
+   carries `lines` with the SKU and qty 10. In Inventory: Store A
+   physical 0, Store B unchanged — the 10 are in transit, in neither
+   store's available stock (Inventory holds no in-transit balance; the
+   `TRANSFER` ledger pair keyed by the transfer id is the trace). Do
+   **not** call the manual transfer API.
+2. Receive short, 8 of 10 (§3 step 13 shape). The
+   `WarehouseStockTransferReceived` payload must carry `qtyReceived` 8.
+   In Inventory: Store B physical up 8 only. The missing 2 are in
+   neither store until Exceptions resolves the shortfall — that gap is
+   the honest state, not a bug to paper over with a manual entry.
+3. Dispatch a transfer for more than the source holds available:
+   Warehouse still records the dispatch (it owns the document, not the
+   quantities), but Inventory's
+   `inventory.warehouse-stock-transfer-dispatched` queue requeues with a
+   log warning and posts nothing until stock exists. That divergence is
+   visible, never silent — resolve the stock, don't retype quantities.
+
 ## 4. Delete guards
 
 - `DELETE /api/storage-locations/<location-id>` → **409** (putaway and pick
@@ -150,9 +186,11 @@ exists but stays empty: Warehouse publishes only and consumes nothing.
   parent document's warehouse, else 400.
 - **No consumers, by design:** Warehouse creates putaways/picks/transfers
   as documents of its own, with the GRN/order ids supplied by the caller.
-  Inventory already posts the stock for GRNs and for store-to-store
-  transfers, so auto-creating putaways from `ProcurementGoodsReceived`
-  would invent cross-service behaviour not in the SQL or the blueprint.
+  Inventory posts the stock for GRNs and, since L12/L13 (2026-12-19), for
+  store-to-store transfers from the dispatch/receipt event lines (§3b) —
+  the manual Inventory transfer API is fenced to direct adjustments.
+  Auto-creating putaways from `ProcurementGoodsReceived` would still
+  invent cross-service behaviour not in the SQL or the blueprint.
   If a future phase wants GRN → putaway auto-creation, it is a design
   decision to take then. The tenant-override registration
   (`IOverrideableTenantProvider`, blueprint §7) is already in place for

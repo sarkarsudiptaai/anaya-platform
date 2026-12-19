@@ -1,6 +1,7 @@
 using System.Text;
 using Anaya.Pos.Api;
 using Anaya.Pos.Application;
+using Anaya.Pos.Application.Consumers;
 using Anaya.Pos.Infrastructure;
 using Anaya.Shared.Kernel;
 using Anaya.Shared.Security;
@@ -79,14 +80,20 @@ builder.Services.AddSwaggerGen(options =>
     });
 });
 
-// No event consumers in this service: a completed sale emits
-// PosSaleCompleted (with its lines, so Inventory can post the stock out and
-// consume the reservation without a follow-up read) and a void emits
-// PosSaleVoided; day sessions, sync completions and conflicts emit their own
-// events. POS only publishes events (PosDaySessionOpened, PosDaySessionClosed,
-// PosSaleCompleted, PosSaleVoided, PosOfflineSyncCompleted,
-// PosSyncConflictRaised).
+// One event consumer (built 2026-12-19, S-E1.8): ReturnReceived marks the
+// original sale RETURNED and accumulates returned quantity per line —
+// queue pos.return-received, routing key = event name, tenant override
+// from the event, ack on success, nack/requeue on failure (an over-return
+// or a return against a voided/unknown sale stays visible, never silently
+// acked; DLQ is S-E12.1). Everything else POS only publishes: a completed
+// sale emits PosSaleCompleted (with its lines, so Inventory can post the
+// stock out without a follow-up read) and a void emits PosSaleVoided; day
+// sessions, sync completions and conflicts emit their own events
+// (PosDaySessionOpened, PosDaySessionClosed, PosSaleCompleted,
+// PosSaleVoided, PosOfflineSyncCompleted, PosSyncConflictRaised).
+builder.Services.AddScoped<ReturnReceivedHandler>();
 builder.Services.AddHostedService<OutboxRelayWorker>();
+builder.Services.AddHostedService<ReturnReceivedConsumerWorker>();
 builder.Services.AddHealthChecks().AddDbContextCheck<PosDbContext>("pos-db");
 
 var app = builder.Build();

@@ -4,10 +4,14 @@ Run this on your machine, from a fresh extraction of `anaya-service-template.zip
 It proves Returns end to end: receive a return, inspect it, and take exactly
 one outcome — restock, refund, exchange or disposal — then close it.
 
-A return moves **no stock itself**. Inventory (5006) posts stock back when it
-receives the return events, and POS (5008) marks the original sale RETURNED
-when it receives `ReturnReceived` — both are later integration steps (see §6),
-not part of this check. This service only records the return and its outcome.
+A return moves **no stock itself**. Inventory (5006) reacts to the return
+events (integration legs L6–L10, built 2026-12-19 — proven in
+INVENTORY_EXIT_CHECK §2g, which needs this service running), and POS (5008)
+marks the original sale RETURNED when it receives `ReturnReceived` — that
+consumer is still a later step (see §6). This service records the return
+and its outcome; §7 below is the Returns-side proof for the 2026-12-19
+changes (store required at receipt, stored refund cap, fully-accounted
+exchange/refund).
 
 ## 0. Prerequisites
 
@@ -39,7 +43,7 @@ cd tests/Anaya.Returns.Tests
 dotnet test
 ```
 
-Expect: **196 tests total — 180 unit pass, 16 DB-gated**
+Expect: **203 tests total — 187 unit pass, 16 DB-gated**
 (env `RETURNS_TEST_CONNECTION`; they skip, not fail, without it).
 The DB tests prove the full create → inspect → restock/refund/exchange/
 dispose flows, the unique constraints (return number, idempotency key), FK
@@ -57,7 +61,7 @@ check for `<sku-id>`.
 1. Create the return — the goods are physically in the store at receipt,
    so the lines are created with the return in one call:
    `POST /api/returns`
-   `{"returnNumber":"RET-1001","sourceType":"POS_SALE","sourceId":"<sale-id>","storeId":null,"customerId":null,"reasonCode":"DAMAGED","returnDate":"2026-12-04","idempotencyKey":"key-1","lines":[{"skuId":"<sku-id>","qtyReturned":2,"condition":"GOOD"}]}`
+   `{"returnNumber":"RET-1001","sourceType":"POS_SALE","sourceId":"<sale-id>","storeId":"<store-id>","customerId":null,"reasonCode":"DAMAGED","returnDate":"2026-12-04","idempotencyKey":"key-1","lines":[{"skuId":"<sku-id>","qtyReturned":2,"condition":"GOOD","returnedValue":660}]}`
    → 201, `status` RECEIVED; copy `id` as `<return-id>`.
 2. `POST /api/returns/<return-id>/start-inspection` → 200, `status`
    UNDER_INSPECTION.
@@ -85,11 +89,14 @@ Each flow starts from a fresh return (steps 1–3 of §3, inspection result
 RESTOCK unless noted).
 
 **Refund** — approval is this service's fraud control (PENDING → APPROVED →
-PROCESSED):
+PROCESSED). Account every line fully first (step 5 of §3): processing a
+refund on unaccounted lines returns **400** since 2026-12-19, so the
+returned goods cannot strand in quarantine.
 
 1. `POST /api/returns/<return-id>/refunds`
-   `{"amount":100,"method":"UPI","returnedValue":330}` → 201, `status`
-   PENDING; copy `id` as `<refund-id>`.
+   `{"amount":100,"method":"UPI"}` → 201, `status`
+   PENDING; copy `id` as `<refund-id>`. (No `returnedValue` in the
+   request any more — the cap is the snapshot stored on the lines, §5.)
 2. Processing before approval: `POST /api/returns/<return-id>/refunds/<refund-id>/process`
    → **400**.
 3. `POST /api/returns/<return-id>/refunds/<refund-id>/approve` → 200,
@@ -98,7 +105,8 @@ PROCESSED):
    `status` PROCESSED, `processedAt` set.
 5. `GET /api/returns/<return-id>` → `status` **REFUNDED**.
 
-**Exchange:**
+**Exchange:** account every line fully first (step 5 of §3) — exchanging
+on unaccounted lines returns **400** since 2026-12-19.
 
 1. `POST /api/returns/<return-id>/exchanges`
    `{"newSkuId":"<sku-id>","qty":1,"priceDifference":50}` → 201.
@@ -114,14 +122,29 @@ PROCESSED):
 
 ## 5. Refund cap, idempotency, verify in the database
 
-**Refund cap:** return lines carry no price (the DDL has none), so the cap
-is enforced against the returned value the caller declares per refund —
-`amount` ≤ `returnedValue`, checked in the validator and the handler,
-cumulatively across all non-FAILED refunds on the return. A FAILED refund
-frees its amount and frees the return to take another outcome. A refund
-above the cap → **400**. (Design note: if you would rather have the cap
-stored on the return or read from the source sale, that needs a DDL change
-or a cross-service read — see §6.)
+**Refund cap (stored snapshot, D-A9, 2026-12-19):** each line's
+`returnedValue` (line total from the source sale/order) is stored at
+receipt in `return_lines.returned_value`; the cap is the sum over the
+return's lines, enforced in the handler cumulatively across all
+non-FAILED refunds. The caller-declared per-refund value is retired — a
+stale client still sending `returnedValue` on the refund request is
+ignored, the stored cap wins. A FAILED refund frees its amount and frees
+the return to take another outcome. A refund above the cap → **400**; a
+return whose lines carry no stored value (total 0) cannot be refunded.
+
+On a returns database created before 2026-12-19, add the column first
+(fresh installs from `sql/10_returns.sql` already have it):
+
+```sql
+ALTER TABLE returns.return_lines
+  ADD COLUMN IF NOT EXISTS returned_value numeric(18,2) NOT NULL DEFAULT 0
+  CHECK (returned_value >= 0);
+```
+
+Also drain or discard pre-2026-12-19 outbox rows before starting
+Inventory's L6–L10 consumers: old payloads have a nullable StoreId and
+no lines on `ReturnExchanged`/`ReturnRefunded`, so those legs fail and
+requeue on them (INVENTORY_EXIT_CHECK §2g).
 
 **Idempotency:** `POST /api/returns` again with the same `idempotencyKey`
 `key-1` → **200** with the original return. A new return with the same
@@ -170,13 +193,14 @@ Returns publishes only and consumes nothing.
 - **No consumers, by design:** a return is started by an operator through
   this API, referencing the source sale/order by plain uuid — it needs no
   event to exist. `IInboxStore` exists anyway for the first consumer.
-- **Follow-up — integration pass, Returns legs:** the Returns events now
-  exist, so the pass in `INVENTORY_INTEGRATION_PASS_SPEC.md` can be
-  extended: Inventory quarantines on `ReturnReceived`, posts stock back on
-  `ReturnRestocked`, writes off on `ReturnDisposed`, posts the replacement
-  out on `ReturnExchanged`; POS marks the original sale RETURNED on
-  `ReturnReceived`; Finance settles on `ReturnRefunded`. Owed with the
-  other consumer legs, after the services land.
+- **Integration pass, Returns legs L6–L10 — built 2026-12-19:**
+  Inventory posts in + quarantines on `ReturnReceived`, releases/disposes
+  on `ReturnRestocked`/`ReturnDisposed`, dispositions + posts the
+  replacement out on `ReturnExchanged`, dispositions on
+  `ReturnRefunded` (money is Finance's, still waiting on the Phase 6 GL
+  freeze). Live proof: INVENTORY_EXIT_CHECK §2g. POS marking the original
+  sale RETURNED on `ReturnReceived` is still owed (POS has no consumer
+  yet).
 - **Fix applied 2026-12-04 — idempotent replay now returns 200, not 201
   (cross-service):** the Returns Tests agent found that every create
   controller returned `CreatedAtAction` (201) unconditionally, so a replay
@@ -192,12 +216,16 @@ Returns publishes only and consumes nothing.
   projects build 0 warnings 0 errors; whole solution 0 errors. The
   POS/Orders exit checks' replay claims (200) are now true, not just
   written. The Returns Api test was updated to assert 200.
-- **Design decision to confirm (refund cap):** since return lines carry no
-  price, the cap is enforced against a caller-declared `ReturnedValue` per
-  refund (cumulative). If you would rather store the value on the return
-  or read it from the source sale, say so — that is a DDL change or a
-  cross-service read, not a config tweak.
-- **Tests:** 196 total (180 unit + 16 DB-gated, env
+- **Refund cap decision — taken (D-A9, 2026-12-19):** the stored
+  `ReturnedValue` snapshot on the lines replaced the caller-declared
+  value; see §5. The snapshot is supplied at receipt from the source
+  sale/order — reading it cross-service at receipt time remains a later
+  option, not built.
+- **Store required at receipt (2026-12-19):** creating a return without
+  `storeId` (or with an empty one) returns 400. The column stays
+  nullable for pre-rule rows; taking an outcome on a legacy store-less
+  return is refused, because its event could not name the store.
+- **Tests:** 203 total (187 unit + 16 DB-gated, env
   `RETURNS_TEST_CONNECTION`). `dotnet test` cannot run in this VM (the
   sandbox redirects .NET localhost TCP, so vstest's testhost never
   connects) — run it on your machine. The 16 DB-gated tests skip, not
@@ -207,3 +235,26 @@ Returns publishes only and consumes nothing.
   the place they are proven.
 - **Docker:** `returns-api` is in `docker-compose.yml` (port 5010, database
   `anaya_returns` on the shared `postgres` container).
+
+## 7. Slice 2 part A proof (2026-12-19 changes, Returns side)
+
+With the §5 ALTER applied (or a fresh schema) and Returns running:
+
+1. **Store required:** `POST /api/returns` with `"storeId":null` (and
+   again with it omitted) → **400**, no row created. With a real
+   `<store-id>` → 201 as in §3.
+2. **Stored cap:** create a return whose lines total `returnedValue`
+   330, inspect it, then `POST .../refunds` `{"amount":331,"method":"CASH"}`
+   → **400**; repeat with a stale `"returnedValue":9999` field added →
+   still **400** (ignored). `{"amount":100,...}` → 201; a further 250 →
+   **400** (cumulative); fail the first refund and the 250 fits.
+3. **Fully-accounted guard:** on a fresh inspected return with lines
+   NOT yet accounted, `POST .../exchanges` → **400** and processing an
+   approved refund → **400** (refund stays APPROVED, return stays
+   UNDER_INSPECTION). Account the lines (§3 step 5) and both succeed;
+   the `ReturnExchanged`/`ReturnRefunded` outbox payloads now carry
+   `storeId` (non-null) and the final `lines`.
+4. **Database:** `SELECT qty_returned, returned_value FROM
+   returns.return_lines;` shows the snapshot stored at receipt, and the
+   outbox payloads in §5's query carry `storeId` + `lines` on every
+   outcome event.

@@ -1,5 +1,6 @@
 using Anaya.Shared.Contracts;
 using Anaya.Shared.Kernel;
+using Anaya.Returns.Application.Commands.Returns;
 using Anaya.Returns.Application.Cqrs;
 using Anaya.Returns.Application.Repositories;
 using FluentValidation;
@@ -11,8 +12,14 @@ namespace Anaya.Returns.Application.Commands.Refunds;
 /// Processes an APPROVED refund — the money actually goes back — and marks
 /// the return REFUNDED. The return must still be UNDER_INSPECTION: if it has
 /// already taken another outcome (restocked, exchanged, disposed), the refund
-/// can no longer be processed and must be failed instead. Emits
-/// <c>ReturnRefunded</c>, the event Finance settles against.
+/// can no longer be processed and must be failed instead. Every line must be
+/// fully accounted (restocked + disposed = returned, exactly as
+/// MarkRestocked guards) before the money moves — refund is a single
+/// outcome, so an unaccounted line would strand its goods in quarantine
+/// (integration pass §7 option (i), adopted 2026-12-19). Emits
+/// <c>ReturnRefunded</c> with the final returned lines: Finance settles the
+/// money against it, and Inventory releases/disposes the returned goods
+/// from the same event (L10).
 /// </summary>
 public sealed record ProcessRefundCommand(Guid ReturnId, Guid RefundId) : ICommand<RefundResponse>;
 
@@ -29,15 +36,18 @@ public sealed class ProcessRefundCommandHandler
     : IRequestHandler<ProcessRefundCommand, Result<RefundResponse>>
 {
     private readonly IReturnRepository _returns;
+    private readonly IReturnLineRepository _lines;
     private readonly IRefundRepository _refunds;
     private readonly IUnitOfWork _uow;
     private readonly IOutboxWriter _outbox;
     private readonly ITenantProvider _tenant;
 
-    public ProcessRefundCommandHandler(IReturnRepository returns, IRefundRepository refunds,
-        IUnitOfWork uow, IOutboxWriter outbox, ITenantProvider tenant)
+    public ProcessRefundCommandHandler(IReturnRepository returns,
+        IReturnLineRepository lines, IRefundRepository refunds, IUnitOfWork uow,
+        IOutboxWriter outbox, ITenantProvider tenant)
     {
         _returns = returns;
+        _lines = lines;
         _refunds = refunds;
         _uow = uow;
         _outbox = outbox;
@@ -66,6 +76,22 @@ public sealed class ProcessRefundCommandHandler
                 $"(current status: {ret.Status})."));
         }
 
+        var lines = await ReturnHelpers.ListAllLinesAsync(_lines, cmd.ReturnId, ct);
+        if (!ReturnHelpers.LinesFullyAccounted(lines))
+        {
+            return Result<RefundResponse>.Failure(Errors.Validation(
+                "Every line must be fully accounted (restocked + disposed = returned) " +
+                "before the refund can be processed."));
+        }
+
+        var storeId = ReturnHelpers.ReceivingStore(ret);
+        if (storeId is null)
+        {
+            return Result<RefundResponse>.Failure(Errors.Validation(
+                "This return has no receiving store recorded, so its outcome " +
+                "cannot name the store Inventory must move stock in."));
+        }
+
         var processed = refund.Process(DateTimeOffset.UtcNow);
         if (processed.IsFailure)
         {
@@ -80,8 +106,8 @@ public sealed class ProcessRefundCommandHandler
 
         await _outbox.AddAsync("Return", ret.Id, nameof(ReturnRefunded),
             new ReturnRefunded(_tenant.TenantId, ret.Id, refund.Id, ret.SourceType,
-                ret.SourceId, ret.StoreId, refund.Amount, refund.Method,
-                DateTimeOffset.UtcNow), ct);
+                ret.SourceId, storeId.Value, refund.Amount, refund.Method,
+                ReturnHelpers.ToLineItems(lines), DateTimeOffset.UtcNow), ct);
 
         await _uow.SaveChangesAsync(ct);
         return Result<RefundResponse>.Success(RefundResponse.From(refund));

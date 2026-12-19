@@ -1,4 +1,4 @@
-# Anaya — where we are now (2026-12-04)
+# Anaya — where we are now (2026-12-04; backend integration update 2026-12-19)
 
 One package with the three layers as they stand today. Open `STATUS.md`
 (this file) first, then the layer you want.
@@ -73,9 +73,17 @@ delivered all 302 tests (288 unit + 14 DB-gated). The complete Finance
 service, tests included, is in `backend/`.
 
 Known gaps, all recorded in the exit checks and `backend/BUILD_NOTES.md`:
-- Inventory still needs 5 consumer legs (POS sale, POS void, order
-  confirm/cancel/dispatch) plus the Returns legs — blocked on one
-  decision: which store an `OrderConfirmed` reservation belongs to.
+- **Inventory integration pass COMPLETE in code (2026-12-19):** legs
+  L1–L13 built (Slice 1 L1–L5, Slice 2 L6–L13), plus POS's first consumer
+  (ReturnReceived marks the sale RETURNED, per-line qty_returned) and
+  on-demand stock↔ledger reconciliation (`GET /api/reconciliation/stock`).
+  Full solution builds 0 warnings/0 errors here; live RabbitMQ/Postgres
+  proof is still owed on your machine (INVENTORY_EXIT_CHECK §2f–§2i,
+  POS_EXIT_CHECK §6, RETURNS §7, PROCUREMENT §2b, WAREHOUSE §3b) — drain
+  pre-2026-12-19 outbox rows first and apply the exit-check ALTERs.
+  Scheduled reconciliation + automatic Exceptions casing deferred to
+  S-E12.6; DLQ/backoff to S-E12.1. Next slice: Slice 3 (POS integrity
+  core + FE foundation) per the backlog plan.
 - Pricing has no Api (HTTP) tests and no validator tests.
 - `dotnet test` cannot run in this sandbox (vstest localhost TCP hangs);
   run the tests on your machine.
@@ -116,12 +124,12 @@ Steps 4–5, on your machine.
 
 ## Decisions still open (yours)
 
-- Inventory integration pass, §4: which store an `OrderConfirmed`
-  reservation belongs to (Options: Orders makes StoreId non-nullable at
-  confirm / defer reservation to fulfilment time / per-channel default
-  store — not recommended).
-- Returns refund cap: enforced against a caller-declared ReturnedValue;
-  storing the value on the return needs a DDL change — your call.
+- ~~Inventory integration pass §4 store pick~~ — settled 2026-12-19 under
+  your "keep implementing": fulfilling store required at order confirm
+  (and receiving store required at return receipt); reversible.
+- ~~Returns refund cap~~ — settled 2026-12-19: cap on the ReturnedValue
+  snapshot stored on return lines at receipt; caller-declared value
+  retired.
 - M01 sign-off: UoM values for the 5 named SKUs, RQ-06 Variants
   disposition, 17.8 Subcontracting disposition.
 - Ginesys fold-in: fold the verified Part 2 findings into R1/R6, fold

@@ -4,6 +4,7 @@ using Anaya.Pos.Application.Commands.DaySessions;
 using Anaya.Pos.Application.Commands.OfflineSync;
 using Anaya.Pos.Application.Commands.Sales;
 using Anaya.Pos.Application.Commands.SyncConflicts;
+using Anaya.Pos.Application.Consumers;
 using Anaya.Pos.Application.Queries.DaySessions;
 using Anaya.Pos.Application.Queries.OfflineSync;
 using Anaya.Pos.Application.Queries.Sales;
@@ -42,9 +43,9 @@ namespace Anaya.Pos.Tests;
 ///     ListSales, ListSaleLines, ListSalePayments; GetVoidById, ListVoids;
 ///     GetOfflineSyncQueueEntryById, ListOfflineSyncQueue;
 ///     GetSyncConflictById, ListSyncConflicts.
-///   Consumers (0): POS publishes only — it listens to no other service's
-///     events. RETURNED exists in the DDL for the Returns service (5010);
-///     no command in this service sets it yet.
+///   Consumers (1): ReturnReceived (built 2026-12-19, S-E1.8) marks the
+///     original sale RETURNED and accumulates returned qty per line;
+///     ORDER-source returns ack as a no-op, over-returns fail (nack).
 ///   Outbox events (6, Shared.Contracts): PosDaySessionOpened (aggregate
 ///     "DaySession"), PosDaySessionClosed (aggregate "DaySession"),
 ///     PosSaleCompleted (aggregate "Sale"), PosSaleVoided (aggregate
@@ -1445,6 +1446,180 @@ public sealed class HandlerTests
         listed.Value!.Total.Should().Be(2);
     }
 
+
+    // ------------------------------------------------------------------
+    // ReturnReceived consumer (S-E1.8): sale RETURNED + per-line qty.
+    // ------------------------------------------------------------------
+
+    private static ReturnReceived ReturnEvent(Guid saleId, string sourceType,
+        params (Guid SkuId, decimal Qty)[] lines) =>
+        new(Guid.NewGuid(), Guid.NewGuid(), "RET-1", sourceType, saleId, StoreId,
+            lines.Select(l => new ReturnLineItem(l.SkuId, l.Qty, 0m, 0m, "GOOD")).ToList(),
+            DateTimeOffset.UtcNow);
+
+    /// <summary>A COMPLETED sale with the given (SKU, qty) lines at ₹100 each.</summary>
+    private static async Task<Sale> SeedCompletedSaleWithLinesAsync(World world,
+        params (Guid SkuId, decimal Qty)[] lines)
+    {
+        var session = world.SeedSession();
+        var sale = world.SeedDraftSale(session.Id, "INV-RET", "key-ret");
+        foreach (var (skuId, qty) in lines)
+        {
+            world.SeedSaleLine(sale.Id, qty, 100m, 0m, 0m, skuId);
+        }
+
+        world.RecalculateSale(sale.Id);
+        world.SeedPayment(sale.Id, "CASH", lines.Sum(l => l.Qty) * 100m, "AUTHORISED");
+        var completed = await world.CompleteSaleHandler().Handle(
+            new CompleteSaleCommand(sale.Id), CancellationToken.None);
+        completed.IsSuccess.Should().BeTrue();
+        return sale;
+    }
+
+    [Fact]
+    public async Task ReturnReceived_PosSale_MarksReturned_AndTracksLineQty()
+    {
+        var world = new World();
+        var skuId = Guid.NewGuid();
+        var sale = await SeedCompletedSaleWithLinesAsync(world, (skuId, 10m));
+
+        var result = await world.ReturnReceivedHandler().HandleAsync(
+            ReturnEvent(sale.Id, "POS_SALE", (skuId, 4m)), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        sale.Status.Should().Be(Sale.Returned);
+        var line = world.Lines.Items.Single(l => l.SaleId == sale.Id);
+        line.QtyReturned.Should().Be(4m);
+        line.RemainingToReturn.Should().Be(6m);
+    }
+
+    [Fact]
+    public async Task ReturnReceived_SecondPartialReturn_Accumulates_AndStaysReturned()
+    {
+        var world = new World();
+        var skuId = Guid.NewGuid();
+        var sale = await SeedCompletedSaleWithLinesAsync(world, (skuId, 10m));
+        var handler = world.ReturnReceivedHandler();
+
+        (await handler.HandleAsync(ReturnEvent(sale.Id, "POS_SALE", (skuId, 4m)),
+            CancellationToken.None)).IsSuccess.Should().BeTrue();
+        (await handler.HandleAsync(ReturnEvent(sale.Id, "POS_SALE", (skuId, 6m)),
+            CancellationToken.None)).IsSuccess.Should().BeTrue();
+
+        sale.Status.Should().Be(Sale.Returned);
+        world.Lines.Items.Single(l => l.SaleId == sale.Id).QtyReturned.Should().Be(10m);
+    }
+
+    [Fact]
+    public async Task ReturnReceived_Redelivery_IsNoOp_NoDoubleCount()
+    {
+        var world = new World();
+        var skuId = Guid.NewGuid();
+        var sale = await SeedCompletedSaleWithLinesAsync(world, (skuId, 10m));
+        var evt = ReturnEvent(sale.Id, "POS_SALE", (skuId, 4m));
+        var handler = world.ReturnReceivedHandler();
+
+        (await handler.HandleAsync(evt, CancellationToken.None)).IsSuccess.Should().BeTrue();
+        (await handler.HandleAsync(evt, CancellationToken.None)).IsSuccess.Should().BeTrue();
+
+        world.Lines.Items.Single(l => l.SaleId == sale.Id).QtyReturned.Should().Be(4m);
+    }
+
+    [Fact]
+    public async Task ReturnReceived_BeyondSoldQty_Fails_AndMutatesNothing()
+    {
+        var world = new World();
+        var skuId = Guid.NewGuid();
+        var sale = await SeedCompletedSaleWithLinesAsync(world, (skuId, 10m));
+        var handler = world.ReturnReceivedHandler();
+        (await handler.HandleAsync(ReturnEvent(sale.Id, "POS_SALE", (skuId, 7m)),
+            CancellationToken.None)).IsSuccess.Should().BeTrue();
+
+        // 7 already returned; 4 more exceeds the 10 sold — the repeat-return
+        // guard. Returns itself never checks against the source sale.
+        var over = await handler.HandleAsync(
+            ReturnEvent(sale.Id, "POS_SALE", (skuId, 4m)), CancellationToken.None);
+
+        over.IsFailure.Should().BeTrue();
+        world.Lines.Items.Single(l => l.SaleId == sale.Id).QtyReturned.Should().Be(7m);
+    }
+
+    [Fact]
+    public async Task ReturnReceived_SkuNeverSold_Fails()
+    {
+        var world = new World();
+        var sale = await SeedCompletedSaleWithLinesAsync(world, (Guid.NewGuid(), 2m));
+
+        var result = await world.ReturnReceivedHandler().HandleAsync(
+            ReturnEvent(sale.Id, "POS_SALE", (Guid.NewGuid(), 1m)), CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        sale.Status.Should().Be(Sale.Completed);
+    }
+
+    [Fact]
+    public async Task ReturnReceived_OrderSource_AcksAsNoOp()
+    {
+        var world = new World();
+        var skuId = Guid.NewGuid();
+        var sale = await SeedCompletedSaleWithLinesAsync(world, (skuId, 10m));
+
+        var result = await world.ReturnReceivedHandler().HandleAsync(
+            ReturnEvent(sale.Id, "ORDER", (skuId, 4m)), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        sale.Status.Should().Be(Sale.Completed);
+        world.Lines.Items.Single(l => l.SaleId == sale.Id).QtyReturned.Should().Be(0m);
+    }
+
+    [Fact]
+    public async Task ReturnReceived_VoidedSale_Fails()
+    {
+        var world = new World();
+        var skuId = Guid.NewGuid();
+        var sale = await SeedCompletedSaleWithLinesAsync(world, (skuId, 2m));
+        var voided = await world.VoidSaleHandler().Handle(
+            new VoidSaleCommand(sale.Id,
+                new VoidSaleRequest("CUSTOMER_LEFT", VoidedBy, ApprovedBy)),
+            CancellationToken.None);
+        voided.IsSuccess.Should().BeTrue();
+
+        var result = await world.ReturnReceivedHandler().HandleAsync(
+            ReturnEvent(sale.Id, "POS_SALE", (skuId, 1m)), CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        sale.Status.Should().Be(Sale.Voided);
+    }
+
+    [Fact]
+    public async Task ReturnReceived_UnknownSale_Fails_ForRetry()
+    {
+        var world = new World();
+
+        var result = await world.ReturnReceivedHandler().HandleAsync(
+            ReturnEvent(Guid.NewGuid(), "POS_SALE", (Guid.NewGuid(), 1m)),
+            CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("not_found");
+    }
+
+    [Fact]
+    public async Task ReturnReceived_SkuOnTwoLines_AllocatesAcrossLines()
+    {
+        var world = new World();
+        var skuId = Guid.NewGuid();
+        var sale = await SeedCompletedSaleWithLinesAsync(world, (skuId, 3m), (skuId, 5m));
+
+        var result = await world.ReturnReceivedHandler().HandleAsync(
+            ReturnEvent(sale.Id, "POS_SALE", (skuId, 6m)), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        var lines = world.Lines.Items.Where(l => l.SaleId == sale.Id).ToList();
+        lines.Sum(l => l.QtyReturned).Should().Be(6m);
+        lines.Should().OnlyContain(l => l.QtyReturned <= l.Qty);
+    }
+
     // ------------------------------------------------------------------
     // World + fakes.
     // ------------------------------------------------------------------
@@ -1463,6 +1638,7 @@ public sealed class HandlerTests
         public FakeVoidRepository Voids { get; }
         public FakeOfflineSyncQueueRepository Queue { get; }
         public FakeSyncConflictRepository Conflicts { get; }
+        public FakeInboxStore Inbox { get; } = new();
 
         public World()
         {
@@ -1481,6 +1657,7 @@ public sealed class HandlerTests
             Uow.RegisterFlush(Voids.Flush);
             Uow.RegisterFlush(Queue.Flush);
             Uow.RegisterFlush(Conflicts.Flush);
+            Uow.RegisterFlush(Inbox.Flush);
         }
 
         public ITenantProvider Tenant => new FixedTenantProvider(TenantId);
@@ -1524,6 +1701,9 @@ public sealed class HandlerTests
             new(Conflicts, Uow, Outbox, Tenant);
         public ResolveSyncConflictCommandHandler ResolveSyncConflictHandler() =>
             new(Conflicts, Uow);
+
+        public ReturnReceivedHandler ReturnReceivedHandler() =>
+            new(Inbox, Sales, Lines, Uow);
 
         public GetDaySessionByIdQueryHandler GetDaySessionByIdHandler() => new(Sessions);
         public ListDaySessionsQueryHandler ListDaySessionsHandler() => new(Sessions);
@@ -1864,5 +2044,36 @@ internal sealed class RecordingOutboxWriter : IOutboxWriter
     {
         Written.Add((aggregateType, aggregateId, eventType, payload));
         return Task.CompletedTask;
+    }
+}
+
+/// <summary>
+/// In-memory inbox with EF-like staging: a recorded event id only becomes
+/// durable on SaveChanges (Flush). One fake-only difference: in production
+/// a failed handler's scope is disposed, discarding the staged inbox row
+/// so the redelivery retries cleanly; here the staged id stays pending for
+/// the World's lifetime, so no test redelivers a failed event in one World.
+/// </summary>
+internal sealed class FakeInboxStore : IInboxStore
+{
+    private readonly HashSet<string> _committed = new();
+    private readonly HashSet<string> _pending = new();
+
+    public Task<bool> TryRecordAsync(string eventId, Guid tenantId,
+        CancellationToken ct = default)
+    {
+        if (_committed.Contains(eventId) || _pending.Contains(eventId))
+        {
+            return Task.FromResult(false);
+        }
+
+        _pending.Add(eventId);
+        return Task.FromResult(true);
+    }
+
+    public void Flush()
+    {
+        _committed.UnionWith(_pending);
+        _pending.Clear();
     }
 }

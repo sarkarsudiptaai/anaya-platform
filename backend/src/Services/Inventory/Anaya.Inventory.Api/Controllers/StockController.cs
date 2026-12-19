@@ -22,6 +22,12 @@ public sealed class StockController : ApiControllerBase
         _sender = sender;
     }
 
+    /// <summary>
+    /// Direct manual transfer between stores (adjustment use only). A
+    /// Warehouse stock-transfer document moves its quantities through the
+    /// dispatch/receipt events (integration pass §8 L12/L13) — do not call
+    /// this for one, it would double-post.
+    /// </summary>
     [HttpPost("transfer")]
     [RequirePermission("inventory.write")]
     public async Task<ActionResult<TransferStockResponse>> Transfer(

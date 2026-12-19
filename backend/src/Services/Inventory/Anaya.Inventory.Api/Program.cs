@@ -92,6 +92,22 @@ builder.Services.AddScoped<PosSaleVoidedHandler>();
 builder.Services.AddScoped<OrderConfirmedHandler>();
 builder.Services.AddScoped<OrderCancelledHandler>();
 builder.Services.AddScoped<OrderFulfilmentDispatchedHandler>();
+// Inventory integration pass L6–L10 (2026-12-19): returns receipt posts in
+// then quarantines, restock/dispose/exchange/refund disposition the
+// quarantined goods (mixed restock+dispose in one event), exchange also
+// posts the replacement out.
+builder.Services.AddScoped<ReturnReceivedHandler>();
+builder.Services.AddScoped<ReturnRestockedHandler>();
+builder.Services.AddScoped<ReturnDisposedHandler>();
+builder.Services.AddScoped<ReturnExchangedHandler>();
+builder.Services.AddScoped<ReturnRefundedHandler>();
+// Inventory integration pass L11–L13 (2026-12-19): a completed supplier
+// return posts out of the GRN's store; a warehouse transfer posts out of
+// the source store at dispatch and into the destination at receipt (short
+// receipt leaves the difference in neither store).
+builder.Services.AddScoped<ProcurementSupplierReturnCompletedHandler>();
+builder.Services.AddScoped<WarehouseStockTransferDispatchedHandler>();
+builder.Services.AddScoped<WarehouseStockTransferReceivedHandler>();
 
 builder.Services.AddHostedService<OutboxRelayWorker>();
 builder.Services.AddHostedService<ProcurementGoodsReceivedConsumerWorker>();
@@ -102,12 +118,23 @@ builder.Services.AddHostedService<PosSaleVoidedConsumerWorker>();
 builder.Services.AddHostedService<OrderConfirmedConsumerWorker>();
 builder.Services.AddHostedService<OrderCancelledConsumerWorker>();
 builder.Services.AddHostedService<OrderFulfilmentDispatchedConsumerWorker>();
+builder.Services.AddHostedService<ReturnReceivedConsumerWorker>();
+builder.Services.AddHostedService<ReturnRestockedConsumerWorker>();
+builder.Services.AddHostedService<ReturnDisposedConsumerWorker>();
+builder.Services.AddHostedService<ReturnExchangedConsumerWorker>();
+builder.Services.AddHostedService<ReturnRefundedConsumerWorker>();
+builder.Services.AddHostedService<ProcurementSupplierReturnCompletedConsumerWorker>();
+builder.Services.AddHostedService<WarehouseStockTransferDispatchedConsumerWorker>();
+builder.Services.AddHostedService<WarehouseStockTransferReceivedConsumerWorker>();
 // All consumers are wired: each event carries its store (GRN and POS events
 // carry StoreId; Production events carry the work order's store — store_id
 // on work_orders, added 2026-12-04; OrderConfirmed carries the fulfilling
-// store, enforced at confirm), or the store is recovered from the
-// reservation row (OrderCancelled / OrderFulfilmentDispatched), so the
-// store never comes from a guess or the ambient tenant provider.
+// store, enforced at confirm; Returns events carry the receiving store,
+// required at receipt since 2026-12-19; the supplier-return event carries
+// the GRN's store, copied at create; transfer events carry both stores and
+// their lines), or the store is recovered from the reservation row
+// (OrderCancelled / OrderFulfilmentDispatched), so the store never comes
+// from a guess or the ambient tenant provider.
 builder.Services.AddHealthChecks().AddDbContextCheck<InventoryDbContext>("inventory-db");
 
 var app = builder.Build();

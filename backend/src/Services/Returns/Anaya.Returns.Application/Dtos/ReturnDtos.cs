@@ -2,7 +2,14 @@ using Anaya.Returns.Domain;
 
 namespace Anaya.Returns.Application;
 
-public sealed record AddReturnLineRequest(Guid SkuId, decimal QtyReturned, string Condition);
+/// <summary>
+/// One line at receipt. ReturnedValue is the price snapshot of the returned
+/// goods on this line (line total, from the source sale/order), stored once
+/// and used as the refund cap (D-A9). Optional on the wire for compatibility
+/// — omitted means 0, and a return whose lines total 0 cannot be refunded.
+/// </summary>
+public sealed record AddReturnLineRequest(Guid SkuId, decimal QtyReturned, string Condition,
+    decimal ReturnedValue = 0m);
 
 public sealed record UpdateReturnLineRequest(string Condition, decimal QtyRestocked,
     decimal QtyDisposed);
@@ -23,9 +30,10 @@ public sealed record ReturnResponse(Guid Id, string ReturnNumber, string SourceT
 
 public sealed record ReturnLineResponse(Guid Id, Guid ReturnId, Guid SkuId,
     decimal QtyReturned, decimal QtyRestocked, decimal QtyDisposed, string Condition,
+    decimal ReturnedValue,
     DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, int Version)
 {
     public static ReturnLineResponse From(ReturnLine e) => new(e.Id, e.ReturnId, e.SkuId,
-        e.QtyReturned, e.QtyRestocked, e.QtyDisposed, e.Condition,
+        e.QtyReturned, e.QtyRestocked, e.QtyDisposed, e.Condition, e.ReturnedValue,
         e.CreatedAt, e.UpdatedAt, e.Version);
 }

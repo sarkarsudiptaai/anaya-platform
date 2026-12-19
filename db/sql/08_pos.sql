@@ -86,6 +86,8 @@ CREATE TABLE sale_lines (
     sale_id     uuid NOT NULL REFERENCES sales (id),
     sku_id      uuid NOT NULL, -- references catalog.skus, no FK across services
     qty         numeric(18,4) NOT NULL,
+    qty_returned numeric(18,4) NOT NULL DEFAULT 0
+        CHECK (qty_returned >= 0 AND qty_returned <= qty), -- accumulated by the ReturnReceived consumer (2026-12-19); a bill cannot be returned beyond what it sold
     unit_price  numeric(18,2) NOT NULL,
     discount    numeric(18,2) NOT NULL DEFAULT 0,
     tax_rate    numeric(5,2) NOT NULL,

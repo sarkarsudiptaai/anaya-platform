@@ -42,9 +42,8 @@ public sealed class ReturnsHandler
 
         foreach (var line in evt.Lines)
         {
-            var dims = evt.StoreId is not null
-                ? KpiDimensions.ForSkuInStore(line.SkuId, evt.StoreId.Value)
-                : new KpiDimensions(null, null, line.SkuId, null, null, null);
+            // StoreId is non-nullable since 2026-12-19 (required at receipt).
+            var dims = KpiDimensions.ForSkuInStore(line.SkuId, evt.StoreId);
 
             var rate = await _updater.AddDeltaAsync(evt.TenantId, "K31", week, dims,
                 new Dictionary<string, decimal> { ["unitsReturned"] = line.QtyReturned },
@@ -54,9 +53,7 @@ public sealed class ReturnsHandler
                 return Result.Failure(rate.Error!);
             }
 
-            var conditionDims = evt.StoreId is not null
-                ? KpiDimensions.ForStore(evt.StoreId.Value)
-                : KpiDimensions.Empty;
+            var conditionDims = KpiDimensions.ForStore(evt.StoreId);
             var condition = await _updater.AddDeltaAsync(evt.TenantId, "K32", month,
                 conditionDims,
                 new Dictionary<string, decimal>
@@ -82,9 +79,7 @@ public sealed class ReturnsHandler
         }
 
         var day = PeriodKeys.Day(evt.OccurredAt);
-        var dims = evt.StoreId is not null
-            ? KpiDimensions.ForStore(evt.StoreId.Value)
-            : KpiDimensions.Empty;
+        var dims = KpiDimensions.ForStore(evt.StoreId);
 
         var ageing = await _updater.AddDeltaAsync(evt.TenantId, "K33", day, dims,
             new Dictionary<string, decimal> { ["refundedAmount"] = evt.Amount },

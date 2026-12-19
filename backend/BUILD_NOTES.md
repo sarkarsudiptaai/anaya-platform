@@ -979,3 +979,189 @@ No new KPI formula invented; D8's formulas are the definitions.
   §2f. Known limit: permanently-failing events hot-loop on requeue (no
   DLQ/backoff in the worker pattern); stale pre-change outbox payloads
   must be drained first.
+
+## Inventory integration pass L6–L10 + stored refund cap — built 2026-12-19
+
+- Slice 2 part A (Babi: "move on"). Five new Inventory consumers + workers
+  (ReturnReceived/Restocked/Disposed/Exchanged/Refunded), mirroring L1–L5
+  exactly: queues `inventory.return-*`, routing key = event name, tenant
+  override from the event, inbox-idempotent, handler-owns-transaction,
+  ack/nack, no generic base. L6 PostIn (RETURN/ReturnId) then quarantine
+  in one transaction (the §7.1 sold-through trap); L7 releases restocked
+  AND disposes disposed (mixed 7/3, one OUT row QUARANTINE_DISPOSAL);
+  L8 disposes; L9 = L7 disposition + PostOut replacement
+  (EXCHANGE/ReturnId), replacement availability judged after the restock
+  release; L10 = L7 disposition only, Finance untouched. Duplicate SKUs
+  aggregated, all validated before any movement. Dispose writes its
+  single ledger OUT — no double-post. `StockBalanceRepository` lookups
+  check tracked rows first (L6 quarantines on a balance PostIn just
+  created in the same transaction; an EF query alone would miss it).
+- Contract changes (Shared Contracts Events.cs): every Returns event's
+  `StoreId` Guid? → Guid (required at receipt, §7.2(a) — CreateReturn
+  refuses missing/empty; entity/column stay nullable for pre-rule rows,
+  outcome on a legacy store-less return refused); `Lines` added to
+  `ReturnExchanged`/`ReturnRefunded` (§7 option (i)) with the
+  fully-accounted guard in CreateExchange/ProcessRefund exactly as
+  MarkRestocked. Reporting's ReturnsHandler updated for non-nullable
+  store. Stale pre-change Returns outbox payloads (empty store, no
+  lines) fail and requeue in L6–L10 — drain before first run.
+- Refund cap on stored ReturnedValue (D-A9): `return_lines.returned_value
+  numeric(18,2) NOT NULL DEFAULT 0 CHECK (>= 0)` in `sql/10_returns.sql`
+  + the identical anaya-complete copy; ALTER for existing DBs in
+  RETURNS_EXIT_CHECK §5. Snapshot supplied per line at receipt
+  (`AddReturnLineRequest.ReturnedValue`, optional on the wire, default
+  0); cap = stored line total, cumulative across non-FAILED refunds.
+  `CreateRefundRequest.ReturnedValue` retired (stale field ignored by
+  JSON binding). `ReturnLineResponse` now exposes `returnedValue`.
+- Tests: +11 Inventory handler tests (sold-through quarantine trap,
+  never-stocked + duplicate aggregation, empty store, mixed 7/3,
+  over-quarantine failure, dispose, exchange disposition+replacement,
+  same-SKU replacement, unavailable replacement, refund disposition,
+  no-lines failure), +4 Returns handler (missing store, stored-snapshot
+  cap, unaccounted exchange/refund), +3 Returns domain; existing
+  exchange/refund/API/DB flows updated to account lines and carry
+  store + stored value.
+- Verified here: full `Anaya.sln` Release build 0 warnings 0 errors.
+  `dotnet test` cannot run in this VM; Inventory/Returns/Reporting unit
+  tests executed via reflection console harness: 470 pass, 14 fail —
+  all new/changed tests pass; the 14 failures are pre-existing in
+  untouched areas (Inventory transfer/allocation/adjustment/cycle-count/
+  expire/ATP assertions, Returns validator CustomerId + ListReturns,
+  Reporting forecast). Live RabbitMQ/Postgres proof owed:
+  INVENTORY_EXIT_CHECK §2g, RETURNS_EXIT_CHECK §7. L11–L13, POS
+  RETURNED consumer and reconciliation untouched (other implementers).
+
+## Inventory integration pass L11–L13 — built 2026-12-19
+
+- Slice 2 part B (Babi: "move on"). Three new Inventory consumers +
+  workers mirroring L1–L10 exactly (queues
+  `inventory.procurement-supplier-return-completed`,
+  `inventory.warehouse-stock-transfer-dispatched`,
+  `inventory.warehouse-stock-transfer-received`; routing key = event
+  name, tenant override from the event, inbox-idempotent,
+  handler-owns-transaction, ack/nack, no generic base). L11 PostOut
+  (SUPPLIER_RETURN/SupplierReturnId) from the GRN store; L12 PostOut per
+  aggregated SKU from FromStoreId; L13 PostIn per aggregated SKU of
+  QtyReceived into ToStoreId — document type TRANSFER, document id
+  TransferId, movement TRANSFER_OUT/TRANSFER_IN. Short receipt leaves the
+  difference in neither store; no Inventory in-transit balance invented
+  (later story), gap explicit in the exit checks. All lines validated
+  before any movement; no-lines/empty-store payloads fail and nack,
+  never skip. Zero-received lines post nothing.
+- Contract changes (Shared Contracts Events.cs):
+  `ProcurementSupplierReturnCompleted` gains non-nullable `StoreId`
+  (copied from the GRN onto `supplier_returns.store_id uuid NOT NULL` at
+  create — both SQL copies; backfill ALTER in PROCUREMENT_EXIT_CHECK
+  §2b; legacy store-less return refused at completion;
+  `SupplierReturnResponse` exposes `storeId`);
+  `WarehouseStockTransferDispatched`/`Received` gain `Lines`
+  (SkuId/Qty, SkuId/QtyReceived) emitted from the transfer lines
+  (dispatch pages past the 100-row ListAsync cap). Reporting consumes
+  none of the three events (checked). Stale pre-change outbox payloads
+  (empty store, no lines) fail and requeue — drain before first run.
+- Cumulative supplier-return cap at source: APPROVED+COMPLETED
+  (non-DRAFT) returns against the GRN/SKU + new qty ≤ GRN accepted qty,
+  checked at create and at approve (DRAFTs don't count — no draft
+  cancel/delete exists; two full-quantity drafts creatable, second
+  approval rejected). Handler-enforced; concurrent approvals can race,
+  Inventory's negative-stock guard is the backstop.
+- Manual `TransferStock` fenced by documentation only (command/DTO/
+  controller XML docs + INVENTORY §2c/§2h, WAREHOUSE §3b): direct
+  adjustments only, no longer the transfer document's quantity leg. No
+  code guard — the request carries no document reference to reject
+  against. `StockPostingService.PostIn/PostOut` gained an optional
+  movement-type override for TRANSFER_IN/TRANSFER_OUT, which also fixed
+  manual TransferStock writing OUT/IN against its documented convention
+  and its idempotency-replay lookup (which searched for a TRANSFER_IN
+  row that was never written). CompleteAllocation's IN row still writes
+  plain IN against its TRANSFER_IN doc — pre-existing, untouched.
+- Tests: +9 Inventory handler (L11 post-out/redelivery/insufficient/
+  no-store, L12+L13 full move + redelivery, short receipt 10→8,
+  duplicate-SKU aggregation both legs, validate-all failure, no-lines
+  failure), +3 Procurement handler (cap at create after approval, cap
+  at second approval, partial quantities), +1 Procurement domain (empty
+  store), Warehouse dispatch/receive payload line assertions extended.
+  Five broken assertions in the exact tests touched were corrected
+  (seed GRN/stock rows polluting outbox/ledger emptiness checks).
+- Verified here: full `Anaya.sln` Release build 0 warnings 0 errors.
+  `dotnet test` cannot run in this VM; Inventory/Procurement/Warehouse
+  unit tests executed via reflection console harness: 604 pass, 19 fail,
+  48 skip (DB-gated + API-fixture tests the harness cannot construct) —
+  all new/changed tests pass; the 19 failures are pre-existing in
+  untouched areas (Inventory expire/allocation/quarantine/dispose/
+  adjustment/cycle-count/ATP, Procurement invoice-match, Warehouse
+  validator property names). Live RabbitMQ/Postgres proof owed:
+  INVENTORY_EXIT_CHECK §2h, PROCUREMENT_EXIT_CHECK §2b,
+  WAREHOUSE_EXIT_CHECK §3b. POS RETURNED consumer and reconciliation
+  untouched (part C).
+
+## Slice 2 part C — POS RETURNED consumer + leg reconciliation — built 2026-12-19
+
+- Slice 2 final part (Babi: "move on"). POS's first consumer:
+  `ReturnReceivedHandler` + worker mirroring the Inventory consumers
+  exactly (queue `pos.return-received`, routing key = event name, tenant
+  override from the event, inbox-idempotent `ReturnReceived:{ReturnId}`,
+  handler-owns-transaction, ack/nack, no generic base). POS already had
+  the inbox table/store/DI — no DDL needed there. Only
+  `SourceType = POS_SALE` is POS's; ORDER/other sources ack as a no-op
+  (inbox kept). Sale COMPLETED → RETURNED (further partial returns stay
+  RETURNED; `Sale.MarkReturned`), per-line returned quantity accumulates
+  in new `sale_lines.qty_returned numeric(18,4) NOT NULL DEFAULT 0
+  CHECK (0 <= qty_returned <= qty)` (both SQL copies; ALTER for existing
+  DBs in POS_EXIT_CHECK §6; EF mapping + check constraint;
+  `SaleLineResponse.qtyReturned`). Duplicate SKUs aggregate; a SKU on
+  several sale lines allocates across them in line order; sale lines page
+  past the 100-row repository cap.
+- Repeat-return guard decision: Returns does NOT guard against the
+  source sale (verified at CreateReturnCommand — SourceId is a
+  cross-service reference it never reads, and no cumulative-return check
+  exists there), so the cap is enforced in the POS consumer as the
+  backstop: cumulative returned per SKU beyond sold, a SKU never sold, a
+  DRAFT/VOIDED sale, or an unknown sale all fail and nack/requeue,
+  mutating nothing (validate-all-before-mutate). GAP recorded, not
+  silently scoped-in: a Returns-side guard at receipt (cumulative
+  returns vs source document) still does not exist — it needs a
+  cross-service read pattern the platform does not have yet; until then
+  an over-return is created in Returns, its Inventory stock leg may post,
+  and the POS leg requeues visibly. Fix belongs with the cross-service
+  read / S-E5.8 return-policy work.
+- Leg reconciliation (S-E1.9) in Inventory: on-demand
+  `GET /api/reconciliation/stock` (inventory.read, optional store/SKU
+  scope; MediatR query + validator, thin controller). Per (SKU, store):
+  physical vs ledger projection, reserved vs ACTIVE reservations
+  remaining, allocated vs APPROVED allocations, negative available,
+  missing balance, unresolvable adjustment; break rows carry both sides,
+  empty = clean. ADJUSTMENT sign recovery: ledger qty is
+  Math.Abs(delta), so direction is recovered exactly from the
+  Inventory-owned source document (StockAdjustment.QtyDelta /
+  cycle-count counted−system variance, absolute quantities must agree)
+  else UNRESOLVED_ADJUSTMENT — never silently clean. Boundary stated in
+  code + INVENTORY_EXIT_CHECK §2i: quarantined qty reported, not
+  reconciled against open returns (Returns-owned); sales↔stock POS-side;
+  in-transit = L12/L13 ledger pair. No scheduler pattern exists in
+  Inventory and Exceptions has no consumer (Inventory has no
+  cross-service client pattern), so scheduled runs + automatic
+  Exceptions casing are deferred to S-E12.6 — breaks return in the
+  response. In-memory paging over the tenant's rows; set-based SQL is
+  the S-E12.6 shape.
+- Tests: +9 POS handler (mark RETURNED + line qty, second partial
+  accumulates, redelivery no double-count, over-return fails mutating
+  nothing, SKU never sold, ORDER no-op, voided-sale failure, unknown
+  sale, multi-line allocation), +3 POS domain (MarkReturned
+  completed/stays, draft+voided fail, RecordReturn cap), +8 Inventory
+  handler (clean zero breaks, seeded ledger-without-balance break,
+  balance-without-ledger break, reserved-bucket drift, signed adjustment
+  recovered clean, cycle-count variance recovered clean, unresolvable
+  adjustment reported, ledger-only missing balance). Exit-check test
+  counts updated (POS 217, Inventory 219).
+- Verified here: full `Anaya.sln` Release build 0 warnings 0 errors.
+  `dotnet test` cannot run in this VM; POS + Inventory unit tests
+  executed via reflection console harness: POS 189 pass / 8 fail,
+  Inventory 196 pass / 8 fail (API-fixture + DB-gated not run by the
+  harness) — all 20 new tests pass; the 16 failures are pre-existing in
+  untouched areas (POS close-day expected-cash, validator property
+  names; Inventory expire/allocation/quarantine/dispose/adjustment/
+  cycle-count/ATP — same set parts A/B reported). Live RabbitMQ/Postgres
+  proof owed: POS_EXIT_CHECK §6, INVENTORY_EXIT_CHECK §2i. Slice 2 is
+  complete in code; next is Slice 3 (POS integrity core + FE
+  foundation). No GitHub push (per instruction).

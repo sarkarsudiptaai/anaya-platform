@@ -28,13 +28,13 @@ public sealed record SaleResponse(Guid Id, string InvoiceNumber, Guid StoreId, G
 }
 
 public sealed record SaleLineResponse(Guid Id, Guid SaleId, Guid SkuId, decimal Qty,
-    decimal UnitPrice, decimal Discount, decimal TaxRate, decimal TaxAmount,
-    decimal LineTotal, Guid? BatchId, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
-    int Version)
+    decimal QtyReturned, decimal UnitPrice, decimal Discount, decimal TaxRate,
+    decimal TaxAmount, decimal LineTotal, Guid? BatchId, DateTimeOffset CreatedAt,
+    DateTimeOffset UpdatedAt, int Version)
 {
     public static SaleLineResponse From(SaleLine e) => new(e.Id, e.SaleId, e.SkuId, e.Qty,
-        e.UnitPrice, e.Discount, e.TaxRate, e.TaxAmount, e.LineTotal, e.BatchId,
-        e.CreatedAt, e.UpdatedAt, e.Version);
+        e.QtyReturned, e.UnitPrice, e.Discount, e.TaxRate, e.TaxAmount, e.LineTotal,
+        e.BatchId, e.CreatedAt, e.UpdatedAt, e.Version);
 }
 
 public sealed record SalePaymentResponse(Guid Id, Guid SaleId, string Method, decimal Amount,

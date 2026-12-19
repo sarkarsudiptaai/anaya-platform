@@ -27,7 +27,10 @@ CREATE TABLE returns (
     return_number   text NOT NULL UNIQUE,
     source_type     text NOT NULL CHECK (source_type IN ('POS_SALE', 'ORDER')),
     source_id       uuid NOT NULL, -- references pos.sales or orders.orders, no FK across services
-    store_id        uuid, -- references master.organisation store, no FK across services
+    store_id        uuid, -- references master.organisation store, no FK across services.
+                    -- Required at receipt since 2026-12-19 (enforced in the
+                    -- Returns service, integration pass §7.2(a)); the column
+                    -- stays nullable for rows created before the rule.
     customer_id     uuid, -- references customer.customers, no FK across services
     status          text NOT NULL CHECK (status IN ('RECEIVED', 'UNDER_INSPECTION', 'RESTOCKED', 'EXCHANGED', 'REFUNDED', 'DISPOSED', 'CLOSED')),
     reason_code     text NOT NULL, -- TO CONFIRM: return reason-code set (M01 ORG-12–14)
@@ -48,7 +51,10 @@ CREATE INDEX idx_returns_status ON returns (status);
 
 -- ----------------------------------------------------------------------------
 -- Return lines: one SKU per line, with how much was restocked or disposed
--- after inspection. Nothing is restocked before inspection.
+-- after inspection. Nothing is restocked before inspection. returned_value
+-- is the price snapshot of the returned goods on the line (line total, from
+-- the source sale/order at receipt, stored once — D-A9, 2026-12-19); the
+-- refund cap is the sum over the return's lines.
 -- ----------------------------------------------------------------------------
 CREATE TABLE return_lines (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -58,6 +64,7 @@ CREATE TABLE return_lines (
     qty_returned    numeric(18,4) NOT NULL,
     qty_restocked   numeric(18,4) NOT NULL DEFAULT 0,
     qty_disposed    numeric(18,4) NOT NULL DEFAULT 0,
+    returned_value  numeric(18,2) NOT NULL DEFAULT 0 CHECK (returned_value >= 0),
     condition       text NOT NULL CHECK (condition IN ('GOOD', 'DAMAGED', 'EXPIRED')),
     created_at      timestamptz NOT NULL DEFAULT now(),
     updated_at      timestamptz NOT NULL DEFAULT now(),

@@ -165,10 +165,12 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
 
     private void ConfigureSaleLine(EntityTypeBuilder<SaleLine> e)
     {
-        ConfigureAuditable(e, "sale_lines");
+        ConfigureAuditable(e, "sale_lines", tb => tb.HasCheckConstraint(
+            "CK_SaleLines_QtyReturned", "qty_returned >= 0 AND qty_returned <= qty"));
         e.Property(x => x.SaleId).HasColumnName("sale_id");
         e.Property(x => x.SkuId).HasColumnName("sku_id");
         e.Property(x => x.Qty).HasColumnName("qty").HasColumnType("numeric(18,4)");
+        e.Property(x => x.QtyReturned).HasColumnName("qty_returned").HasColumnType("numeric(18,4)");
         e.Property(x => x.UnitPrice).HasColumnName("unit_price").HasColumnType("numeric(18,2)");
         e.Property(x => x.Discount).HasColumnName("discount").HasColumnType("numeric(18,2)");
         e.Property(x => x.TaxRate).HasColumnName("tax_rate").HasColumnType("numeric(5,2)");

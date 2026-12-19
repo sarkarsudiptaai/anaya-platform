@@ -6,12 +6,12 @@ namespace Anaya.Returns.Domain;
 /// Money back to the customer. Approval is separate from processing, so a
 /// refund can be held for review (anomaly A03 refund fraud): PENDING →
 /// APPROVED → PROCESSED, FAILED from PENDING or APPROVED. Processing a refund
-/// is what marks the return REFUNDED. The refund amount is the operator-entered
-/// amount from the source sale/order — this service carries no prices (the DDL
-/// has no unit price on return lines; prices live on the source sale/order),
-/// so the handler caps the amount against the returned value the caller
-/// declares for the refund, and the approval step is this service's fraud
-/// control. Refunds are audit records — never updated or deleted.
+/// is what marks the return REFUNDED. The amount is capped in the handler
+/// against the ReturnedValue snapshot stored on the return lines at receipt
+/// (adopted decision D-A9, 2026-12-19 — the caller-declared value is
+/// retired), cumulatively across non-FAILED refunds, and the approval step
+/// is this service's fraud control. Refunds are audit records — never
+/// updated or deleted.
 /// </summary>
 public sealed class Refund : IAuditable
 {

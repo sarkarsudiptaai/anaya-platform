@@ -12,11 +12,16 @@ namespace Anaya.Warehouse.Domain;
 /// transfer instead of creating a second one.
 ///
 /// This service owns the transfer document, NOT the stock movement: Inventory
-/// owns quantities and already moves stock on its own TransferStock call.
-/// Dispatch and receipt here record the physical handover; they do not post
-/// ledger rows. Receiving records per-line quantities received — a short
-/// receipt (less than sent) is allowed and recorded as-is; the shortfall is
-/// an Exceptions-service concern, not a failure here.
+/// owns quantities. Dispatch and receipt here record the physical handover
+/// and emit the lines (sent quantities on dispatch, received quantities on
+/// receipt — integration pass §8 L12/L13) so Inventory posts the stock out
+/// of the source store and into the destination; they do not post ledger
+/// rows themselves. Inventory's manual TransferStock API is no longer this
+/// document's quantity leg — using both would double-post. Receiving records
+/// per-line quantities received — a short receipt (less than sent) is
+/// allowed and recorded as-is; the shortfall is an Exceptions-service
+/// concern, not a failure here, and stays in neither store's stock until
+/// resolved.
 /// </summary>
 public sealed class StockTransfer : IAuditable
 {

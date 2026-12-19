@@ -7,15 +7,18 @@ plus voids and the offline sync queue with its conflicts.
 POS owns **no stock and no pricing**. Inventory (5006) is the source of truth
 for stock; Pricing (5003) is the source of truth for prices. POS reads the
 price at sale time and the charged price stands even if master prices change
-later. A completed sale emits `PosSaleCompleted` with its lines, so Inventory
-can post the stock out and consume the reservation — the Inventory consumer
-for that event is a later integration step (see §6), not part of this check.
+later. A completed sale emits `PosSaleCompleted` with its lines and Inventory
+posts the stock out (L1, built 2026-12-19 — proof in
+`INVENTORY_EXIT_CHECK.md` §2f). POS also has one consumer of its own since
+2026-12-19: `ReturnReceived` marks the original sale RETURNED (§6).
 
 ## 0. Prerequisites
 
 - PostgreSQL running. Create the database and run the schema:
   - `createdb anaya_pos`
   - `psql -d anaya_pos -f sql/08_pos.sql` (9 tables, schema `pos`)
+  - Existing database created before 2026-12-19? Apply the
+    `qty_returned` ALTER in §6 first — the new code maps that column.
 - `sql/08_pos.sql` is bundled in this zip (see `sql/README.md`).
 - Identity (5001) running with Keycloak, and a platform JWT with
   `pos.read` / `pos.write` — same token flow as `IDENTITY_EXIT_CHECK.md`.
@@ -41,7 +44,12 @@ cd tests/Anaya.Pos.Tests
 dotnet test
 ```
 
-Expect: **205 tests total — 191 unit pass, 14 DB-gated**
+Expect: **217 tests total — 203 unit, 14 DB-gated** (12 of the unit tests
+are the ReturnReceived consumer + MarkReturned/RecordReturn domain rules,
+added 2026-12-19). Known pre-existing unit failures, found by harness
+2026-12-19 in untouched areas and NOT caused by Slice 2: 8 (close-day
+expected-cash assertion, 7 validator property-name assertions) — expect
+those to show until they are fixed separately; every Slice 2 test passes.
 (env `POS_TEST_CONNECTION`; they skip, not fail, without it).
 The DB tests prove the full open → sale → payment → close flow, the void
 through real repos, the unique constraints (invoice number, idempotency
@@ -131,18 +139,59 @@ from the Catalog check for `<sku-id>`. Any Guid works for the store and till.
    → 200, `status` QUEUED.
 9. `POST /api/offline-sync/<entry-id>/mark-synced` → 200, `status` SYNCED.
 
-## 6. Notes and limits
+## 6. Return marks the sale RETURNED (built 2026-12-19, S-E1.8 — needs Returns + RabbitMQ)
+
+Existing databases first (fresh `sql/08_pos.sql` already has the column):
+
+```sql
+ALTER TABLE pos.sale_lines
+  ADD COLUMN qty_returned numeric(18,4) NOT NULL DEFAULT 0
+  CHECK (qty_returned >= 0 AND qty_returned <= qty);
+```
+
+With POS, Returns (5010) and RabbitMQ up, and a COMPLETED sale of qty 10
+for one SKU (§3 shape, line qty 10):
+
+1. **Return received → sale RETURNED, line qty tracked.** Create a return
+   in Returns against that sale (`sourceType` `POS_SALE`, `sourceId` = the
+   sale id, line qtyReturned 4 — RETURNS_EXIT_CHECK §7 shape). Expect in
+   POS: `GET /api/sales/<sale-id>` → `status` RETURNED;
+   `GET /api/sales/<sale-id>/lines` → `qtyReturned` 4. In the database:
+   `pos.inbox_events` holds `ReturnReceived:<return-id>` PROCESSED once.
+   Restart POS (or republish): nothing changes again — redelivery is a
+   no-op, qtyReturned stays 4.
+2. **Second partial return accumulates.** Another return of 6 against the
+   same sale → `qtyReturned` 10, status stays RETURNED.
+3. **Over-return is blocked, visibly.** A third return of 1 against the
+   same sale must NOT move POS: `qtyReturned` stays 10 and the
+   `pos.return-received` queue requeues with a log warning naming the
+   return (Returns itself does not check against the source sale, so this
+   consumer cap is the backstop — the disagreement stays visible until a
+   person resolves it; there is no DLQ yet, S-E12.1, so stop POS or purge
+   that one message after noting it, or it hot-loops).
+4. **Order returns are not POS's.** A return with `sourceType` `ORDER`
+   acks as a no-op in POS (inbox row only, no sale touched).
+5. **Voided sale return fails.** A return against a VOIDED sale requeues
+   with a warning and the sale stays VOIDED — same hot-loop note as 3.
+
+## 7. Notes and limits
 
 - **Sale rules:** a sale belongs to an OPEN day session (404 if the session
   is missing, 400 if closed). Completion requires ≥1 line and
   AUTHORISED/CAPTURED payments covering the grand total. Lines are never
   edited — removed and re-added. A voided sale cannot be voided again
-  (COMPLETED only). `RETURNED` exists in the DDL but no command sets it
-  yet — the Returns service (5010) will mark it through its event.
-- **No consumers, by design:** POS reads prices at sale time via the Pricing
-  API, owns no stock, and creates reservations through Inventory's API —
-  there is no inbound event for POS to react to. `IInboxStore` exists
-  anyway for the first consumer.
+  (COMPLETED only). `RETURNED` is set only by the ReturnReceived consumer
+  (§6): COMPLETED → RETURNED, further partial returns stay RETURNED,
+  DRAFT/VOIDED sales reject the return leg (nack/requeue).
+- **One consumer:** `ReturnReceived` on queue `pos.return-received`
+  (routing key = event name, tenant override from the event,
+  inbox-idempotent, handler owns the transaction). POS otherwise only
+  publishes. Known limit, same as every consumer today: a
+  permanently-failing event (over-return, voided/unknown sale) nacks and
+  requeues in a hot loop — no DLQ/backoff until S-E12.1. Stale
+  pre-2026-12-19 Returns outbox payloads are not a POS problem (the
+  fields POS reads — SourceType/SourceId/Lines — did not change shape),
+  but drain them anyway for Inventory's legs (§2g there).
 - **Inventory consumer for `PosSaleCompleted` — BUILT 2026-12-19 (L1/L2):**
   Inventory now posts a completed sale out of stock directly per line
   (POS creates no reservation) and posts a void back in, inbox-idempotent
@@ -152,7 +201,8 @@ from the Catalog check for `<sku-id>`. Any Guid works for the store and till.
   proves the stock movement. A sale exceeding available (unreserved)
   stock fails the leg and requeues — the till and ledger must not
   silently disagree.
-- **Tests:** 205 total (191 unit + 14 DB-gated, env `POS_TEST_CONNECTION`).
+- **Tests:** 217 total (203 unit + 14 DB-gated, env `POS_TEST_CONNECTION`);
+  8 pre-existing unit failures in untouched areas (see §2).
   `dotnet test` cannot run in this VM (the sandbox redirects .NET localhost
   TCP, so vstest's testhost never connects) — run it on your machine. The
   14 DB-gated tests skip, not fail, without the connection string.

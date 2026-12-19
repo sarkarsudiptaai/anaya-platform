@@ -90,15 +90,18 @@ public sealed class StockPostingService
 
     /// <summary>
     /// Posts a physical receipt (goods receipt, production receipt, transfer in):
-    /// ledger IN row + physical stock up.
+    /// ledger IN row + physical stock up. <paramref name="movementType"/>
+    /// overrides the ledger movement for transfer receipts
+    /// (<see cref="InventoryLedger.TransferIn"/>), the convention the
+    /// transfer document and the manual TransferStock API both name.
     /// </summary>
     public async Task<Result<InventoryLedger>> PostInAsync(Guid skuId, Guid storeId,
         string documentType, Guid documentId, string? documentNumber, decimal qty,
         Guid? uomId, Guid? batchId, string? idempotencyKey, CancellationToken ct,
-        Guid? tenantId = null)
+        Guid? tenantId = null, string? movementType = null)
     {
         var created = InventoryLedger.Create(skuId, storeId, documentType, documentId,
-            documentNumber, InventoryLedger.In, qty, uomId, batchId, idempotencyKey);
+            documentNumber, movementType ?? InventoryLedger.In, qty, uomId, batchId, idempotencyKey);
         if (created.IsFailure)
         {
             return Result<InventoryLedger>.Failure(created.Error!);
@@ -128,14 +131,18 @@ public sealed class StockPostingService
     /// <summary>
     /// Posts a physical issue (raw-material issue, transfer out, disposal):
     /// ledger OUT row + physical stock down, from uncommitted stock only.
+    /// <paramref name="movementType"/> overrides the ledger movement for
+    /// transfer dispatches (<see cref="InventoryLedger.TransferOut"/>), the
+    /// convention the transfer document and the manual TransferStock API
+    /// both name.
     /// </summary>
     public async Task<Result<InventoryLedger>> PostOutAsync(Guid skuId, Guid storeId,
         string documentType, Guid documentId, string? documentNumber, decimal qty,
         Guid? uomId, Guid? batchId, string? idempotencyKey, CancellationToken ct,
-        Guid? tenantId = null)
+        Guid? tenantId = null, string? movementType = null)
     {
         var created = InventoryLedger.Create(skuId, storeId, documentType, documentId,
-            documentNumber, InventoryLedger.Out, qty, uomId, batchId, idempotencyKey);
+            documentNumber, movementType ?? InventoryLedger.Out, qty, uomId, batchId, idempotencyKey);
         if (created.IsFailure)
         {
             return Result<InventoryLedger>.Failure(created.Error!);

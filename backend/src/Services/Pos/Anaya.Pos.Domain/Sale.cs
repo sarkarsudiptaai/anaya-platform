@@ -3,10 +3,11 @@ using Anaya.Shared.Kernel;
 namespace Anaya.Pos.Domain;
 
 /// <summary>
-/// One POS invoice. Lifecycle: DRAFT → COMPLETED, VOIDED from COMPLETED.
-/// RETURNED exists in the DDL for the Returns service (5010) — no command in
-/// this service sets it yet; when Returns lands, its event will mark the sale
-/// RETURNED through a consumer. The charged price stands even if the master
+/// One POS invoice. Lifecycle: DRAFT → COMPLETED, VOIDED from COMPLETED,
+/// RETURNED from COMPLETED when the Returns service (5010) receives goods
+/// back against it (the ReturnReceived consumer, built 2026-12-19 — the
+/// sale is returned whatever the outcome, and a further partial return
+/// against an already-RETURNED sale stays RETURNED). The charged price stands even if the master
 /// price changes later (R3 OFF-01–OFF-10, server-wins for masters only), so
 /// lines carry the price as charged. Totals are derived from the lines, never
 /// typed in: Subtotal is the gross line value, DiscountTotal and TaxTotal are
@@ -145,6 +146,31 @@ public sealed class Sale : IAuditable
         }
 
         Status = Voided;
+        return Result.Success();
+    }
+
+    /// <summary>
+    /// Marks a COMPLETED sale RETURNED (a return was received against it).
+    /// Already RETURNED stays RETURNED — a second partial return is still a
+    /// return against the same bill. DRAFT (nothing was sold) and VOIDED
+    /// (the sale was reversed; its stock already came back through the void
+    /// leg) cannot be returned — the consumer fails and nacks rather than
+    /// resurrecting them.
+    /// </summary>
+    public Result MarkReturned()
+    {
+        if (Status == Returned)
+        {
+            return Result.Success();
+        }
+
+        if (Status != Completed)
+        {
+            return Result.Failure(Errors.Validation(
+                $"Only a COMPLETED sale can be marked RETURNED (current status: {Status})."));
+        }
+
+        Status = Returned;
         return Result.Success();
     }
 

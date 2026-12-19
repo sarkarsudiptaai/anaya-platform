@@ -19,7 +19,12 @@ Pricing projects, not code), and the Api smoke-tested live (/health 200,
 
 1. `06_inventory.sql` applied: 11 tables in `anaya_inventory`, including
    `outbox_events` and `inbox_events`.
-2. `dotnet test`: **178 tests total — 169 unit pass, 9 DB-gated**
+2. `dotnet test`: **219 tests total — 210 unit, 9 DB-gated** (8 unit tests
+   are the S-E1.9 reconciliation checks, added 2026-12-19; 8 pre-existing
+   unit failures in untouched areas were found by harness the same day —
+   expire/allocation/quarantine/dispose/adjustment/cycle-count/ATP
+   assertions — expect those until fixed separately; every Slice 1–2
+   consumer/recon test passes)
    (`INVENTORY_TEST_CONNECTION`; they skip, not fail, without it).
    The DB tests prove the generated `available_qty` column, the inbox
    exactly-once write and the consumer tenant stamping against real
@@ -40,10 +45,12 @@ Pricing projects, not code), and the Api smoke-tested live (/health 200,
 
 ## Tests — what the project actually contains
 
-Inventory's test project has **178 tests: 169 unit + 9 DB-gated**
-(env `INVENTORY_TEST_CONNECTION`): DomainTests 51, HandlerTests 61,
-ValidatorTests 45, ResultTests 6, InventoryApiTests 9 (6 unit + 3 DB-gated),
-InventoryDbTests 6 (all DB-gated). The DB tests prove the real Postgres
+Inventory's test project has **219 tests: 210 unit + 9 DB-gated**
+(env `INVENTORY_TEST_CONNECTION`): DomainTests 52, HandlerTests 101
+(incl. the L1–L13 consumer legs and the S-E1.9 reconciliation checks),
+ValidatorTests 45, ResultTests 6,
+InventoryApiTests 9 (6 unit + 3 DB-gated), InventoryDbTests 6 (all
+DB-gated). The DB tests prove the real Postgres
 behaviour — the DB-generated `available_qty` column, the transfer
 idempotency unique key, the inbox exactly-once write, and that the event
 tenant (not the ambient provider) stamps consumer rows. The Api tests
@@ -164,9 +171,10 @@ cd tests/Anaya.Inventory.Tests
 dotnet test
 ```
 
-Expect: **169 unit tests pass, 9 DB-gated skip** (no connection string).
+Expect: **210 unit tests, 9 DB-gated skip** (no connection string;
+8 pre-existing unit failures in untouched areas — see "What pass means").
 With `INVENTORY_TEST_CONNECTION` set to a Postgres database with
-`06_inventory.sql` applied, all **178 pass**. The unit tests prove the ATP
+`06_inventory.sql` applied, all **211 pass**. The unit tests prove the ATP
 formula, reservation/transfer/quarantine guards, adjustment and cycle-count
 lifecycles, and that each handler writes its outbox row with the real
 aggregate id.
@@ -214,6 +222,13 @@ units → approve → submit → GRN accepting 28 → post. Then, on Inventory:
    `POST /api/stock/transfer` of 20 from Store A (only 18 available).
 
 ### 2c. Transfer — 5 units to Store B, idempotent
+
+This is the **manual** `TransferStock` API (direct adjustment use). Since
+L12/L13 (2026-12-19) it is no longer the quantity leg of a Warehouse
+stock-transfer document — that movement posts from the dispatch/receipt
+events (§2h). Do not call this endpoint for a Warehouse transfer as well;
+it would double-post, and there is no document reference on the request
+for the API to reject against, so the fence is documentary.
 
 9. `POST /api/stock/transfer`
    `{"fromStoreId":"<store-a>","toStoreId":"<store-b>","skuId":"<sku-id>","qty":5,"batchId":null,"idempotencyKey":"TRF-INV-001"}`
@@ -302,6 +317,139 @@ at one store (Step 2a), prove each leg in the database, not the API:
    shows the message requeueing (check the Inventory log warning), and
    after a GRN tops the stock up the reservation lands without
    re-confirming. Note the hot-loop: there is no DLQ/backoff yet.
+
+### 2g. Integration legs L6–L10, returns (built 2026-12-19 — needs Returns + RabbitMQ)
+
+First, drain or discard any pre-2026-12-19 Returns outbox rows: old
+payloads carry a nullable StoreId (reads as empty → the leg fails and
+requeues) and `ReturnExchanged`/`ReturnRefunded` carry no lines (reads
+as null → L9/L10 fail and requeue). Also apply the Returns ALTER in
+RETURNS_EXIT_CHECK §5 if the returns database pre-dates it.
+
+With Inventory, Returns and RabbitMQ up, prove each leg in the database:
+
+1. **L6 Receipt → in + quarantine, available unchanged.** Sell a SKU
+   through to 0 available (or pick a never-stocked SKU), then create a
+   return of 10 at that store (RETURNS_EXIT_CHECK §3 — note `storeId`
+   is now required; omitting it must return 400). Expect:
+   `physical_qty` up 10, `quarantined_qty` up 10, `available_qty`
+   unchanged, one ledger IN row (`document_type='RETURN'`,
+   `document_id` = return id, `document_number` = return number),
+   inbox `ReturnReceived:{returnId}`, outbox
+   `InventoryStockQuarantined` qty 10. Restart Inventory (or republish):
+   nothing moves again.
+2. **L7 Mixed restock/dispose.** Inspect that return, account the line
+   7 restocked / 3 disposed, mark-restocked. Expect physical down 3
+   (to 7), quarantined 0, available up 7, exactly ONE ledger OUT row
+   (`document_type='QUARANTINE_DISPOSAL'`, qty 3) — a second OUT means
+   double-posting — and outbox `InventoryQuarantineReleased` 7 and 3.
+3. **L8 Dispose all.** Fresh return of 5, DISPOSE inspection, account
+   0/5, mark-disposed. Expect physical and quarantined back to their
+   pre-return values, one OUT row (`QUARANTINE_DISPOSAL`, qty 5).
+4. **L9 Exchange.** Fresh return, inspect, account the line fully
+   (try exchanging BEFORE accounting: must return 400), then exchange
+   for a stocked replacement SKU. Expect the returned goods
+   dispositioned (quarantined 0 — nothing stranded), replacement
+   physical down by the exchange qty, ledger OUT rows
+   `QUARANTINE_DISPOSAL` (disposed portion, if any) and `EXCHANGE`
+   (`document_id` = return id).
+5. **L10 Refund.** Fresh return with a `returnedValue` on its lines,
+   inspect, account fully (processing before accounting must return
+   400), create + approve + process a refund within the stored value.
+   Expect the same disposition movements as L7 and quarantined 0; no
+   money rows in Inventory (Finance settles separately). A refund above
+   the stored `returned_value` total must return 400 at creation, even
+   if the request still sends a larger `returnedValue` field — it is
+   ignored now.
+6. **Failure legs nack, not skip.** Mark a return restocked at a store
+   where L6 never landed (e.g. stop Inventory during receipt, then
+   start it and watch the queues): `inventory.return-restocked`
+   requeues with a log warning until `inventory.return-received` has
+   posted the goods in, then both land in order. Note the hot-loop:
+   there is still no DLQ/backoff.
+
+### 2h. Integration legs L11–L13, supplier return + warehouse transfer (built 2026-12-19 — needs Procurement + Warehouse + RabbitMQ)
+
+First, drain or discard any pre-2026-12-19 Procurement/Warehouse outbox
+rows: old `ProcurementSupplierReturnCompleted` payloads carry no StoreId
+(reads as empty → L11 fails and requeues) and old transfer payloads carry
+no lines (reads as null → L12/L13 fail and requeue). Also apply the
+`supplier_returns.store_id` backfill ALTER in PROCUREMENT_EXIT_CHECK §2b
+if the procurement database pre-dates it.
+
+With Inventory, Procurement, Warehouse and RabbitMQ up, prove each leg in
+the database:
+
+1. **L11 Supplier return → stock out of the GRN store.** Post a GRN of 10
+   at Store A (Step 2a) so Inventory holds 10, then create + approve +
+   complete a supplier return of 4 against that GRN
+   (PROCUREMENT_EXIT_CHECK §2b — note the response now carries `storeId`,
+   copied from the GRN). Expect Store A physical 6, one ledger OUT row
+   (`document_type='SUPPLIER_RETURN'`, `document_id` = supplier return id,
+   qty 4), inbox `ProcurementSupplierReturnCompleted:{returnId}`.
+   Restart Inventory (or republish): nothing moves again. The cumulative
+   cap is proven on the Procurement side (§2b there): a second
+   full-quantity return must be rejected, not posted out.
+2. **L12 Dispatch → stock out of source, in neither store.** Create a
+   Warehouse transfer Store A → Store B with a line of 10 for a SKU
+   stocked 10 at Store A, dispatch it — and do NOT call the manual
+   `POST /api/stock/transfer` (§2c fence). Expect Store A physical 0,
+   Store B unchanged, one ledger row (`movement_type='TRANSFER_OUT'`,
+   `document_type='TRANSFER'`, `document_id` = transfer id,
+   `document_number` = transfer number, qty 10), inbox
+   `WarehouseStockTransferDispatched:{transferId}`. The 10 are now in
+   transit: in neither store's available stock, and Inventory holds no
+   in-transit balance for them — the ledger pair is the trace.
+3. **L13 Short receipt → only what arrived posts in.** Receive that
+   transfer short: 8 of 10. Expect Store B physical up 8 (not 10), one
+   ledger row (`movement_type='TRANSFER_IN'`, `document_type='TRANSFER'`,
+   same `document_id`, qty 8), inbox
+   `WarehouseStockTransferReceived:{transferId}`. The missing 2 are in
+   **neither** store — that is the honest state until Exceptions resolves
+   the shortfall; do not "fix" it with a manual transfer or adjustment
+   unless the goods are actually found. Restart Inventory: nothing moves
+   again.
+4. **Failure legs nack, not skip.** Dispatch a transfer for more than the
+   source store holds available: `inventory.warehouse-stock-transfer-dispatched`
+   requeues with a log warning and nothing posts (validate-all-before-any
+   — a second, covered line must not leave either). Note the hot-loop:
+   there is still no DLQ/backoff.
+
+### 2i. Leg reconciliation (built 2026-12-19, S-E1.9 — on demand, no RabbitMQ needed)
+
+`GET /api/reconciliation/stock` (inventory.read; optional `?storeId=` /
+`?skuId=` to narrow) proves the balance projection still agrees with the
+append-only ledger and the hold documents, per (SKU, store) pair in your
+tenant. Empty `breaks` = clean.
+
+1. **Clean day reconciles to zero.** After §2f–§2h (or on any tenant whose
+   legs all ran): call the endpoint → `breakCount` 0, `breaks` empty,
+   `checkedPairs` ≥ 1. Note ADJUSTMENT rows are signed from their source
+   document (StockAdjustment qty-delta / cycle-count variance) because
+   the ledger stores only the absolute quantity — a −1 adjustment from
+   §2d must still reconcile clean, not read as +1.
+2. **Seeded break is detected and named.** In the database, insert one
+   ledger row with no balance move (use a real SKU/store from the flow,
+   your tenant id):
+   `INSERT INTO inventory.inventory_ledger (tenant_id, sku_id, store_id,
+   document_type, document_id, movement_type, qty) VALUES ('<tenant>',
+   '<sku-id>', '<store>', 'SEED_BREAK', gen_random_uuid(), 'IN', 5);`
+   Call the endpoint again → one break row for that pair:
+   `PHYSICAL_VS_LEDGER`, `ledgerProjectedQty` = physical + 5,
+   `discrepancyQty` −5. Delete the seeded row afterwards (it is a test
+   row, not a correction — real breaks are fixed with reversing
+   movements, never by editing the ledger).
+3. **Boundary, stated plainly:** this reconciles Inventory-owned truth
+   only — physical↔ledger, reserved↔ACTIVE reservations,
+   allocated↔APPROVED allocations, negative available, unresolvable
+   adjustments. Quarantined qty is reported per pair but NOT reconciled
+   against open returns (Returns owns that document), sales↔stock is
+   POS's side, and transfer in-transit gaps stay visible as the L12/L13
+   ledger pair. Breaks are returned in the response; automatic
+   Exceptions-case raising and scheduled runs are S-E12.6 (Exceptions has
+   no consumer and Inventory has no scheduler/cross-service client
+   pattern to build on yet) — until then, run this after each exit-check
+   leg and treat any break as a stop.
 
 ## Step 3 — Verify in the database (the proof)
 

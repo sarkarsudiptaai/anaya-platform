@@ -1430,8 +1430,13 @@ public sealed class HandlerTests
         result.Value!.Status.Should().Be(SupplierReturn.Draft);
         result.Value!.Qty.Should().Be(2m);
         result.Value!.ReasonCode.Should().Be("DAMAGED");
+        // L11: the store is copied from the GRN at create.
+        result.Value!.StoreId.Should().Be(receipt.StoreId);
         world.Db.SupplierReturns.Should().HaveCount(1);
-        world.Outbox.Written.Should().BeEmpty();
+        // No supplier-return event at create (the seed GRN post's
+        // ProcurementGoodsReceived row is already in the outbox).
+        world.Outbox.Written.Should().NotContain(w =>
+            w.EventType == "ProcurementSupplierReturnCompleted");
     }
 
     [Fact]
@@ -1537,9 +1542,13 @@ public sealed class HandlerTests
         result.Value!.Status.Should().Be(SupplierReturn.Completed);
         world.Outbox.Written.Should().ContainSingle(w =>
             w.EventType == "ProcurementSupplierReturnCompleted" && w.AggregateId == supplierReturn.Id);
-        var payload = (ProcurementSupplierReturnCompleted)world.Outbox.Written.Single().Payload;
+        var payload = (ProcurementSupplierReturnCompleted)world.Outbox.Written
+            .Single(w => w.EventType == "ProcurementSupplierReturnCompleted").Payload;
         payload.SkuId.Should().Be(lines[0].SkuId);
         payload.Qty.Should().Be(2m);
+        // L11: the event names the GRN's store so Inventory posts out of it.
+        payload.StoreId.Should().Be(receipt.StoreId);
+        payload.GoodsReceiptId.Should().Be(receipt.Id);
     }
 
     [Fact]
@@ -1556,7 +1565,91 @@ public sealed class HandlerTests
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("validation");
-        world.Outbox.Written.Should().BeEmpty();
+        world.Outbox.Written.Should().NotContain(w =>
+            w.EventType == "ProcurementSupplierReturnCompleted");
+    }
+
+    [Fact]
+    public async Task CreateSupplierReturn_SecondFullQuantity_AfterFirstApproved_ReturnsValidation()
+    {
+        // L11 cumulative cap: the first return commits the full accepted
+        // quantity once approved, so a second full-quantity create is
+        // rejected instead of letting completion post out more than the GRN
+        // posted in.
+        var world = new World();
+        var supplier = world.SeedSupplier();
+        var (order, lines) = world.SeedSentOrder(supplier);
+        var receipt = await world.PostGrnAsync(order, lines, 10m);
+        var skuId = lines[0].SkuId;
+        var first = await world.CreateSupplierReturnHandler().Handle(new CreateSupplierReturnCommand(
+            new CreateSupplierReturnRequest(receipt.Id, skuId, 10m, "DAMAGED")), CancellationToken.None);
+        first.IsSuccess.Should().BeTrue();
+        var approved = await world.ApproveSupplierReturnHandler().Handle(
+            new ApproveSupplierReturnCommand(first.Value!.Id), CancellationToken.None);
+        approved.IsSuccess.Should().BeTrue();
+
+        var second = await world.CreateSupplierReturnHandler().Handle(new CreateSupplierReturnCommand(
+            new CreateSupplierReturnRequest(receipt.Id, skuId, 10m, "DAMAGED")), CancellationToken.None);
+
+        second.IsFailure.Should().BeTrue();
+        second.Error!.Code.Should().Be("validation");
+        second.Error!.Message.Should().Contain("accepted 10");
+        world.Db.SupplierReturns.Should().HaveCount(1);
+    }
+
+    [Fact]
+    public async Task ApproveSupplierReturn_SecondFullQuantityDraft_ReturnsValidation()
+    {
+        // DRAFTs do not count against the cap (no cancel/delete exists for
+        // one), so both full-quantity drafts can be created — but only the
+        // first approval commits; the second is rejected at approve.
+        var world = new World();
+        var supplier = world.SeedSupplier();
+        var (order, lines) = world.SeedSentOrder(supplier);
+        var receipt = await world.PostGrnAsync(order, lines, 10m);
+        var skuId = lines[0].SkuId;
+        var first = await world.CreateSupplierReturnHandler().Handle(new CreateSupplierReturnCommand(
+            new CreateSupplierReturnRequest(receipt.Id, skuId, 10m, "DAMAGED")), CancellationToken.None);
+        var second = await world.CreateSupplierReturnHandler().Handle(new CreateSupplierReturnCommand(
+            new CreateSupplierReturnRequest(receipt.Id, skuId, 10m, "DAMAGED")), CancellationToken.None);
+        first.IsSuccess.Should().BeTrue();
+        second.IsSuccess.Should().BeTrue();
+
+        var firstApproved = await world.ApproveSupplierReturnHandler().Handle(
+            new ApproveSupplierReturnCommand(first.Value!.Id), CancellationToken.None);
+        var secondApproved = await world.ApproveSupplierReturnHandler().Handle(
+            new ApproveSupplierReturnCommand(second.Value!.Id), CancellationToken.None);
+
+        firstApproved.IsSuccess.Should().BeTrue();
+        secondApproved.IsFailure.Should().BeTrue();
+        secondApproved.Error!.Code.Should().Be("validation");
+        world.Db.SupplierReturns.Single(r => r.Id == second.Value!.Id)
+            .Status.Should().Be(SupplierReturn.Draft);
+    }
+
+    [Fact]
+    public async Task CreateSupplierReturn_PartialQuantities_UpToAccepted_Succeed_ThenCapBites()
+    {
+        // 6 approved + 4 created = the accepted 10 exactly; one more unit
+        // against the same GRN/SKU exceeds the cumulative cap.
+        var world = new World();
+        var supplier = world.SeedSupplier();
+        var (order, lines) = world.SeedSentOrder(supplier);
+        var receipt = await world.PostGrnAsync(order, lines, 10m);
+        var skuId = lines[0].SkuId;
+        var first = await world.CreateSupplierReturnHandler().Handle(new CreateSupplierReturnCommand(
+            new CreateSupplierReturnRequest(receipt.Id, skuId, 6m, "DAMAGED")), CancellationToken.None);
+        await world.ApproveSupplierReturnHandler().Handle(
+            new ApproveSupplierReturnCommand(first.Value!.Id), CancellationToken.None);
+
+        var second = await world.CreateSupplierReturnHandler().Handle(new CreateSupplierReturnCommand(
+            new CreateSupplierReturnRequest(receipt.Id, skuId, 4m, "DAMAGED")), CancellationToken.None);
+        var third = await world.CreateSupplierReturnHandler().Handle(new CreateSupplierReturnCommand(
+            new CreateSupplierReturnRequest(receipt.Id, skuId, 5m, "DAMAGED")), CancellationToken.None);
+
+        second.IsSuccess.Should().BeTrue();
+        third.IsFailure.Should().BeTrue();
+        third.Error!.Code.Should().Be("validation");
     }
 
     // -- ThreeWayMatch commands --------------------------------------------
@@ -2156,7 +2249,7 @@ public sealed class HandlerTests
             new(Returns, Receipts, ReceiptLines, Uow);
 
         public ApproveSupplierReturnCommandHandler ApproveSupplierReturnHandler() =>
-            new(Returns, Uow);
+            new(Returns, ReceiptLines, Uow);
 
         public CompleteSupplierReturnCommandHandler CompleteSupplierReturnHandler() =>
             new(Returns, Uow, Outbox, Tenant);
@@ -2268,7 +2361,7 @@ public sealed class HandlerTests
         public SupplierReturn SeedSupplierReturn(GoodsReceipt receipt, Guid skuId, decimal qty,
             string reasonCode = "DAMAGED")
         {
-            var supplierReturn = SupplierReturn.Create(receipt.Id, skuId, qty, reasonCode).Value!;
+            var supplierReturn = SupplierReturn.Create(receipt.Id, receipt.StoreId, skuId, qty, reasonCode).Value!;
             Returns.Add(supplierReturn);
             return supplierReturn;
         }

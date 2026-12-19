@@ -10,8 +10,10 @@ namespace Anaya.Warehouse.Application.Commands.StockTransfers;
 /// <summary>
 /// Dispatches a DRAFT transfer: the stock leaves the source store. Requires
 /// at least one line — an empty transfer cannot be dispatched. Emits
-/// <c>WarehouseStockTransferDispatched</c>. Dispatch moves no stock by
-/// itself — Inventory owns quantities; this records the physical handover.
+/// <c>WarehouseStockTransferDispatched</c> carrying the sent lines
+/// (SkuId/Qty, integration pass §8 L12) so Inventory posts the stock out of
+/// the source store. Dispatch moves no stock by itself — Inventory owns
+/// quantities; this records the physical handover and names what left.
 /// </summary>
 public sealed record DispatchStockTransferCommand(Guid TransferId)
     : ICommand<StockTransferResponse>;
@@ -54,7 +56,25 @@ public sealed class DispatchStockTransferCommandHandler
             return Result<StockTransferResponse>.Failure(Errors.NotFound("StockTransfer"));
         }
 
-        if (!await _lines.ExistsAsync(l => l.TransferId == cmd.TransferId, ct))
+        // The event carries every sent line, so load them all — ListAsync
+        // pages at 100 rows max, and emitting a truncated page would post
+        // only part of the transfer out of the source store.
+        var lines = new List<Domain.StockTransferLine>();
+        var page = 1;
+        while (true)
+        {
+            var result = await _lines.ListAsync(l => l.TransferId == cmd.TransferId,
+                new PaginationParams(page, 100), ct);
+            lines.AddRange(result.Items);
+            if (lines.Count >= result.Total || result.Items.Count == 0)
+            {
+                break;
+            }
+
+            page++;
+        }
+
+        if (lines.Count == 0)
         {
             return Result<StockTransferResponse>.Failure(Errors.Validation(
                 "A transfer with no lines cannot be dispatched."));
@@ -70,6 +90,8 @@ public sealed class DispatchStockTransferCommandHandler
             nameof(WarehouseStockTransferDispatched),
             new WarehouseStockTransferDispatched(_tenant.TenantId, transfer.Id,
                 transfer.TransferNumber, transfer.FromStoreId, transfer.ToStoreId,
+                lines.Select(l => new WarehouseStockTransferDispatchedLineItem(
+                    l.SkuId, l.Qty)).ToList(),
                 DateTimeOffset.UtcNow), ct);
 
         await _uow.SaveChangesAsync(ct);

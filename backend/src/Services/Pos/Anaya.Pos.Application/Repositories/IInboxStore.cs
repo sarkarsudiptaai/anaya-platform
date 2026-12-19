@@ -8,12 +8,10 @@ namespace Anaya.Pos.Application.Repositories;
 /// row and the caller's changes commit in one transaction — the caller saves,
 /// not this.
 ///
-/// POS has no consumers (see the Application root: it publishes only), but
-/// this interface still exists — Infrastructure's EfInboxStore implements it
-/// and the DI registration references it, so the Infrastructure and Api
-/// builds fail with CS0246 without this file (this bit Warehouse, whose
-/// Domain+Application track omitted it). It stays in place for the first
-/// consumer this service gets.
+/// POS's first consumer (ReturnReceived, built 2026-12-19) uses this to
+/// make redelivery a no-op; before that the interface existed only because
+/// Infrastructure's EfInboxStore implements it and the DI registration
+/// references it.
 /// </summary>
 public interface IInboxStore
 {

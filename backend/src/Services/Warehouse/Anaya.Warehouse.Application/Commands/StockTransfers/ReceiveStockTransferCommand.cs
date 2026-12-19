@@ -16,8 +16,11 @@ namespace Anaya.Warehouse.Application.Commands.StockTransfers;
 /// this transfer, and the request must cover every line of the transfer — a
 /// partial receipt call that omits a line leaves that line unrecorded, so
 /// the whole receipt is rejected. Emits
-/// <c>WarehouseStockTransferReceived</c>. Receipt moves no stock by itself —
-/// Inventory owns quantities.
+/// <c>WarehouseStockTransferReceived</c> carrying the received lines
+/// (SkuId/QtyReceived, integration pass §8 L13) so Inventory posts exactly
+/// what arrived into the destination store — a short receipt's difference
+/// stays in neither store until Exceptions resolves it. Receipt moves no
+/// stock by itself — Inventory owns quantities.
 /// </summary>
 public sealed record ReceiveStockTransferCommand(Guid TransferId,
     ReceiveStockTransferRequest Request) : ICommand<StockTransferResponse>;
@@ -121,6 +124,8 @@ public sealed class ReceiveStockTransferCommandHandler
             nameof(WarehouseStockTransferReceived),
             new WarehouseStockTransferReceived(_tenant.TenantId, transfer.Id,
                 transfer.TransferNumber, transfer.FromStoreId, transfer.ToStoreId,
+                lines.Select(l => new WarehouseStockTransferReceivedLineItem(
+                    l.SkuId, l.QtyReceived)).ToList(),
                 DateTimeOffset.UtcNow), ct);
 
         await _uow.SaveChangesAsync(ct);

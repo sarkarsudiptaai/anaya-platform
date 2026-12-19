@@ -11,11 +11,13 @@ namespace Anaya.Warehouse.Api.Controllers;
 /// <summary>
 /// Stock transfers between stores. Reads need warehouse.read, writes need
 /// warehouse.write. Lifecycle: DRAFT → IN_TRANSIT → RECEIVED, CANCELLED from
-/// DRAFT / IN_TRANSIT. Stock leaves the source only when the transfer is
-/// received at the destination. Dispatch emits
-/// WarehouseStockTransferDispatched, receipt emits
-/// WarehouseStockTransferReceived. A repeated idempotency key returns the
-/// original transfer instead of moving the stock twice.
+/// DRAFT only. Dispatch emits WarehouseStockTransferDispatched carrying the
+/// sent lines and receipt emits WarehouseStockTransferReceived carrying the
+/// received lines (integration pass §8 L12/L13): Inventory posts the stock
+/// out of the source store at dispatch and into the destination at receipt,
+/// so no separate manual Inventory transfer call is needed — or allowed,
+/// it would double-post. A repeated idempotency key returns the original
+/// transfer instead of creating a second one.
 /// </summary>
 [Route("api/stock-transfers")]
 public sealed class StockTransfersController : ApiControllerBase

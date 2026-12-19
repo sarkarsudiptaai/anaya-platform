@@ -24,8 +24,10 @@ namespace Anaya.Returns.Tests;
 /// the return lifecycle (RECEIVED → UNDER_INSPECTION → one of RESTOCKED /
 /// EXCHANGED / REFUNDED / DISPOSED → CLOSED), the single-outcome model (a
 /// return that took one outcome cannot take another), the line accounting
-/// (restocked + disposed = returned before an outcome), the refund cap
-/// (cumulative across non-FAILED refunds, freed when a refund fails), the
+/// (restocked + disposed = returned before EVERY outcome, exchange and
+/// refund included since 2026-12-19), the refund cap (the ReturnedValue
+/// snapshot stored on the lines, cumulative across non-FAILED refunds,
+/// freed when a refund fails), the receiving store required at receipt, the
 /// outstanding-refund block on restock/dispose/exchange, idempotency replay,
 /// and that every outbox write forwards the entity's real id (the Catalog v1
 /// Guid.Empty bug must not recur).
@@ -82,12 +84,13 @@ public sealed class HandlerTests
     {
         var world = new World();
         var skuId = Guid.NewGuid();
+        var storeId = Guid.NewGuid();
 
         var result = await world.CreateReturnHandler().Handle(
             new CreateReturnCommand(new CreateReturnRequest(
-                "RET-1001", Return.SourcePosSale, Guid.NewGuid(), Guid.NewGuid(), null,
+                "RET-1001", Return.SourcePosSale, Guid.NewGuid(), storeId, null,
                 "DAMAGED", Today, "key-1",
-                new[] { new AddReturnLineRequest(skuId, 2m, ReturnLine.Good) })),
+                new[] { new AddReturnLineRequest(skuId, 2m, ReturnLine.Good, 660m) })),
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
@@ -98,6 +101,8 @@ public sealed class HandlerTests
         world.Lines.Items[0].ReturnId.Should().Be(result.Value.Id);
         world.Lines.Items[0].SkuId.Should().Be(skuId);
         world.Lines.Items[0].QtyReturned.Should().Be(2m);
+        // The ReturnedValue snapshot is stored at receipt (the refund cap).
+        world.Lines.Items[0].ReturnedValue.Should().Be(660m);
         world.Outbox.Written.Should().ContainSingle();
         var (aggregateType, aggregateId, eventType, payload) = world.Outbox.Written[0];
         aggregateType.Should().Be("Return");
@@ -108,6 +113,7 @@ public sealed class HandlerTests
         evt.ReturnId.Should().Be(result.Value.Id);
         evt.ReturnNumber.Should().Be("RET-1001");
         evt.SourceType.Should().Be(Return.SourcePosSale);
+        evt.StoreId.Should().Be(storeId);
         evt.TenantId.Should().Be(world.TenantId);
         evt.Lines.Should().ContainSingle();
         evt.Lines[0].SkuId.Should().Be(skuId);
@@ -125,7 +131,7 @@ public sealed class HandlerTests
 
         var duplicate = await world.CreateReturnHandler().Handle(
             new CreateReturnCommand(new CreateReturnRequest(
-                "RET-1001", Return.SourcePosSale, Guid.NewGuid(), null, null,
+                "RET-1001", Return.SourcePosSale, Guid.NewGuid(), Guid.NewGuid(), null,
                 "DAMAGED", Today, "key-2",
                 new[] { new AddReturnLineRequest(Guid.NewGuid(), 1m, ReturnLine.Good) })),
             CancellationToken.None);
@@ -144,7 +150,7 @@ public sealed class HandlerTests
 
         var replay = await world.CreateReturnHandler().Handle(
             new CreateReturnCommand(new CreateReturnRequest(
-                "RET-1002", Return.SourcePosSale, Guid.NewGuid(), null, null,
+                "RET-1002", Return.SourcePosSale, Guid.NewGuid(), Guid.NewGuid(), null,
                 "DAMAGED", Today, "key-1",
                 new[] { new AddReturnLineRequest(Guid.NewGuid(), 1m, ReturnLine.Good) })),
             CancellationToken.None);
@@ -165,7 +171,7 @@ public sealed class HandlerTests
         // service records the id, it never looks it up.
         var result = await world.CreateReturnHandler().Handle(
             new CreateReturnCommand(new CreateReturnRequest(
-                "RET-1001", Return.SourceOrder, Guid.NewGuid(), null, null,
+                "RET-1001", Return.SourceOrder, Guid.NewGuid(), Guid.NewGuid(), null,
                 "WRONG_ITEM", Today, "key-1",
                 new[] { new AddReturnLineRequest(Guid.NewGuid(), 1m, ReturnLine.Good) })),
             CancellationToken.None);
@@ -187,6 +193,33 @@ public sealed class HandlerTests
             CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
+        world.Outbox.Written.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task CreateReturn_MissingStore_ReturnsValidation_NoRowNoEvent()
+    {
+        // Required at receipt since 2026-12-19 (integration pass §7.2(a)):
+        // Inventory cannot quarantine goods into a guessed store.
+        var world = new World();
+
+        var missing = await world.CreateReturnHandler().Handle(
+            new CreateReturnCommand(new CreateReturnRequest(
+                "RET-1001", Return.SourcePosSale, Guid.NewGuid(), null, null,
+                "DAMAGED", Today, "key-1",
+                new[] { new AddReturnLineRequest(Guid.NewGuid(), 1m, ReturnLine.Good, 330m) })),
+            CancellationToken.None);
+        var empty = await world.CreateReturnHandler().Handle(
+            new CreateReturnCommand(new CreateReturnRequest(
+                "RET-1001", Return.SourcePosSale, Guid.NewGuid(), Guid.Empty, null,
+                "DAMAGED", Today, "key-1",
+                new[] { new AddReturnLineRequest(Guid.NewGuid(), 1m, ReturnLine.Good, 330m) })),
+            CancellationToken.None);
+
+        missing.IsFailure.Should().BeTrue();
+        missing.Error!.Code.Should().Be("validation");
+        empty.IsFailure.Should().BeTrue();
+        world.Returns.Items.Should().BeEmpty();
         world.Outbox.Written.Should().BeEmpty();
     }
 
@@ -596,7 +629,7 @@ public sealed class HandlerTests
                 new UpdateReturnLineRequest(ReturnLine.Good, 2m, 0m)),
             CancellationToken.None);
         var refund = await world.CreateRefundHandler().Handle(
-            new CreateRefundCommand(ret.Id, new CreateRefundRequest(100m, Refund.Cash, 330m)),
+            new CreateRefundCommand(ret.Id, new CreateRefundRequest(100m, Refund.Cash)),
             CancellationToken.None);
         refund.IsSuccess.Should().BeTrue();
 
@@ -733,7 +766,7 @@ public sealed class HandlerTests
                 new UpdateReturnLineRequest(ReturnLine.Damaged, 0m, 2m)),
             CancellationToken.None);
         await world.CreateRefundHandler().Handle(
-            new CreateRefundCommand(ret.Id, new CreateRefundRequest(100m, Refund.Cash, 330m)),
+            new CreateRefundCommand(ret.Id, new CreateRefundRequest(100m, Refund.Cash)),
             CancellationToken.None);
 
         var result = await world.MarkDisposedHandler().Handle(
@@ -938,7 +971,7 @@ public sealed class HandlerTests
 
         var result = await world.CreateRefundHandler().Handle(
             new CreateRefundCommand(ret.Id,
-                new CreateRefundRequest(100m, Refund.Upi, 330m)),
+                new CreateRefundRequest(100m, Refund.Upi)),
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
@@ -960,7 +993,7 @@ public sealed class HandlerTests
 
         var result = await world.CreateRefundHandler().Handle(
             new CreateRefundCommand(ret.Id,
-                new CreateRefundRequest(100m, Refund.Cash, 330m)),
+                new CreateRefundRequest(100m, Refund.Cash)),
             CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
@@ -976,7 +1009,7 @@ public sealed class HandlerTests
 
         var result = await world.CreateRefundHandler().Handle(
             new CreateRefundCommand(ret.Id,
-                new CreateRefundRequest(100m, Refund.Cash, 330m)),
+                new CreateRefundRequest(100m, Refund.Cash)),
             CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
@@ -991,11 +1024,40 @@ public sealed class HandlerTests
 
         var result = await world.CreateRefundHandler().Handle(
             new CreateRefundCommand(ret.Id,
-                new CreateRefundRequest(331m, Refund.Cash, 330m)),
+                new CreateRefundRequest(331m, Refund.Cash)),
             CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("validation");
+    }
+
+    [Fact]
+    public async Task CreateRefund_CapIsStoredSnapshot_NotCallerDeclared()
+    {
+        // D-A9: the cap is the ReturnedValue stored on the lines at receipt.
+        // This return's line snapshot is 50, so a 100 refund is refused even
+        // though the old caller-declared shape would have let the caller
+        // declare 330 and pass.
+        var world = new World();
+        var ret = world.SeedReturn("RET-1001");
+        world.SeedReturnLine(ret.Id, returnedValue: 50m);
+        await world.StartInspectionHandler().Handle(
+            new StartInspectionCommand(ret.Id), CancellationToken.None);
+        await world.CreateInspectionHandler().Handle(
+            new CreateInspectionCommand(ret.Id,
+                new CreateInspectionRequest(Guid.NewGuid(), Inspection.Restock, null)),
+            CancellationToken.None);
+
+        var over = await world.CreateRefundHandler().Handle(
+            new CreateRefundCommand(ret.Id, new CreateRefundRequest(100m, Refund.Cash)),
+            CancellationToken.None);
+        var fits = await world.CreateRefundHandler().Handle(
+            new CreateRefundCommand(ret.Id, new CreateRefundRequest(50m, Refund.Cash)),
+            CancellationToken.None);
+
+        over.IsFailure.Should().BeTrue();
+        over.Error!.Code.Should().Be("validation");
+        fits.IsSuccess.Should().BeTrue();
     }
 
     [Fact]
@@ -1006,14 +1068,14 @@ public sealed class HandlerTests
 
         var first = await world.CreateRefundHandler().Handle(
             new CreateRefundCommand(ret.Id,
-                new CreateRefundRequest(100m, Refund.Cash, 330m)),
+                new CreateRefundRequest(100m, Refund.Cash)),
             CancellationToken.None);
         first.IsSuccess.Should().BeTrue();
 
         // 100 already refunded; a further 250 would exceed 330.
         var over = await world.CreateRefundHandler().Handle(
             new CreateRefundCommand(ret.Id,
-                new CreateRefundRequest(250m, Refund.Cash, 330m)),
+                new CreateRefundRequest(250m, Refund.Cash)),
             CancellationToken.None);
         over.IsFailure.Should().BeTrue();
         over.Error!.Code.Should().Be("validation");
@@ -1021,7 +1083,7 @@ public sealed class HandlerTests
         // 230 fits exactly: 100 + 230 = 330.
         var fits = await world.CreateRefundHandler().Handle(
             new CreateRefundCommand(ret.Id,
-                new CreateRefundRequest(230m, Refund.Cash, 330m)),
+                new CreateRefundRequest(230m, Refund.Cash)),
             CancellationToken.None);
         fits.IsSuccess.Should().BeTrue();
     }
@@ -1034,7 +1096,7 @@ public sealed class HandlerTests
 
         var first = await world.CreateRefundHandler().Handle(
             new CreateRefundCommand(ret.Id,
-                new CreateRefundRequest(200m, Refund.Cash, 330m)),
+                new CreateRefundRequest(200m, Refund.Cash)),
             CancellationToken.None);
         first.IsSuccess.Should().BeTrue();
         await world.FailRefundHandler().Handle(
@@ -1043,7 +1105,7 @@ public sealed class HandlerTests
         // The failed 200 no longer counts: a fresh 200 fits.
         var again = await world.CreateRefundHandler().Handle(
             new CreateRefundCommand(ret.Id,
-                new CreateRefundRequest(200m, Refund.Cash, 330m)),
+                new CreateRefundRequest(200m, Refund.Cash)),
             CancellationToken.None);
         again.IsSuccess.Should().BeTrue();
     }
@@ -1055,7 +1117,7 @@ public sealed class HandlerTests
 
         var result = await world.CreateRefundHandler().Handle(
             new CreateRefundCommand(Guid.NewGuid(),
-                new CreateRefundRequest(100m, Refund.Cash, 330m)),
+                new CreateRefundRequest(100m, Refund.Cash)),
             CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
@@ -1069,7 +1131,7 @@ public sealed class HandlerTests
         var (ret, _) = await world.SeedInspectedReturnAsync();
         var refund = await world.CreateRefundHandler().Handle(
             new CreateRefundCommand(ret.Id,
-                new CreateRefundRequest(100m, Refund.Cash, 330m)),
+                new CreateRefundRequest(100m, Refund.Cash)),
             CancellationToken.None);
         var outboxBefore = world.Outbox.Written.Count;
 
@@ -1088,7 +1150,7 @@ public sealed class HandlerTests
         var (ret, _) = await world.SeedInspectedReturnAsync();
         var refund = await world.CreateRefundHandler().Handle(
             new CreateRefundCommand(ret.Id,
-                new CreateRefundRequest(100m, Refund.Cash, 330m)),
+                new CreateRefundRequest(100m, Refund.Cash)),
             CancellationToken.None);
         await world.ApproveRefundHandler().Handle(
             new ApproveRefundCommand(ret.Id, refund.Value!.Id), CancellationToken.None);
@@ -1108,7 +1170,7 @@ public sealed class HandlerTests
         var (ret2, _) = await world.SeedInspectedReturnAsync(number: "RET-1002", key: "key-2");
         var refund = await world.CreateRefundHandler().Handle(
             new CreateRefundCommand(ret2.Id,
-                new CreateRefundRequest(100m, Refund.Cash, 330m)),
+                new CreateRefundRequest(100m, Refund.Cash)),
             CancellationToken.None);
 
         var result = await world.ApproveRefundHandler().Handle(
@@ -1122,10 +1184,15 @@ public sealed class HandlerTests
     public async Task ProcessRefund_FromApproved_MarksReturnRefunded_EmitsReturnRefunded()
     {
         var world = new World();
-        var (ret, _) = await world.SeedInspectedReturnAsync();
+        var (ret, line) = await world.SeedInspectedReturnAsync();
+        await world.UpdateReturnLineHandler().Handle(
+            new UpdateReturnLineCommand(ret.Id, line.Id,
+                new UpdateReturnLineRequest(ReturnLine.Good, 1m, 0m)),
+            CancellationToken.None);
+
         var refund = await world.CreateRefundHandler().Handle(
             new CreateRefundCommand(ret.Id,
-                new CreateRefundRequest(100m, Refund.Upi, 330m)),
+                new CreateRefundRequest(100m, Refund.Upi)),
             CancellationToken.None);
         await world.ApproveRefundHandler().Handle(
             new ApproveRefundCommand(ret.Id, refund.Value!.Id), CancellationToken.None);
@@ -1143,6 +1210,36 @@ public sealed class HandlerTests
         evt.RefundId.Should().Be(refund.Value.Id);
         evt.Amount.Should().Be(100m);
         evt.Method.Should().Be(Refund.Upi);
+        evt.StoreId.Should().Be(ret.StoreId!.Value);
+        // The final returned lines ride the event so Inventory can
+        // disposition the quarantined goods (L10).
+        evt.Lines.Should().ContainSingle();
+        evt.Lines[0].SkuId.Should().Be(line.SkuId);
+        evt.Lines[0].QtyReturned.Should().Be(1m);
+        evt.Lines[0].QtyRestocked.Should().Be(1m);
+        evt.Lines[0].QtyDisposed.Should().Be(0m);
+    }
+
+    [Fact]
+    public async Task ProcessRefund_UnaccountedLines_ReturnsValidation_RefundStaysApproved()
+    {
+        var world = new World();
+        var (ret, _) = await world.SeedInspectedReturnAsync();
+        var refund = await world.CreateRefundHandler().Handle(
+            new CreateRefundCommand(ret.Id, new CreateRefundRequest(100m, Refund.Cash)),
+            CancellationToken.None);
+        await world.ApproveRefundHandler().Handle(
+            new ApproveRefundCommand(ret.Id, refund.Value!.Id), CancellationToken.None);
+        var outboxBefore = world.Outbox.Written.Count;
+
+        var result = await world.ProcessRefundHandler().Handle(
+            new ProcessRefundCommand(ret.Id, refund.Value.Id), CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("validation");
+        world.Refunds.Items.Single().Status.Should().Be(Refund.Approved);
+        ret.Status.Should().Be(Return.UnderInspection);
+        world.Outbox.Written.Count.Should().Be(outboxBefore);
     }
 
     [Fact]
@@ -1152,7 +1249,7 @@ public sealed class HandlerTests
         var (ret, _) = await world.SeedInspectedReturnAsync();
         var refund = await world.CreateRefundHandler().Handle(
             new CreateRefundCommand(ret.Id,
-                new CreateRefundRequest(100m, Refund.Cash, 330m)),
+                new CreateRefundRequest(100m, Refund.Cash)),
             CancellationToken.None);
 
         var result = await world.ProcessRefundHandler().Handle(
@@ -1175,7 +1272,7 @@ public sealed class HandlerTests
             CancellationToken.None);
         var refund = await world.CreateRefundHandler().Handle(
             new CreateRefundCommand(ret.Id,
-                new CreateRefundRequest(100m, Refund.Cash, 330m)),
+                new CreateRefundRequest(100m, Refund.Cash)),
             CancellationToken.None);
         await world.ApproveRefundHandler().Handle(
             new ApproveRefundCommand(ret.Id, refund.Value!.Id), CancellationToken.None);
@@ -1216,7 +1313,7 @@ public sealed class HandlerTests
         var (ret, _) = await world.SeedInspectedReturnAsync();
         var refund = await world.CreateRefundHandler().Handle(
             new CreateRefundCommand(ret.Id,
-                new CreateRefundRequest(100m, Refund.Cash, 330m)),
+                new CreateRefundRequest(100m, Refund.Cash)),
             CancellationToken.None);
 
         var result = await world.FailRefundHandler().Handle(
@@ -1233,7 +1330,7 @@ public sealed class HandlerTests
         var (ret, _) = await world.SeedInspectedReturnAsync();
         var refund = await world.CreateRefundHandler().Handle(
             new CreateRefundCommand(ret.Id,
-                new CreateRefundRequest(100m, Refund.Cash, 330m)),
+                new CreateRefundRequest(100m, Refund.Cash)),
             CancellationToken.None);
         await world.ApproveRefundHandler().Handle(
             new ApproveRefundCommand(ret.Id, refund.Value!.Id), CancellationToken.None);
@@ -1249,10 +1346,15 @@ public sealed class HandlerTests
     public async Task FailRefund_FromProcessed_ReturnsValidation()
     {
         var world = new World();
-        var (ret, _) = await world.SeedInspectedReturnAsync();
+        var (ret, line) = await world.SeedInspectedReturnAsync();
+        await world.UpdateReturnLineHandler().Handle(
+            new UpdateReturnLineCommand(ret.Id, line.Id,
+                new UpdateReturnLineRequest(ReturnLine.Good, 1m, 0m)),
+            CancellationToken.None);
+
         var refund = await world.CreateRefundHandler().Handle(
             new CreateRefundCommand(ret.Id,
-                new CreateRefundRequest(100m, Refund.Cash, 330m)),
+                new CreateRefundRequest(100m, Refund.Cash)),
             CancellationToken.None);
         await world.ApproveRefundHandler().Handle(
             new ApproveRefundCommand(ret.Id, refund.Value!.Id), CancellationToken.None);
@@ -1274,7 +1376,11 @@ public sealed class HandlerTests
     public async Task CreateExchange_AfterInspection_Succeeds_MarksExchanged_EmitsEvent()
     {
         var world = new World();
-        var (ret, _) = await world.SeedInspectedReturnAsync();
+        var (ret, line) = await world.SeedInspectedReturnAsync();
+        await world.UpdateReturnLineHandler().Handle(
+            new UpdateReturnLineCommand(ret.Id, line.Id,
+                new UpdateReturnLineRequest(ReturnLine.Good, 1m, 0m)),
+            CancellationToken.None);
         var newSkuId = Guid.NewGuid();
 
         var result = await world.CreateExchangeHandler().Handle(
@@ -1295,13 +1401,24 @@ public sealed class HandlerTests
         evt.NewSkuId.Should().Be(newSkuId);
         evt.Qty.Should().Be(1m);
         evt.PriceDifference.Should().Be(50m);
+        evt.StoreId.Should().Be(ret.StoreId!.Value);
+        // The final returned lines ride the event so Inventory can
+        // disposition the quarantined goods (L9).
+        evt.Lines.Should().ContainSingle();
+        evt.Lines[0].SkuId.Should().Be(line.SkuId);
+        evt.Lines[0].QtyRestocked.Should().Be(1m);
     }
 
     [Fact]
     public async Task CreateExchange_NegativePriceDifference_Succeeds()
     {
         var world = new World();
-        var (ret, _) = await world.SeedInspectedReturnAsync();
+        var (ret, line) = await world.SeedInspectedReturnAsync();
+        await world.UpdateReturnLineHandler().Handle(
+            new UpdateReturnLineCommand(ret.Id, line.Id,
+                new UpdateReturnLineRequest(ReturnLine.Good, 1m, 0m)),
+            CancellationToken.None);
+
 
         var result = await world.CreateExchangeHandler().Handle(
             new CreateExchangeCommand(ret.Id,
@@ -1310,6 +1427,27 @@ public sealed class HandlerTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value!.PriceDifference.Should().Be(-25m);
+    }
+
+    [Fact]
+    public async Task CreateExchange_UnaccountedLines_ReturnsValidation_NoEvent()
+    {
+        // §7 option (i): exchange is a single outcome, so the disposition
+        // must be final first or the goods strand in quarantine.
+        var world = new World();
+        var (ret, _) = await world.SeedInspectedReturnAsync();
+        var outboxBefore = world.Outbox.Written.Count;
+
+        var result = await world.CreateExchangeHandler().Handle(
+            new CreateExchangeCommand(ret.Id,
+                new CreateExchangeRequest(Guid.NewGuid(), 1m, 0m)),
+            CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("validation");
+        ret.Status.Should().Be(Return.UnderInspection);
+        world.Exchanges.Items.Should().BeEmpty();
+        world.Outbox.Written.Count.Should().Be(outboxBefore);
     }
 
     [Fact]
@@ -1337,7 +1475,7 @@ public sealed class HandlerTests
         var (ret, _) = await world.SeedInspectedReturnAsync();
         await world.CreateRefundHandler().Handle(
             new CreateRefundCommand(ret.Id,
-                new CreateRefundRequest(100m, Refund.Cash, 330m)),
+                new CreateRefundRequest(100m, Refund.Cash)),
             CancellationToken.None);
 
         var result = await world.CreateExchangeHandler().Handle(
@@ -1369,7 +1507,12 @@ public sealed class HandlerTests
     public async Task CreateExchange_AfterOutcome_ReturnsValidation()
     {
         var world = new World();
-        var (ret, _) = await world.SeedInspectedReturnAsync();
+        var (ret, line) = await world.SeedInspectedReturnAsync();
+        await world.UpdateReturnLineHandler().Handle(
+            new UpdateReturnLineCommand(ret.Id, line.Id,
+                new UpdateReturnLineRequest(ReturnLine.Good, 1m, 0m)),
+            CancellationToken.None);
+
         await world.CreateExchangeHandler().Handle(
             new CreateExchangeCommand(ret.Id,
                 new CreateExchangeRequest(Guid.NewGuid(), 1m, 0m)),
@@ -1552,7 +1695,7 @@ public sealed class HandlerTests
         var (ret, _) = await world.SeedInspectedReturnAsync();
         var refund = await world.CreateRefundHandler().Handle(
             new CreateRefundCommand(ret.Id,
-                new CreateRefundRequest(100m, Refund.Cash, 330m)),
+                new CreateRefundRequest(100m, Refund.Cash)),
             CancellationToken.None);
 
         var found = await world.GetRefundByIdHandler().Handle(
@@ -1573,11 +1716,11 @@ public sealed class HandlerTests
         var (ret, _) = await world.SeedInspectedReturnAsync();
         var refund1 = await world.CreateRefundHandler().Handle(
             new CreateRefundCommand(ret.Id,
-                new CreateRefundRequest(100m, Refund.Cash, 330m)),
+                new CreateRefundRequest(100m, Refund.Cash)),
             CancellationToken.None);
         await world.CreateRefundHandler().Handle(
             new CreateRefundCommand(ret.Id,
-                new CreateRefundRequest(50m, Refund.Upi, 330m)),
+                new CreateRefundRequest(50m, Refund.Upi)),
             CancellationToken.None);
         await world.FailRefundHandler().Handle(
             new FailRefundCommand(ret.Id, refund1.Value!.Id), CancellationToken.None);
@@ -1604,7 +1747,11 @@ public sealed class HandlerTests
     public async Task GetExchangeById_Found_AndNotFound()
     {
         var world = new World();
-        var (ret, _) = await world.SeedInspectedReturnAsync();
+        var (ret, line) = await world.SeedInspectedReturnAsync();
+        await world.UpdateReturnLineHandler().Handle(
+            new UpdateReturnLineCommand(ret.Id, line.Id,
+                new UpdateReturnLineRequest(ReturnLine.Good, 1m, 0m)),
+            CancellationToken.None);
         var exchange = await world.CreateExchangeHandler().Handle(
             new CreateExchangeCommand(ret.Id,
                 new CreateExchangeRequest(Guid.NewGuid(), 1m, 0m)),
@@ -1625,7 +1772,11 @@ public sealed class HandlerTests
     public async Task ListExchanges_ReturnsExchangesOfReturn_AndNotFoundForUnknownReturn()
     {
         var world = new World();
-        var (ret, _) = await world.SeedInspectedReturnAsync();
+        var (ret, line) = await world.SeedInspectedReturnAsync();
+        await world.UpdateReturnLineHandler().Handle(
+            new UpdateReturnLineCommand(ret.Id, line.Id,
+                new UpdateReturnLineRequest(ReturnLine.Good, 1m, 0m)),
+            CancellationToken.None);
         await world.CreateExchangeHandler().Handle(
             new CreateExchangeCommand(ret.Id,
                 new CreateExchangeRequest(Guid.NewGuid(), 1m, 0m)),
@@ -1701,16 +1852,16 @@ public sealed class HandlerTests
             new(Returns, Inspections, Uow, Outbox, Tenant);
 
         public CreateRefundCommandHandler CreateRefundHandler() =>
-            new(Returns, Inspections, Refunds, Uow);
+            new(Returns, Lines, Inspections, Refunds, Uow);
         public ApproveRefundCommandHandler ApproveRefundHandler() =>
             new(Returns, Refunds, Uow);
         public ProcessRefundCommandHandler ProcessRefundHandler() =>
-            new(Returns, Refunds, Uow, Outbox, Tenant);
+            new(Returns, Lines, Refunds, Uow, Outbox, Tenant);
         public FailRefundCommandHandler FailRefundHandler() =>
             new(Returns, Refunds, Uow);
 
         public CreateExchangeCommandHandler CreateExchangeHandler() =>
-            new(Returns, Inspections, Refunds, Exchanges, Uow, Outbox, Tenant);
+            new(Returns, Lines, Inspections, Refunds, Exchanges, Uow, Outbox, Tenant);
 
         public GetReturnByIdQueryHandler GetReturnByIdHandler() => new(Returns);
         public ListReturnsQueryHandler ListReturnsHandler() => new(Returns);
@@ -1729,15 +1880,19 @@ public sealed class HandlerTests
             string reasonCode = "DAMAGED", string? key = null)
         {
             var ret = Return.Create(number, sourceType, sourceId ?? Guid.NewGuid(),
-                storeId, customerId, reasonCode, Today, key ?? "key-" + number).Value!;
+                storeId ?? Guid.NewGuid(), customerId, reasonCode, Today,
+                key ?? "key-" + number).Value!;
             Returns.Seed(ret);
             return ret;
         }
 
         public ReturnLine SeedReturnLine(Guid returnId, decimal qty = 1m,
-            string condition = ReturnLine.Good, Guid? skuId = null)
+            string condition = ReturnLine.Good, Guid? skuId = null,
+            decimal returnedValue = 330m)
         {
-            var line = ReturnLine.Create(returnId, skuId ?? Guid.NewGuid(), qty, condition).Value!;
+            // The stored snapshot the refund-cap tests are written against.
+            var line = ReturnLine.Create(returnId, skuId ?? Guid.NewGuid(), qty, condition,
+                returnedValue).Value!;
             Lines.Seed(line);
             return line;
         }

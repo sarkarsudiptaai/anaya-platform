@@ -9,12 +9,21 @@ using MediatR;
 namespace Anaya.Inventory.Application.Commands.Stock;
 
 /// <summary>
-/// Moves stock between two stores: a TRANSFER_OUT ledger row at the source and
-/// a TRANSFER_IN row at the destination, both in one transaction, plus
+/// Moves stock between two stores directly: a TRANSFER_OUT ledger row at the
+/// source and a TRANSFER_IN row at the destination (document type TRANSFER,
+/// a fresh document id generated here), both in one transaction, plus
 /// <c>InventoryTransferCompleted</c>. The source must have the quantity
 /// available (reserved, allocated and quarantined stock cannot be transferred).
 /// A repeated <c>IdempotencyKey</c> returns the original transfer instead of
 /// moving the stock twice.
+///
+/// FENCE (integration pass §8 L12/L13, 2026-12-19): this manual API is for
+/// direct adjustments only. It is NO LONGER the quantity leg of a Warehouse
+/// stock-transfer document — dispatch/receipt events now post that movement
+/// (document id = the Warehouse TransferId), so calling this API for a
+/// transfer document as well would double-post. There is no document
+/// reference on the request to guard against, so the fence is documentary:
+/// operators must not use this endpoint to "move" a Warehouse transfer.
 /// </summary>
 public sealed record TransferStockCommand(TransferStockRequest Request) : ICommand<TransferStockResponse>;
 
@@ -79,16 +88,20 @@ public sealed class TransferStockCommandHandler : IRequestHandler<TransferStockC
         }
 
         var transferId = Guid.NewGuid();
+        // TRANSFER_OUT / TRANSFER_IN movements, as documented above and as
+        // the idempotency replay lookup expects — PostOut/PostIn default to
+        // OUT/IN, which left the replay unable to find its TRANSFER_IN row.
         var outRow = await _posting.PostOutAsync(request.SkuId, request.FromStoreId,
             "TRANSFER", transferId, null, request.Qty, null, request.BatchId,
-            request.IdempotencyKey, ct);
+            request.IdempotencyKey, ct, movementType: Domain.InventoryLedger.TransferOut);
         if (outRow.IsFailure)
         {
             return Result<TransferStockResponse>.Failure(outRow.Error!);
         }
 
         var inPosted = await _posting.PostInAsync(request.SkuId, request.ToStoreId,
-            "TRANSFER", transferId, null, request.Qty, null, request.BatchId, null, ct);
+            "TRANSFER", transferId, null, request.Qty, null, request.BatchId, null, ct,
+            movementType: Domain.InventoryLedger.TransferIn);
         if (inPosted.IsFailure)
         {
             return Result<TransferStockResponse>.Failure(inPosted.Error!);

@@ -75,12 +75,19 @@ public sealed class MarkDisposedCommandHandler
         }
 
         var lines = await ReturnHelpers.ListAllLinesAsync(_lines, cmd.ReturnId, ct);
-        if (lines.Count == 0
-            || lines.Any(l => l.QtyRestocked + l.QtyDisposed != l.QtyReturned))
+        if (!ReturnHelpers.LinesFullyAccounted(lines))
         {
             return Result<ReturnResponse>.Failure(Errors.Validation(
                 "Every line must be fully accounted (restocked + disposed = returned) " +
                 "before the return can be marked disposed."));
+        }
+
+        var storeId = ReturnHelpers.ReceivingStore(ret);
+        if (storeId is null)
+        {
+            return Result<ReturnResponse>.Failure(Errors.Validation(
+                "This return has no receiving store recorded, so its outcome " +
+                "cannot name the store Inventory must move stock in."));
         }
 
         if (lines.Sum(l => l.QtyRestocked) > 0)
@@ -110,7 +117,7 @@ public sealed class MarkDisposedCommandHandler
 
         await _outbox.AddAsync("Return", ret.Id, nameof(ReturnDisposed),
             new ReturnDisposed(_tenant.TenantId, ret.Id, ret.ReturnNumber, ret.SourceType,
-                ret.SourceId, ret.StoreId, ReturnHelpers.ToLineItems(lines),
+                ret.SourceId, storeId.Value, ReturnHelpers.ToLineItems(lines),
                 DateTimeOffset.UtcNow), ct);
 
         await _uow.SaveChangesAsync(ct);

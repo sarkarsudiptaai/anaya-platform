@@ -29,9 +29,9 @@ public sealed class DomainTests
     [Fact]
     public void EveryFactory_AssignsNonEmptyDistinctIds()
     {
-        var return1 = Return.Create("RET-1", Return.SourcePosSale, SourceId, null, null,
+        var return1 = Return.Create("RET-1", Return.SourcePosSale, SourceId, StoreId, null,
             "DAMAGED", Today, "key-1").Value!;
-        var return2 = Return.Create("RET-2", Return.SourcePosSale, SourceId, null, null,
+        var return2 = Return.Create("RET-2", Return.SourcePosSale, SourceId, StoreId, null,
             "DAMAGED", Today, "key-2").Value!;
         return1.Id.Should().NotBe(Guid.Empty);
         return1.Id.Should().NotBe(return2.Id);
@@ -80,21 +80,21 @@ public sealed class DomainTests
     [Fact]
     public void Return_Create_EmptyNumber_Fails()
     {
-        Return.Create("", Return.SourcePosSale, SourceId, null, null, "DAMAGED", Today, "key-1")
+        Return.Create("", Return.SourcePosSale, SourceId, StoreId, null, "DAMAGED", Today, "key-1")
             .IsFailure.Should().BeTrue();
     }
 
     [Fact]
     public void Return_Create_BadSourceType_Fails()
     {
-        Return.Create("RET-1", "WEB", SourceId, null, null, "DAMAGED", Today, "key-1")
+        Return.Create("RET-1", "WEB", SourceId, StoreId, null, "DAMAGED", Today, "key-1")
             .IsFailure.Should().BeTrue();
     }
 
     [Fact]
     public void Return_Create_OrderSource_Valid()
     {
-        var ret = Return.Create("RET-1", Return.SourceOrder, SourceId, null, null,
+        var ret = Return.Create("RET-1", Return.SourceOrder, SourceId, StoreId, null,
             "WRONG_ITEM", Today, "key-1").Value!;
 
         ret.SourceType.Should().Be(Return.SourceOrder);
@@ -103,42 +103,51 @@ public sealed class DomainTests
     [Fact]
     public void Return_Create_EmptySourceId_Fails()
     {
-        Return.Create("RET-1", Return.SourcePosSale, Guid.Empty, null, null, "DAMAGED", Today, "key-1")
+        Return.Create("RET-1", Return.SourcePosSale, Guid.Empty, StoreId, null, "DAMAGED", Today, "key-1")
             .IsFailure.Should().BeTrue();
     }
 
     [Fact]
-    public void Return_Create_EmptyStoreId_WhenGiven_Fails()
+    public void Return_Create_EmptyStoreId_Fails()
     {
         Return.Create("RET-1", Return.SourcePosSale, SourceId, Guid.Empty, null, "DAMAGED", Today, "key-1")
             .IsFailure.Should().BeTrue();
     }
 
     [Fact]
+    public void Return_Create_MissingStoreId_Fails()
+    {
+        // Required at receipt since 2026-12-19 (integration pass §7.2(a)):
+        // the goods are physically in exactly one store.
+        Return.Create("RET-1", Return.SourcePosSale, SourceId, null, null, "DAMAGED", Today, "key-1")
+            .IsFailure.Should().BeTrue();
+    }
+
+    [Fact]
     public void Return_Create_EmptyCustomerId_WhenGiven_Fails()
     {
-        Return.Create("RET-1", Return.SourcePosSale, SourceId, null, Guid.Empty, "DAMAGED", Today, "key-1")
+        Return.Create("RET-1", Return.SourcePosSale, SourceId, StoreId, Guid.Empty, "DAMAGED", Today, "key-1")
             .IsFailure.Should().BeTrue();
     }
 
     [Fact]
     public void Return_Create_EmptyReasonCode_Fails()
     {
-        Return.Create("RET-1", Return.SourcePosSale, SourceId, null, null, "", Today, "key-1")
+        Return.Create("RET-1", Return.SourcePosSale, SourceId, StoreId, null, "", Today, "key-1")
             .IsFailure.Should().BeTrue();
     }
 
     [Fact]
     public void Return_Create_DefaultDate_Fails()
     {
-        Return.Create("RET-1", Return.SourcePosSale, SourceId, null, null, "DAMAGED", default, "key-1")
+        Return.Create("RET-1", Return.SourcePosSale, SourceId, StoreId, null, "DAMAGED", default, "key-1")
             .IsFailure.Should().BeTrue();
     }
 
     [Fact]
     public void Return_Create_EmptyIdempotencyKey_Fails()
     {
-        Return.Create("RET-1", Return.SourcePosSale, SourceId, null, null, "DAMAGED", Today, "")
+        Return.Create("RET-1", Return.SourcePosSale, SourceId, StoreId, null, "DAMAGED", Today, "")
             .IsFailure.Should().BeTrue();
     }
 
@@ -278,7 +287,7 @@ public sealed class DomainTests
     }
 
     private static Return ValidReturn() =>
-        Return.Create("RET-1", Return.SourcePosSale, SourceId, null, null,
+        Return.Create("RET-1", Return.SourcePosSale, SourceId, StoreId, null,
             "DAMAGED", Today, "key-1").Value!;
 
     private static Return UnderInspectionReturn()
@@ -335,6 +344,23 @@ public sealed class DomainTests
     public void ReturnLine_Create_BadCondition_Fails()
     {
         ReturnLine.Create(Guid.NewGuid(), Guid.NewGuid(), 1m, "USED")
+            .IsFailure.Should().BeTrue();
+    }
+
+    [Fact]
+    public void ReturnLine_Create_StoresReturnedValueSnapshot()
+    {
+        var line = ReturnLine.Create(Guid.NewGuid(), Guid.NewGuid(), 2m, ReturnLine.Good,
+            returnedValue: 660m).Value!;
+
+        line.ReturnedValue.Should().Be(660m);
+    }
+
+    [Fact]
+    public void ReturnLine_Create_NegativeReturnedValue_Fails()
+    {
+        ReturnLine.Create(Guid.NewGuid(), Guid.NewGuid(), 1m, ReturnLine.Good,
+                returnedValue: -1m)
             .IsFailure.Should().BeTrue();
     }
 

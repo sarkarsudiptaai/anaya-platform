@@ -53,9 +53,9 @@ public sealed class ReturnsDbTests : IClassFixture<TestFixture>
 
             var result = await handler.Handle(
                 new CreateReturnCommand(new CreateReturnRequest(
-                    number, Return.SourcePosSale, Guid.NewGuid(), null, null,
+                    number, Return.SourcePosSale, Guid.NewGuid(), Guid.NewGuid(), null,
                     "DAMAGED", Today, "key-" + number,
-                    new[] { new AddReturnLineRequest(Guid.NewGuid(), 2m, ReturnLine.Good) })),
+                    new[] { new AddReturnLineRequest(Guid.NewGuid(), 2m, ReturnLine.Good, 660m) })),
                 CancellationToken.None);
             result.IsSuccess.Should().BeTrue();
             returnId = result.Value!.Id;
@@ -78,6 +78,7 @@ public sealed class ReturnsDbTests : IClassFixture<TestFixture>
             line!.QtyReturned.Should().Be(2m);
             line.QtyRestocked.Should().Be(0m);
             line.QtyDisposed.Should().Be(0m);
+            line.ReturnedValue.Should().Be(660m); // stored snapshot round-trips
             lineId = line.Id;
 
             var outbox = await db.OutboxEvents
@@ -110,9 +111,9 @@ public sealed class ReturnsDbTests : IClassFixture<TestFixture>
 
             var created = await new CreateReturnCommandHandler(returns, lines, db, outbox, tenant)
                 .Handle(new CreateReturnCommand(new CreateReturnRequest(
-                    "RET-" + suffix, Return.SourcePosSale, Guid.NewGuid(), null, null,
-                    "DAMAGED", Today, "key-" + suffix,
-                    new[] { new AddReturnLineRequest(skuId, 2m, ReturnLine.Good) })),
+                    "RET-" + suffix, Return.SourcePosSale, Guid.NewGuid(), Guid.NewGuid(),
+                    null, "DAMAGED", Today, "key-" + suffix,
+                    new[] { new AddReturnLineRequest(skuId, 2m, ReturnLine.Good, 660m) })),
                     CancellationToken.None);
             created.IsSuccess.Should().BeTrue();
             returnId = created.Value!.Id;
@@ -200,9 +201,9 @@ public sealed class ReturnsDbTests : IClassFixture<TestFixture>
 
             var created = await new CreateReturnCommandHandler(returns, lines, db, outbox, tenant)
                 .Handle(new CreateReturnCommand(new CreateReturnRequest(
-                    "RET-" + suffix, Return.SourcePosSale, Guid.NewGuid(), null, null,
-                    "DAMAGED", Today, "key-" + suffix,
-                    new[] { new AddReturnLineRequest(Guid.NewGuid(), 1m, ReturnLine.Good) })),
+                    "RET-" + suffix, Return.SourcePosSale, Guid.NewGuid(), Guid.NewGuid(),
+                    null, "DAMAGED", Today, "key-" + suffix,
+                    new[] { new AddReturnLineRequest(Guid.NewGuid(), 1m, ReturnLine.Good, 330m) })),
                     CancellationToken.None);
             created.IsSuccess.Should().BeTrue();
             returnId = created.Value!.Id;
@@ -216,9 +217,17 @@ public sealed class ReturnsDbTests : IClassFixture<TestFixture>
                     CancellationToken.None);
             inspected.IsSuccess.Should().BeTrue();
 
-            var refund = await new CreateRefundCommandHandler(returns, inspections, refunds, db)
+            // Account the line fully: refund-process now guards it (§7 (i)).
+            var line = await db.ReturnLines.FirstOrDefaultAsync(l => l.ReturnId == returnId);
+            var accounted = await new UpdateReturnLineCommandHandler(returns, lines, db)
+                .Handle(new UpdateReturnLineCommand(returnId, line!.Id,
+                    new UpdateReturnLineRequest(ReturnLine.Good, 1m, 0m)),
+                    CancellationToken.None);
+            accounted.IsSuccess.Should().BeTrue();
+
+            var refund = await new CreateRefundCommandHandler(returns, lines, inspections, refunds, db)
                 .Handle(new CreateRefundCommand(returnId,
-                    new CreateRefundRequest(100m, Refund.Upi, 330m)),
+                    new CreateRefundRequest(100m, Refund.Upi)),
                     CancellationToken.None);
             refund.IsSuccess.Should().BeTrue();
             refund.Value!.Status.Should().Be(Refund.Pending);
@@ -229,7 +238,7 @@ public sealed class ReturnsDbTests : IClassFixture<TestFixture>
             approved.IsSuccess.Should().BeTrue();
             approved.Value!.Status.Should().Be(Refund.Approved);
 
-            var processed = await new ProcessRefundCommandHandler(returns, refunds, db, outbox, tenant)
+            var processed = await new ProcessRefundCommandHandler(returns, lines, refunds, db, outbox, tenant)
                 .Handle(new ProcessRefundCommand(returnId, refundId), CancellationToken.None);
             processed.IsSuccess.Should().BeTrue();
             processed.Value!.Status.Should().Be(Refund.Processed);
@@ -264,7 +273,7 @@ public sealed class ReturnsDbTests : IClassFixture<TestFixture>
         using (var db = _fixture.CreateDbContext())
         {
             db.Returns.Add(Return.Create("RET-" + suffix, Return.SourcePosSale, Guid.NewGuid(),
-                null, null, "DAMAGED", Today, "key-" + suffix).Value!);
+                Guid.NewGuid(), null, "DAMAGED", Today, "key-" + suffix).Value!);
             await db.SaveChangesAsync();
         }
 
@@ -272,7 +281,7 @@ public sealed class ReturnsDbTests : IClassFixture<TestFixture>
         using (var db = _fixture.CreateDbContext())
         {
             db.Returns.Add(Return.Create("RET-" + suffix, Return.SourcePosSale, Guid.NewGuid(),
-                null, null, "DAMAGED", Today, "key-" + suffix + "-other").Value!);
+                Guid.NewGuid(), null, "DAMAGED", Today, "key-" + suffix + "-other").Value!);
             Func<Task> act = async () => await db.SaveChangesAsync();
             await act.Should().ThrowAsync<DbUpdateException>();
         }
@@ -281,7 +290,7 @@ public sealed class ReturnsDbTests : IClassFixture<TestFixture>
         using (var db = _fixture.CreateDbContext())
         {
             db.Returns.Add(Return.Create("RET-" + suffix + "-OTHER", Return.SourcePosSale, Guid.NewGuid(),
-                null, null, "DAMAGED", Today, "key-" + suffix).Value!);
+                Guid.NewGuid(), null, "DAMAGED", Today, "key-" + suffix).Value!);
             Func<Task> act = async () => await db.SaveChangesAsync();
             await act.Should().ThrowAsync<DbUpdateException>();
         }
@@ -334,7 +343,7 @@ public sealed class ReturnsDbTests : IClassFixture<TestFixture>
         using (var db = _fixture.CreateDbContext())
         {
             var ret = Return.Create("RET-" + suffix, Return.SourcePosSale, Guid.NewGuid(),
-                null, null, "DAMAGED", Today, "key-" + suffix).Value!;
+                Guid.NewGuid(), null, "DAMAGED", Today, "key-" + suffix).Value!;
             db.Returns.Add(ret);
             await db.SaveChangesAsync();
             db.ReturnLines.Add(ReturnLine.Create(ret.Id, Guid.NewGuid(), 1m, ReturnLine.Good).Value!);

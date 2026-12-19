@@ -191,11 +191,16 @@ CREATE INDEX idx_three_way_matches_invoice_id ON three_way_matches (invoice_id);
 
 -- ------------------------------------------------------------
 -- supplier_returns
+-- store_id is copied from the GRN at create (integration pass §8 L11,
+-- 2026-12-19): the returned goods leave exactly the store the GRN posted
+-- them into, and ProcurementSupplierReturnCompleted carries it so
+-- Inventory posts the stock out of that store.
 -- ------------------------------------------------------------
 CREATE TABLE supplier_returns (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     grn_id uuid NOT NULL REFERENCES goods_receipts (id),
+    store_id uuid NOT NULL, -- references identity.stores, no FK across services; copied from the GRN
     sku_id uuid NOT NULL, -- references catalog.skus, no FK across services
     qty numeric(18,4) NOT NULL,
     reason_code text NOT NULL,

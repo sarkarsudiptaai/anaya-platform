@@ -974,7 +974,8 @@ public sealed class HandlerTests
     {
         var world = new World();
         var transfer = world.SeedTransfer("TRF-1001");
-        world.SeedTransferLine(transfer.Id, 5m);
+        var line = world.SeedTransferLine(transfer.Id, 5m);
+        var secondLine = world.SeedTransferLine(transfer.Id, 3m);
 
         var result = await world.DispatchStockTransferHandler().Handle(
             new DispatchStockTransferCommand(transfer.Id), CancellationToken.None);
@@ -991,6 +992,10 @@ public sealed class HandlerTests
         evt.TransferNumber.Should().Be("TRF-1001");
         evt.FromStoreId.Should().Be(transfer.FromStoreId);
         evt.ToStoreId.Should().Be(transfer.ToStoreId);
+        // L12: the event carries every sent line for Inventory's stock-out.
+        evt.Lines.Should().HaveCount(2);
+        evt.Lines.Should().Contain(l => l.SkuId == line.SkuId && l.Qty == 5m);
+        evt.Lines.Should().Contain(l => l.SkuId == secondLine.SkuId && l.Qty == 3m);
     }
 
     [Fact]
@@ -1042,6 +1047,11 @@ public sealed class HandlerTests
         var evt = (WarehouseStockTransferReceived)payload;
         evt.TransferId.Should().Be(transfer.Id);
         evt.TransferNumber.Should().Be("TRF-1001");
+        // L13: the event carries the received quantities (short receipt
+        // visible: 4 of 5), so Inventory posts in only what arrived.
+        evt.Lines.Should().HaveCount(2);
+        evt.Lines.Should().Contain(l => l.SkuId == lineA.SkuId && l.QtyReceived == 4m);
+        evt.Lines.Should().Contain(l => l.SkuId == lineB.SkuId && l.QtyReceived == 3m);
     }
 
     [Fact]

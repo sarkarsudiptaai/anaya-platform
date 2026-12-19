@@ -157,7 +157,7 @@ public sealed class ReturnsApiTests : IClassFixture<TestFixture>, IDisposable
             returnNumber = "RET-1",
             sourceType = "POS_SALE",
             sourceId = Guid.NewGuid(),
-            storeId = (Guid?)null,
+            storeId = Guid.NewGuid(),
             customerId = (Guid?)null,
             reasonCode = "DAMAGED",
             returnDate = "2026-12-04",
@@ -183,7 +183,7 @@ public sealed class ReturnsApiTests : IClassFixture<TestFixture>, IDisposable
             returnNumber = "",
             sourceType = "POS_SALE",
             sourceId = Guid.NewGuid(),
-            storeId = (Guid?)null,
+            storeId = Guid.NewGuid(),
             customerId = (Guid?)null,
             reasonCode = "DAMAGED",
             returnDate = "2026-12-04",
@@ -245,7 +245,7 @@ public sealed class ReturnsApiTests : IClassFixture<TestFixture>, IDisposable
                 returnNumber = "RET-" + suffix,
                 sourceType = "POS_SALE",
                 sourceId = Guid.NewGuid(),
-                storeId = (Guid?)null,
+                storeId = Guid.NewGuid(),
                 customerId = (Guid?)null,
                 reasonCode = "DAMAGED",
                 returnDate = "2026-12-04",
@@ -296,7 +296,7 @@ public sealed class ReturnsApiTests : IClassFixture<TestFixture>, IDisposable
                 returnNumber = "RET-" + suffix,
                 sourceType = "POS_SALE",
                 sourceId,
-                storeId = (Guid?)null,
+                storeId = Guid.NewGuid(),
                 customerId = (Guid?)null,
                 reasonCode = "DAMAGED",
                 returnDate = "2026-12-04",
@@ -390,13 +390,13 @@ public sealed class ReturnsApiTests : IClassFixture<TestFixture>, IDisposable
                 remarks = (string?)null,
             });
             inspected.StatusCode.Should().Be(HttpStatusCode.Created);
+            await AccountSingleLineAsync(client, returnId);
 
             // A refund before approval cannot be processed: 400.
             var refunded = await client.PostAsJsonAsync($"/api/returns/{returnId}/refunds", new
             {
                 amount = 100m,
                 method = "UPI",
-                returnedValue = 330m,
             });
             refunded.StatusCode.Should().Be(HttpStatusCode.Created);
             var refundBody = await refunded.Content.ReadFromJsonAsync<JsonElement>();
@@ -454,6 +454,7 @@ public sealed class ReturnsApiTests : IClassFixture<TestFixture>, IDisposable
                 result = "RESTOCK",
                 remarks = (string?)null,
             });
+            await AccountSingleLineAsync(client, returnId);
 
             var exchanged = await client.PostAsJsonAsync($"/api/returns/{returnId}/exchanges", new
             {
@@ -542,7 +543,7 @@ public sealed class ReturnsApiTests : IClassFixture<TestFixture>, IDisposable
                 returnNumber = "RET-" + suffix,
                 sourceType = "POS_SALE",
                 sourceId = Guid.NewGuid(),
-                storeId = (Guid?)null,
+                storeId = Guid.NewGuid(),
                 customerId = (Guid?)null,
                 reasonCode = "DAMAGED",
                 returnDate = "2026-12-04",
@@ -564,7 +565,7 @@ public sealed class ReturnsApiTests : IClassFixture<TestFixture>, IDisposable
                 returnNumber = "RET-" + suffix + "-OTHER",
                 sourceType = "POS_SALE",
                 sourceId = Guid.NewGuid(),
-                storeId = (Guid?)null,
+                storeId = Guid.NewGuid(),
                 customerId = (Guid?)null,
                 reasonCode = "DAMAGED",
                 returnDate = "2026-12-04",
@@ -585,7 +586,7 @@ public sealed class ReturnsApiTests : IClassFixture<TestFixture>, IDisposable
                 returnNumber = "RET-" + suffix,
                 sourceType = "POS_SALE",
                 sourceId = Guid.NewGuid(),
-                storeId = (Guid?)null,
+                storeId = Guid.NewGuid(),
                 customerId = (Guid?)null,
                 reasonCode = "DAMAGED",
                 returnDate = "2026-12-04",
@@ -625,7 +626,6 @@ public sealed class ReturnsApiTests : IClassFixture<TestFixture>, IDisposable
             {
                 amount = 100m,
                 method = "CASH",
-                returnedValue = 330m,
             });
             first.StatusCode.Should().Be(HttpStatusCode.Created);
 
@@ -634,7 +634,6 @@ public sealed class ReturnsApiTests : IClassFixture<TestFixture>, IDisposable
             {
                 amount = 250m,
                 method = "CASH",
-                returnedValue = 330m,
             });
             over.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         }
@@ -654,19 +653,43 @@ public sealed class ReturnsApiTests : IClassFixture<TestFixture>, IDisposable
             returnNumber = "RET-" + suffix,
             sourceType = "POS_SALE",
             sourceId = Guid.NewGuid(),
-            storeId = (Guid?)null,
+            storeId = Guid.NewGuid(),
             customerId = (Guid?)null,
             reasonCode = "DAMAGED",
             returnDate = "2026-12-04",
             idempotencyKey = "key-" + suffix,
             lines = new[]
             {
-                new { skuId = Guid.NewGuid(), qtyReturned, condition = "GOOD" },
+                new
+                {
+                    skuId = Guid.NewGuid(), qtyReturned, condition = "GOOD",
+                    returnedValue = 330m,
+                },
             },
         });
         created.StatusCode.Should().Be(HttpStatusCode.Created);
         var body = await created.Content.ReadFromJsonAsync<JsonElement>();
         return body.GetProperty("id").GetGuid();
+    }
+
+    /// <summary>
+    /// Accounts the return's single line fully (restocked), the guard every
+    /// outcome now applies — exchange and refund-process included.
+    /// </summary>
+    private async Task AccountSingleLineAsync(HttpClient client, Guid returnId,
+        decimal qtyRestocked = 1m, decimal qtyDisposed = 0m)
+    {
+        var lines = await client.GetAsync($"/api/returns/{returnId}/lines");
+        var linesBody = await lines.Content.ReadFromJsonAsync<JsonElement>();
+        var lineId = linesBody.GetProperty("items")[0].GetProperty("id").GetGuid();
+        var updated = await client.PutAsJsonAsync(
+            $"/api/returns/{returnId}/lines/{lineId}", new
+            {
+                condition = "GOOD",
+                qtyRestocked,
+                qtyDisposed,
+            });
+        updated.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     private HttpClient AuthenticatedClient()
