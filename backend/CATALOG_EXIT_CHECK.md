@@ -149,6 +149,21 @@ management at http://localhost:15672 for the `anaya.events` exchange. No queue
 is bound to it yet, so an unrouted message there is expected — there is no
 consumer to receive it.
 
+## Slice 4 — barcode lookup (S-E2.13)
+
+Prerequisite: PLU block at the end of `sql/02_catalog.sql`
+(`plu_code` + partial unique indexes on barcode/PLU).
+
+1. Create >100 SKUs, give the last a barcode + PLU → `GET
+   /catalog/api/skus/lookup?code=<barcode>` resolves it (exact indexed
+   lookup, not a paged scan); `?code=<plu>` resolves with matchKind PLU.
+2. Duplicate barcode or PLU on a second SKU → 409.
+3. Weighed barcode: prefix 21 + 5-digit PLU + grams + EAN-13 check digit
+   → matchKind EMBEDDED, quantity in kg. Prefix 22 + paise → embeddedPrice.
+   Bad check digit → not embedded (falls through to not-found).
+4. Unknown code → 404 with the manager-flow message (manager creates/links
+   the SKU with catalog.write; cashier never invents a price).
+
 ## If anything fails — paste this back to Rio
 
 - The step number above, the exact command you ran, and the full error text.

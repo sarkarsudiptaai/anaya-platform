@@ -54,7 +54,9 @@ public sealed class CreatePromotionHandler(
         var promotion = created.Value!;
         promotions.Add(promotion);
         await outbox.AddAsync("Promotion", promotion.Id, nameof(PricingPromotionCreated),
-            new PricingPromotionCreated(tenant.TenantId, promotion.Id, promotion.Code, DateTimeOffset.UtcNow), ct);
+            new PricingPromotionCreated(tenant.TenantId, promotion.Id, promotion.Code, DateTimeOffset.UtcNow,
+                promotion.Name, promotion.PromotionType, promotion.StartsAt, promotion.EndsAt,
+                promotion.Status), ct);
         await uow.SaveChangesAsync(ct);
         return Result<PromotionResponse>.Success(PromotionResponse.From(promotion));
     }

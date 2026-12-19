@@ -231,3 +231,11 @@ CREATE TABLE inbox_events (
 COMMENT ON TABLE inbox_events IS 'Events received from other services, kept so each one is processed only once.';
 CREATE INDEX idx_inbox_events_tenant_id ON inbox_events (tenant_id);
 CREATE INDEX idx_inbox_events_status ON inbox_events (status);
+
+-- Slice 4 (S-E2.13): PLU key + exact barcode/PLU lookup indexes.
+-- Existing databases: run these three statements once.
+ALTER TABLE skus ADD COLUMN IF NOT EXISTS plu_code text;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_skus_tenant_barcode
+    ON skus (tenant_id, barcode) WHERE barcode IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_skus_tenant_plu
+    ON skus (tenant_id, plu_code) WHERE plu_code IS NOT NULL;

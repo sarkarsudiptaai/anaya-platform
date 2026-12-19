@@ -1,5 +1,6 @@
 using Anaya.Catalog.Application.Cqrs;
 using Anaya.Catalog.Application.Repositories;
+using Anaya.Shared.Contracts;
 using Anaya.Shared.Kernel;
 using FluentValidation;
 using MediatR;
@@ -7,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Anaya.Catalog.Application.Commands.TaxSlabs;
 
-/// <summary>Creates a tax slab. No outbox event (no TaxSlab event exists).</summary>
+/// <summary>Creates a tax slab. Outbox CatalogTaxSlabCreated (S-E3.5 pack propagation).</summary>
 public sealed record CreateTaxSlabCommand(CreateTaxSlabRequest Request) : ICommand<TaxSlabResponse>;
 
 public sealed class CreateTaxSlabCommandValidator : AbstractValidator<CreateTaxSlabCommand>
@@ -28,11 +29,16 @@ public sealed class CreateTaxSlabCommandHandler : IRequestHandler<CreateTaxSlabC
 {
     private readonly ITaxSlabRepository _taxSlabs;
     private readonly IUnitOfWork _uow;
+    private readonly IOutboxWriter? _outbox;
+    private readonly ITenantProvider? _tenant;
 
-    public CreateTaxSlabCommandHandler(ITaxSlabRepository taxSlabs, IUnitOfWork uow)
+    public CreateTaxSlabCommandHandler(ITaxSlabRepository taxSlabs, IUnitOfWork uow,
+        IOutboxWriter? outbox = null, ITenantProvider? tenant = null)
     {
         _taxSlabs = taxSlabs;
         _uow = uow;
+        _outbox = outbox;
+        _tenant = tenant;
     }
 
     public async Task<Result<TaxSlabResponse>> Handle(CreateTaxSlabCommand cmd, CancellationToken ct)
@@ -53,6 +59,11 @@ public sealed class CreateTaxSlabCommandHandler : IRequestHandler<CreateTaxSlabC
 
         var slab = created.Value!;
         _taxSlabs.Add(slab);
+        if (_outbox is not null && _tenant is not null)
+            await _outbox.AddAsync("TaxSlab", slab.Id, nameof(CatalogTaxSlabCreated),
+                new CatalogTaxSlabCreated(_tenant.TenantId, slab.Id, slab.Code,
+                    slab.CgstRate, slab.SgstRate, slab.IgstRate, slab.EffectiveFrom,
+                    slab.EffectiveTo, DateTimeOffset.UtcNow), ct);
 
         try
         {

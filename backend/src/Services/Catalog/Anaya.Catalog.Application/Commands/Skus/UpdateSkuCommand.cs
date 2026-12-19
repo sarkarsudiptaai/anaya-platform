@@ -68,14 +68,16 @@ public sealed class UpdateSkuCommandHandler : IRequestHandler<UpdateSkuCommand, 
         }
 
         var updated = sku.Update(request.Name, request.CategoryId, request.BrandId, request.BaseUomId,
-            request.MakeOrBuy, request.HsnCode, request.Barcode);
+            request.MakeOrBuy, request.HsnCode, request.Barcode, request.PluCode);
         if (updated.IsFailure)
         {
             return Result<SkuResponse>.Failure(updated.Error!);
         }
 
         await _outbox.AddAsync("Sku", sku.Id, nameof(CatalogSkuUpdated),
-            new CatalogSkuUpdated(_tenant.TenantId, sku.Id, sku.SkuCode, DateTimeOffset.UtcNow), ct);
+            new CatalogSkuUpdated(_tenant.TenantId, sku.Id, sku.SkuCode, DateTimeOffset.UtcNow,
+                sku.Name, sku.CategoryId, sku.BrandId, sku.BaseUomId, sku.HsnCode,
+                sku.Barcode, sku.PluCode, sku.IsActive), ct);
         await _uow.SaveChangesAsync(ct);
 
         if (_cache is not null)

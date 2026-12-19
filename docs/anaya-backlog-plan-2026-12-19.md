@@ -826,3 +826,30 @@ planned. Verified here: full solution Release 0/0; POS+Identity harness
 241/12 pre-existing/25 skip; frontend tsc + vitest 150/150 + lint + build
 green. Live proof: POS_EXIT_CHECK §8b on Babi's machine. Next: Slice 4
 (master sync + device provisioning) after check-in approval.*
+
+*Slice 4 status update 2026-12-19 (built in code, not pushed, live proof
+owed): S-E3.1 BUILT (enrolled_devices in POS, one-time enrolment code →
+device credential, hashes only, ACTIVE+store+till enforced at day-open
+and sale, revoke/reissue, heartbeat, pos.device.read/manage, catalog
+55). S-E3.2 BUILT except customer/stock pack producers (protocol +
+entity types reserved; customer identity key not assumed): versioned
+master_changes feed + master_pack_items projection + snapshot/delta/ack,
+stale flag, effective-dating in payload. S-E3.3 BUILT (store assortment
+LISTED/DELISTED/BLOCKED/RECALLED, forced tombstones, sale-line
+sellability). S-E3.4 BUILT except ageing alarms/escalation (fleet API +
+/app/devices screen; queue figures heartbeat-reported until Slice 5).
+S-E3.5 PARTIAL: Catalog/Pricing master events enriched + POS propagation
+consumer into pack incl. deactivation cascade + Catalog cache clear;
+search-index/reporting propagation deferred (no search index exists).
+S-E2.11 remainder BUILT (store price-list assignment + device override +
+assortment selection). S-E2.13 BUILT backend (PLU + partial unique
+barcode/PLU indexes, exact lookup endpoint, embedded weight/price
+EAN-13, manager-flow 404); till FE scan wiring to lookup is a follow-on,
+multiple barcodes remain S-E6.2. Adopted reversible decisions: pack +
+devices owned by POS; store with assortment rows sells only LISTED;
+embedded prefixes 21=weight g / 22=price paise; enrolment 72h, stale
+24h, online 5min. Verified here: full solution Release 0/0; harness 9/9
+new backend facts; frontend tsc + vitest 156/156 + lint + build green.
+Live proof: POS_EXIT_CHECK §9 + CATALOG_EXIT_CHECK Slice 4 on Babi's
+machine. ci.yml still unpushed (workflow permission). Next: Slice 5
+(offline-first POS + handheld) after check-in approval.*

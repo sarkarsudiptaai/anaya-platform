@@ -80,7 +80,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { label: "Shops & companies", href: "#", placeholder: true },
       { label: "Team & roles", href: "#", placeholder: true },
-      { label: "Tills", href: "#", placeholder: true },
+      { label: "Tills & devices", href: "/app/devices", permission: "pos.device.read" },
       { label: "Settings", href: "#", placeholder: true },
     ],
   },

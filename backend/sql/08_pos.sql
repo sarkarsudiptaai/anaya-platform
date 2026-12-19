@@ -276,3 +276,129 @@ COMMENT ON TABLE inbox_events IS 'Events received from other services, each proc
 
 CREATE INDEX idx_inbox_events_tenant ON inbox_events (tenant_id);
 CREATE INDEX idx_inbox_events_status ON inbox_events (status);
+
+-- ----------------------------------------------------------------------------
+-- Slice 4 (2026-12-19): device provisioning + master sync (S-E3.1-S-E3.4).
+-- Existing databases: run this whole block once (all statements are new
+-- tables/indexes; no ALTER of existing tables).
+-- ----------------------------------------------------------------------------
+CREATE TABLE enrolled_devices (
+    id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id           uuid NOT NULL,
+    store_id            uuid NOT NULL, -- references identity.stores, no FK across services
+    till_id             uuid,          -- references identity.registers (TILL only)
+    device_type         text NOT NULL CHECK (device_type IN ('TILL', 'HANDHELD')),
+    code                text NOT NULL,
+    name                text NOT NULL,
+    status              text NOT NULL CHECK (status IN ('PENDING', 'ACTIVE', 'REVOKED')),
+    enrolment_code_hash text, -- SHA-256 hash only; code shown once, burned on enrol
+    enrolment_expires_at timestamptz,
+    credential_hash     text, -- SHA-256 hash only; credential shown once at enrolment
+    price_list_id       uuid, -- device override; null inherits store assignment
+    capabilities        jsonb,
+    peripheral_profile  jsonb,
+    app_version         text,
+    platform            text,
+    last_seen_at        timestamptz,
+    acked_pack_version  bigint NOT NULL DEFAULT 0,
+    acked_at            timestamptz,
+    queue_depth         integer NOT NULL DEFAULT 0,
+    oldest_queued_at    timestamptz,
+    queued_value        numeric(18,2) NOT NULL DEFAULT 0,
+    printer_status      text,
+    revoked_at          timestamptz,
+    revoke_reason       text,
+    created_at          timestamptz NOT NULL DEFAULT now(),
+    updated_at          timestamptz NOT NULL DEFAULT now(),
+    created_by          uuid,
+    updated_by          uuid,
+    version             integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, code)
+);
+COMMENT ON TABLE enrolled_devices IS 'Enrolled till/handheld devices bound to a store (and register for tills); hashes only, never plaintext secrets.';
+CREATE UNIQUE INDEX uq_enrolled_devices_one_live_per_till
+    ON enrolled_devices (tenant_id, till_id)
+    WHERE till_id IS NOT NULL AND status <> 'REVOKED';
+CREATE INDEX idx_enrolled_devices_store_status ON enrolled_devices (store_id, status);
+
+CREATE TABLE store_assortments (
+    id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id  uuid NOT NULL,
+    store_id   uuid NOT NULL,
+    sku_id     uuid NOT NULL, -- references catalog.skus, no FK across services
+    status     text NOT NULL CHECK (status IN ('LISTED', 'DELISTED', 'BLOCKED', 'RECALLED')),
+    reason     text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid,
+    updated_by uuid,
+    version    integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, store_id, sku_id)
+);
+COMMENT ON TABLE store_assortments IS 'Per-store SKU listing; BLOCKED/RECALLED is a forced pack update and blocks sale.';
+CREATE INDEX idx_store_assortments_store_status ON store_assortments (store_id, status);
+
+CREATE TABLE store_price_list_assignments (
+    id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id      uuid NOT NULL,
+    store_id       uuid NOT NULL,
+    price_list_id  uuid NOT NULL, -- references pricing.price_lists, no FK across services
+    effective_from date,
+    created_at     timestamptz NOT NULL DEFAULT now(),
+    updated_at     timestamptz NOT NULL DEFAULT now(),
+    created_by     uuid,
+    updated_by     uuid,
+    version        integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, store_id)
+);
+COMMENT ON TABLE store_price_list_assignments IS 'Which price list a store sells from; devices inherit unless overridden.';
+
+CREATE TABLE master_pack_items (
+    id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id    uuid NOT NULL,
+    scope_key    text NOT NULL, -- ALL | STORE:{storeId} | PRICELIST:{priceListId}
+    entity_type  text NOT NULL, -- SKU/CATEGORY/UOM/TAX_SLAB/PRICE/PROMOTION/ASSORTMENT/...
+    entity_id    uuid NOT NULL,
+    sku_id       uuid,
+    payload      jsonb NOT NULL,
+    is_sellable  boolean NOT NULL DEFAULT true,
+    is_forced    boolean NOT NULL DEFAULT false,
+    pack_version bigint NOT NULL DEFAULT 0,
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    updated_at   timestamptz NOT NULL DEFAULT now(),
+    created_by   uuid,
+    updated_by   uuid,
+    version      integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, scope_key, entity_type, entity_id)
+);
+COMMENT ON TABLE master_pack_items IS 'Current master pack projection as tills should hold it; non-sellable rows are tombstones.';
+CREATE INDEX idx_master_pack_items_sku ON master_pack_items (sku_id);
+
+CREATE TABLE master_changes (
+    id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id      uuid NOT NULL,
+    pack_version   bigint GENERATED ALWAYS AS IDENTITY,
+    scope_key      text NOT NULL,
+    entity_type    text NOT NULL,
+    entity_id      uuid NOT NULL,
+    sku_id         uuid,
+    operation      text NOT NULL CHECK (operation IN ('UPSERT', 'DELETE', 'BLOCK')),
+    payload        jsonb NOT NULL,
+    is_forced      boolean NOT NULL DEFAULT false,
+    effective_from timestamptz,
+    created_at     timestamptz NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE master_changes IS 'Append-only versioned master change feed; devices delta-pull since their acked version.';
+CREATE UNIQUE INDEX uq_master_changes_pack_version ON master_changes (pack_version);
+CREATE INDEX idx_master_changes_scope_version ON master_changes (tenant_id, scope_key, pack_version);
+
+CREATE TABLE device_sync_acks (
+    id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id    uuid NOT NULL,
+    device_id    uuid NOT NULL REFERENCES enrolled_devices (id),
+    pack_version bigint NOT NULL,
+    checksum     text,
+    created_at   timestamptz NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE device_sync_acks IS 'Per-device pack acknowledgement history (till on price book vN acked at T).';
+CREATE INDEX idx_device_sync_acks_device_version ON device_sync_acks (device_id, pack_version);

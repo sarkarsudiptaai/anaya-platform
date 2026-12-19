@@ -35,13 +35,15 @@ public sealed class CreateSaleCommandHandler
     private readonly ISaleRepository _sales;
     private readonly IDaySessionRepository _sessions;
     private readonly IUnitOfWork _uow;
+    private readonly IDeviceRepository? _devices;
 
     public CreateSaleCommandHandler(ISaleRepository sales, IDaySessionRepository sessions,
-        IUnitOfWork uow)
+        IUnitOfWork uow, IDeviceRepository? devices = null)
     {
         _sales = sales;
         _sessions = sessions;
         _uow = uow;
+        _devices = devices;
     }
 
     public async Task<Result<SaleResponse>> Handle(CreateSaleCommand cmd, CancellationToken ct)
@@ -73,6 +75,14 @@ public sealed class CreateSaleCommandHandler
         {
             return Result<SaleResponse>.Failure(Errors.Validation(
                 "Sale store/till must match the day session's store/till."));
+        }
+
+        // S-E3.1: revoke takes effect at sale too, not only at day-open.
+        var deviceGuard = await DeviceGuard.RequireActiveTillAsync(
+            _devices, session.StoreId, session.TillId, ct);
+        if (deviceGuard.IsFailure)
+        {
+            return Result<SaleResponse>.Failure(deviceGuard.Error!);
         }
 
         var scope = actorResult.Value!.RequireStore(session.StoreId);

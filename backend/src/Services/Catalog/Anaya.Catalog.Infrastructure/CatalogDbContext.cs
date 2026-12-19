@@ -152,6 +152,11 @@ public sealed class CatalogDbContext : DbContext, ICatalogDbContext, IUnitOfWork
         e.Property(x => x.MakeOrBuy).HasColumnName("make_or_buy");
         e.Property(x => x.HsnCode).HasColumnName("hsn_code");
         e.Property(x => x.Barcode).HasColumnName("barcode");
+        e.Property(x => x.PluCode).HasColumnName("plu_code");
+        e.HasIndex(x => new { x.TenantId, x.Barcode }).IsUnique()
+            .HasFilter("barcode IS NOT NULL").HasDatabaseName("uq_skus_tenant_barcode");
+        e.HasIndex(x => new { x.TenantId, x.PluCode }).IsUnique()
+            .HasFilter("plu_code IS NOT NULL").HasDatabaseName("uq_skus_tenant_plu");
         e.Property(x => x.IsActive).HasColumnName("is_active");
         e.HasOne<Category>()
             .WithMany()

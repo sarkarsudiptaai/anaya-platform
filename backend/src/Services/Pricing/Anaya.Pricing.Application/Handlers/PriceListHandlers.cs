@@ -96,7 +96,8 @@ public sealed class SetPriceHandler(
 
         await outbox.AddAsync("PriceListItem", item.Id, nameof(PricingPriceChanged),
             new PricingPriceChanged(tenant.TenantId, command.SkuId, command.PriceListId,
-                oldPrice, command.SellingPrice, DateTimeOffset.UtcNow), ct);
+                oldPrice, command.SellingPrice, DateTimeOffset.UtcNow,
+                command.Mrp, item.ValidFrom, item.ValidTo), ct);
 
         await uow.SaveChangesAsync(ct);
         return Result<PriceListItemResponse>.Success(PriceListItemResponse.From(item));

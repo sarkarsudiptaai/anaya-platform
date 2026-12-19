@@ -48,6 +48,14 @@ public static class DependencyInjection
         services.AddScoped<IOfflineSyncQueueRepository, OfflineSyncQueueRepository>();
         services.AddScoped<ISyncConflictRepository, SyncConflictRepository>();
         services.AddScoped<IPosAuditLogRepository, PosAuditLogRepository>();
+        services.AddScoped<IDeviceRepository, DeviceRepository>();
+        services.AddScoped<IStoreAssortmentRepository, StoreAssortmentRepository>();
+        services.AddScoped<IStorePriceListAssignmentRepository, StorePriceListAssignmentRepository>();
+        services.AddScoped<IMasterPackRepository, MasterPackRepository>();
+        services.AddSingleton(new DeviceSyncOptions(
+            double.TryParse(config["Pos:EnrolmentHours"], out var eh) ? eh : 72,
+            double.TryParse(config["Pos:SyncStaleHours"], out var sh) ? sh : 24,
+            double.TryParse(config["Pos:DeviceOnlineMinutes"], out var om) ? om : 5));
         services.AddScoped<IInboxStore, EfInboxStore>();
         services.AddSingleton(new BusinessDayOptions(
             config["Pos:BusinessTimeZone"] ?? "Asia/Kolkata",

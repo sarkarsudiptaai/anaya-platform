@@ -98,6 +98,9 @@ builder.Services.AddSwaggerGen(options =>
 // (PosDaySessionOpened, PosDaySessionClosed, PosSaleCompleted,
 // PosSaleVoided, PosOfflineSyncCompleted, PosSyncConflictRaised).
 builder.Services.AddScoped<ReturnReceivedHandler>();
+// Slice 4 (S-E3.5): master propagation into the POS pack.
+builder.Services.AddScoped<MasterPropagationHandler>();
+builder.Services.AddHostedService<MasterPropagationConsumerWorker>();
 builder.Services.AddHostedService<OutboxRelayWorker>();
 builder.Services.AddHostedService<ReturnReceivedConsumerWorker>();
 builder.Services.AddHealthChecks().AddDbContextCheck<PosDbContext>("pos-db");

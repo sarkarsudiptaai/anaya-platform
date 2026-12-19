@@ -35,13 +35,18 @@ public sealed class AddSaleLineCommandHandler
     private readonly ISaleRepository _sales;
     private readonly ISaleLineRepository _lines;
     private readonly IUnitOfWork _uow;
+    private readonly IStoreAssortmentRepository? _assortment;
+    private readonly IMasterPackRepository? _pack;
 
     public AddSaleLineCommandHandler(ISaleRepository sales, ISaleLineRepository lines,
-        IUnitOfWork uow)
+        IUnitOfWork uow, IStoreAssortmentRepository? assortment = null,
+        IMasterPackRepository? pack = null)
     {
         _sales = sales;
         _lines = lines;
         _uow = uow;
+        _assortment = assortment;
+        _pack = pack;
     }
 
     public async Task<Result<SaleLineResponse>> Handle(AddSaleLineCommand cmd,
@@ -60,6 +65,16 @@ public sealed class AddSaleLineCommandHandler
         }
 
         var request = cmd.Request;
+        // S-E3.3: blocked/recalled/delisted/unlisted/deactivated SKUs
+        // cannot be sold online; the forced pack update does the same
+        // offline after sync.
+        var sellable = await SellabilityChecker.CheckAsync(
+            _assortment, _pack, sale.StoreId, request.SkuId, ct);
+        if (sellable.IsFailure)
+        {
+            return Result<SaleLineResponse>.Failure(sellable.Error!);
+        }
+
         var created = Domain.SaleLine.Create(cmd.SaleId, request.SkuId, request.Qty,
             request.UnitPrice, request.Discount, request.TaxRate, request.BatchId);
         if (created.IsFailure)

@@ -4,13 +4,30 @@ namespace Anaya.Shared.Contracts;
 /// Event contracts published by the Catalog service (and consumed by other
 /// services through the outbox). Records only — no behaviour, no dependencies.
 /// </summary>
-public sealed record CatalogSkuCreated(Guid TenantId, Guid SkuId, string SkuCode, string Name, DateTimeOffset OccurredAt);
+// Slice 4 (S-E3.5): master events carry the full snapshot the POS pack
+// needs, as optional trailing fields so older payloads still deserialize.
+// IsActive=false on CatalogSkuUpdated is the deactivation cascade signal.
+public sealed record CatalogSkuCreated(Guid TenantId, Guid SkuId, string SkuCode, string Name, DateTimeOffset OccurredAt,
+    Guid? CategoryId = null, Guid? BrandId = null, Guid? BaseUomId = null, string? HsnCode = null,
+    string? Barcode = null, string? PluCode = null, bool IsActive = true);
 
-public sealed record CatalogSkuUpdated(Guid TenantId, Guid SkuId, string SkuCode, DateTimeOffset OccurredAt);
+public sealed record CatalogSkuUpdated(Guid TenantId, Guid SkuId, string SkuCode, DateTimeOffset OccurredAt,
+    string? Name = null, Guid? CategoryId = null, Guid? BrandId = null, Guid? BaseUomId = null,
+    string? HsnCode = null, string? Barcode = null, string? PluCode = null, bool IsActive = true);
 
 public sealed record CatalogCategoryCreated(Guid TenantId, Guid CategoryId, string Code, string Name, DateTimeOffset OccurredAt);
 
-public sealed record CatalogUomCreated(Guid TenantId, Guid UomId, string Code, DateTimeOffset OccurredAt);
+public sealed record CatalogCategoryUpdated(Guid TenantId, Guid CategoryId, string Code, string Name, DateTimeOffset OccurredAt);
+
+public sealed record CatalogUomCreated(Guid TenantId, Guid UomId, string Code, DateTimeOffset OccurredAt,
+    string? Name = null);
+
+public sealed record CatalogUomUpdated(Guid TenantId, Guid UomId, string Code, DateTimeOffset OccurredAt,
+    string? Name = null);
+
+public sealed record CatalogTaxSlabCreated(Guid TenantId, Guid TaxSlabId, string Code,
+    decimal? CgstRate, decimal? SgstRate, decimal? IgstRate,
+    DateOnly? EffectiveFrom, DateOnly? EffectiveTo, DateTimeOffset OccurredAt);
 
 /// <summary>
 /// Event contracts published by the Pricing service (port 5003).
@@ -19,12 +36,15 @@ public sealed record CatalogUomCreated(Guid TenantId, Guid UomId, string Code, D
 /// approval time, before the price itself changes.
 /// </summary>
 public sealed record PricingPriceChanged(Guid TenantId, Guid SkuId, Guid PriceListId,
-    decimal? OldPrice, decimal NewPrice, DateTimeOffset OccurredAt);
+    decimal? OldPrice, decimal NewPrice, DateTimeOffset OccurredAt,
+    decimal? Mrp = null, DateOnly? ValidFrom = null, DateOnly? ValidTo = null);
 
 public sealed record PricingPriceChangeApproved(Guid TenantId, Guid RequestId, Guid SkuId,
     decimal NewPrice, Guid ApprovedBy, DateTimeOffset OccurredAt);
 
-public sealed record PricingPromotionCreated(Guid TenantId, Guid PromotionId, string Code, DateTimeOffset OccurredAt);
+public sealed record PricingPromotionCreated(Guid TenantId, Guid PromotionId, string Code, DateTimeOffset OccurredAt,
+    string? Name = null, string? PromotionType = null, DateTimeOffset? StartsAt = null,
+    DateTimeOffset? EndsAt = null, string? Status = null);
 
 /// <summary>
 /// Event contracts published by the Identity service (and consumed by other

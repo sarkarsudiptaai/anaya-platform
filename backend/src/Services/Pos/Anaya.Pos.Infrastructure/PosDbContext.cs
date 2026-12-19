@@ -45,6 +45,12 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
     public DbSet<OfflineSyncQueue> OfflineSyncQueue => Set<OfflineSyncQueue>();
     public DbSet<SyncConflict> SyncConflicts => Set<SyncConflict>();
     public DbSet<PosAuditLog> PosAuditLogs => Set<PosAuditLog>();
+    public DbSet<EnrolledDevice> EnrolledDevices => Set<EnrolledDevice>();
+    public DbSet<StoreAssortment> StoreAssortments => Set<StoreAssortment>();
+    public DbSet<StorePriceListAssignment> StorePriceListAssignments => Set<StorePriceListAssignment>();
+    public DbSet<MasterPackItem> MasterPackItems => Set<MasterPackItem>();
+    public DbSet<MasterChange> MasterChanges => Set<MasterChange>();
+    public DbSet<DeviceSyncAck> DeviceSyncAcks => Set<DeviceSyncAck>();
     public DbSet<OutboxEvent> OutboxEvents => Set<OutboxEvent>();
     public DbSet<InboxEvent> InboxEvents => Set<InboxEvent>();
 
@@ -58,6 +64,12 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
         ConfigureOfflineSyncQueue(modelBuilder.Entity<OfflineSyncQueue>());
         ConfigureSyncConflict(modelBuilder.Entity<SyncConflict>());
         ConfigurePosAuditLog(modelBuilder.Entity<PosAuditLog>());
+        ConfigureEnrolledDevice(modelBuilder.Entity<EnrolledDevice>());
+        ConfigureStoreAssortment(modelBuilder.Entity<StoreAssortment>());
+        ConfigureStorePriceListAssignment(modelBuilder.Entity<StorePriceListAssignment>());
+        ConfigureMasterPackItem(modelBuilder.Entity<MasterPackItem>());
+        ConfigureMasterChange(modelBuilder.Entity<MasterChange>());
+        ConfigureDeviceSyncAck(modelBuilder.Entity<DeviceSyncAck>());
         ConfigureOutbox(modelBuilder.Entity<OutboxEvent>());
         ConfigureInbox(modelBuilder.Entity<InboxEvent>());
     }
@@ -298,6 +310,121 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
         e.HasIndex(x => new { x.StoreId, x.CreatedAt });
         e.HasIndex(x => new { x.ActorId, x.CreatedAt });
         e.HasIndex(x => x.Action);
+    }
+
+    // ---- Slice 4: devices + master sync (S-E3.1–S-E3.3) ----
+    private void ConfigureEnrolledDevice(EntityTypeBuilder<EnrolledDevice> e)
+    {
+        ConfigureAuditable(e, "enrolled_devices", tb =>
+        {
+            tb.HasCheckConstraint("CK_EnrolledDevices_Type", "device_type IN ('TILL', 'HANDHELD')");
+            tb.HasCheckConstraint("CK_EnrolledDevices_Status", "status IN ('PENDING', 'ACTIVE', 'REVOKED')");
+        });
+        e.Property(x => x.StoreId).HasColumnName("store_id");
+        e.Property(x => x.TillId).HasColumnName("till_id");
+        e.Property(x => x.DeviceType).HasColumnName("device_type");
+        e.Property(x => x.Code).HasColumnName("code");
+        e.Property(x => x.Name).HasColumnName("name");
+        e.Property(x => x.Status).HasColumnName("status");
+        e.Property(x => x.EnrolmentCodeHash).HasColumnName("enrolment_code_hash");
+        e.Property(x => x.EnrolmentExpiresAt).HasColumnName("enrolment_expires_at");
+        e.Property(x => x.CredentialHash).HasColumnName("credential_hash");
+        e.Property(x => x.PriceListId).HasColumnName("price_list_id");
+        e.Property(x => x.Capabilities).HasColumnName("capabilities").HasColumnType("jsonb");
+        e.Property(x => x.PeripheralProfile).HasColumnName("peripheral_profile").HasColumnType("jsonb");
+        e.Property(x => x.AppVersion).HasColumnName("app_version");
+        e.Property(x => x.Platform).HasColumnName("platform");
+        e.Property(x => x.LastSeenAt).HasColumnName("last_seen_at");
+        e.Property(x => x.AckedPackVersion).HasColumnName("acked_pack_version");
+        e.Property(x => x.AckedAt).HasColumnName("acked_at");
+        e.Property(x => x.QueueDepth).HasColumnName("queue_depth");
+        e.Property(x => x.OldestQueuedAt).HasColumnName("oldest_queued_at");
+        e.Property(x => x.QueuedValue).HasColumnName("queued_value").HasColumnType("numeric(18,2)");
+        e.Property(x => x.PrinterStatus).HasColumnName("printer_status");
+        e.Property(x => x.RevokedAt).HasColumnName("revoked_at");
+        e.Property(x => x.RevokeReason).HasColumnName("revoke_reason");
+        e.HasIndex(x => new { x.TenantId, x.Code }).IsUnique();
+        e.HasIndex(x => new { x.TenantId, x.TillId }).IsUnique()
+            .HasFilter("till_id IS NOT NULL AND status <> 'REVOKED'")
+            .HasDatabaseName("uq_enrolled_devices_one_live_per_till");
+        e.HasIndex(x => new { x.StoreId, x.Status });
+    }
+
+    private void ConfigureStoreAssortment(EntityTypeBuilder<StoreAssortment> e)
+    {
+        ConfigureAuditable(e, "store_assortments", tb => tb.HasCheckConstraint(
+            "CK_StoreAssortments_Status",
+            "status IN ('LISTED', 'DELISTED', 'BLOCKED', 'RECALLED')"));
+        e.Property(x => x.StoreId).HasColumnName("store_id");
+        e.Property(x => x.SkuId).HasColumnName("sku_id");
+        e.Property(x => x.Status).HasColumnName("status");
+        e.Property(x => x.Reason).HasColumnName("reason");
+        e.HasIndex(x => new { x.TenantId, x.StoreId, x.SkuId }).IsUnique();
+        e.HasIndex(x => new { x.StoreId, x.Status });
+    }
+
+    private void ConfigureStorePriceListAssignment(EntityTypeBuilder<StorePriceListAssignment> e)
+    {
+        ConfigureAuditable(e, "store_price_list_assignments");
+        e.Property(x => x.StoreId).HasColumnName("store_id");
+        e.Property(x => x.PriceListId).HasColumnName("price_list_id");
+        e.Property(x => x.EffectiveFrom).HasColumnName("effective_from");
+        e.HasIndex(x => new { x.TenantId, x.StoreId }).IsUnique();
+    }
+
+    private void ConfigureMasterPackItem(EntityTypeBuilder<MasterPackItem> e)
+    {
+        ConfigureAuditable(e, "master_pack_items");
+        e.Property(x => x.ScopeKey).HasColumnName("scope_key");
+        e.Property(x => x.EntityType).HasColumnName("entity_type");
+        e.Property(x => x.EntityId).HasColumnName("entity_id");
+        e.Property(x => x.SkuId).HasColumnName("sku_id");
+        e.Property(x => x.Payload).HasColumnName("payload").HasColumnType("jsonb");
+        e.Property(x => x.IsSellable).HasColumnName("is_sellable");
+        e.Property(x => x.IsForced).HasColumnName("is_forced");
+        e.Property(x => x.PackVersion).HasColumnName("pack_version");
+        e.HasIndex(x => new { x.TenantId, x.ScopeKey, x.EntityType, x.EntityId }).IsUnique();
+        e.HasIndex(x => x.SkuId);
+    }
+
+    private void ConfigureMasterChange(EntityTypeBuilder<MasterChange> e)
+    {
+        e.ToTable("master_changes", "pos", tb => tb.HasCheckConstraint(
+            "CK_MasterChanges_Operation", "operation IN ('UPSERT', 'DELETE', 'BLOCK')"));
+        e.HasKey(x => x.Id);
+        e.Property(x => x.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
+        e.Property(x => x.TenantId).HasColumnName("tenant_id");
+        // Monotonic pack version: DB identity sequence, populated on save.
+        e.Property(x => x.PackVersion).HasColumnName("pack_version")
+            .ValueGeneratedOnAdd().UseIdentityColumn();
+        e.Property(x => x.ScopeKey).HasColumnName("scope_key");
+        e.Property(x => x.EntityType).HasColumnName("entity_type");
+        e.Property(x => x.EntityId).HasColumnName("entity_id");
+        e.Property(x => x.SkuId).HasColumnName("sku_id");
+        e.Property(x => x.Operation).HasColumnName("operation");
+        e.Property(x => x.Payload).HasColumnName("payload").HasColumnType("jsonb");
+        e.Property(x => x.IsForced).HasColumnName("is_forced");
+        e.Property(x => x.EffectiveFrom).HasColumnName("effective_from");
+        e.Property(x => x.CreatedAt).HasColumnName("created_at");
+        e.HasQueryFilter(x => x.TenantId == _tenantProvider.TenantId);
+        e.HasIndex(x => x.PackVersion).IsUnique();
+        e.HasIndex(x => new { x.TenantId, x.ScopeKey, x.PackVersion });
+    }
+
+    private void ConfigureDeviceSyncAck(EntityTypeBuilder<DeviceSyncAck> e)
+    {
+        e.ToTable("device_sync_acks", "pos");
+        e.HasKey(x => x.Id);
+        e.Property(x => x.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
+        e.Property(x => x.TenantId).HasColumnName("tenant_id");
+        e.Property(x => x.DeviceId).HasColumnName("device_id");
+        e.Property(x => x.PackVersion).HasColumnName("pack_version");
+        e.Property(x => x.Checksum).HasColumnName("checksum");
+        e.Property(x => x.CreatedAt).HasColumnName("created_at");
+        e.HasQueryFilter(x => x.TenantId == _tenantProvider.TenantId);
+        e.HasIndex(x => new { x.DeviceId, x.PackVersion });
+        e.HasOne<EnrolledDevice>().WithMany().HasForeignKey(x => x.DeviceId)
+            .OnDelete(DeleteBehavior.Restrict);
     }
 
     private void ConfigureOutbox(EntityTypeBuilder<OutboxEvent> e)

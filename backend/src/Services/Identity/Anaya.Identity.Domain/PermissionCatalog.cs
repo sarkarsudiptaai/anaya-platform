@@ -61,6 +61,9 @@ public static class PermissionCatalog
     public const string PosSyncResolve = "pos.sync.resolve";
     public const string PosAuditRead = "pos.audit.read";
     public const string PosStoreUnrestricted = "pos.store.unrestricted";
+    // Slice 4 device provisioning + fleet (S-E3.1/S-E3.4).
+    public const string PosDeviceRead = "pos.device.read";
+    public const string PosDeviceManage = "pos.device.manage";
 
     // Orders.
     public const string OrdersRead = "orders.read";
@@ -111,7 +114,7 @@ public static class PermissionCatalog
         PosRead, PosWrite, PosSell, PosDayOpen, PosDayClose, PosDayCloseOverride,
         PosDayReopen, PosVoid, PosVoidApprove, PosDiscountOverride, PosRefund,
         PosDrawer, PosReprint, PosSyncWrite, PosSyncResolve, PosAuditRead,
-        PosStoreUnrestricted,
+        PosStoreUnrestricted, PosDeviceRead, PosDeviceManage,
         OrdersRead, OrdersWrite,
         ReturnsRead, ReturnsWrite,
         CustomerRead, CustomerWrite,

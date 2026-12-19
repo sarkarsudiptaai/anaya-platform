@@ -54,7 +54,8 @@ public sealed class CreateSkuCommandHandler : IRequestHandler<CreateSkuCommand, 
     {
         var request = cmd.Request;
         var created = Domain.Sku.Create(request.SkuCode, request.Name, request.CategoryId,
-            request.BrandId, request.BaseUomId, request.MakeOrBuy, request.HsnCode, request.Barcode);
+            request.BrandId, request.BaseUomId, request.MakeOrBuy, request.HsnCode, request.Barcode,
+            request.PluCode);
         if (created.IsFailure)
         {
             return Result<SkuResponse>.Failure(created.Error!);
@@ -66,6 +67,14 @@ public sealed class CreateSkuCommandHandler : IRequestHandler<CreateSkuCommand, 
             return Result<SkuResponse>.Failure(refs.Error!);
         }
 
+        if (!string.IsNullOrWhiteSpace(request.Barcode)
+            && await _skus.ExistsAsync(s => s.Barcode == request.Barcode.Trim(), ct))
+            return Result<SkuResponse>.Failure(Errors.Conflict(
+                $"Barcode '{request.Barcode}' is already assigned to another SKU."));
+        if (!string.IsNullOrWhiteSpace(request.PluCode)
+            && await _skus.ExistsAsync(s => s.PluCode == request.PluCode.Trim(), ct))
+            return Result<SkuResponse>.Failure(Errors.Conflict(
+                $"PLU '{request.PluCode}' is already assigned to another SKU."));
         if (await _skus.ExistsAsync(s => s.SkuCode == request.SkuCode, ct))
         {
             return Result<SkuResponse>.Failure(Errors.Conflict($"SKU code '{request.SkuCode}' already exists."));
@@ -75,7 +84,9 @@ public sealed class CreateSkuCommandHandler : IRequestHandler<CreateSkuCommand, 
         _skus.Add(sku);
         // Same SaveChanges as the entity: the event and the row commit or roll back together.
         await _outbox.AddAsync("Sku", sku.Id, nameof(CatalogSkuCreated),
-            new CatalogSkuCreated(_tenant.TenantId, sku.Id, sku.SkuCode, sku.Name, DateTimeOffset.UtcNow), ct);
+            new CatalogSkuCreated(_tenant.TenantId, sku.Id, sku.SkuCode, sku.Name, DateTimeOffset.UtcNow,
+                sku.CategoryId, sku.BrandId, sku.BaseUomId, sku.HsnCode, sku.Barcode,
+                sku.PluCode, sku.IsActive), ct);
 
         try
         {

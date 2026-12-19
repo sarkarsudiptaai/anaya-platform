@@ -154,3 +154,27 @@ must re-login. Verified here: solution Release 0/0, harness 241 pass /
 12 pre-existing fail / 25 skip, frontend 150/150 + lint + build. Live
 proof owed on your machine (POS_EXIT_CHECK §8b). Backend source of truth
 is the service template; `backend/` here syncs at check-in.
+
+## Slice 4 — master sync + device provisioning (built 2026-12-19, not checked in)
+
+Slice 3 was checked in as commit
+`2a64c445a7287e071242142d31cd914daa7a9983` (84 files; `ci.yml` excluded —
+GitHub App lacks workflow permission, still unpushed, do not retry).
+Slice 4 is built in the template, not pushed: enrolled devices
+(till/handheld, one-time enrolment code → device credential, hashes
+only, revoke takes effect at day-open/sale/heartbeat/sync), versioned
+master pack (projection + append-only change feed + snapshot/delta/ack
++ stale flag), store assortment with block/recall forced updates and
+sale-line sellability, store price-list assignment + device override,
+Catalog/Pricing propagation consumers into the pack (deactivation
+cascade), fleet health API + `/app/devices` screen, barcode/PLU exact
+lookup with embedded weight/price parsing. Permissions catalog 55
+(`pos.device.read/manage` — existing tenants need seeding + re-login).
+DDL: appended blocks in `08_pos.sql` (6 tables) + `02_catalog.sql`
+(PLU + indexes), both SQL copies updated. Partial, stated plainly:
+customer/stock pack producers, search/reporting propagation, ageing
+alarms, till scan wiring to the lookup endpoint. Verified here:
+solution Release 0/0, harness 9/9 new facts, frontend 156/156 + lint +
+build. Live proof owed on your machine (POS_EXIT_CHECK §9,
+CATALOG_EXIT_CHECK Slice 4). Next: Slice 5 offline-first POS + handheld
+after check-in approval.

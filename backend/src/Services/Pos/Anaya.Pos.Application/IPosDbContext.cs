@@ -22,6 +22,12 @@ public interface IPosDbContext
     DbSet<OfflineSyncQueue> OfflineSyncQueue { get; }
     DbSet<SyncConflict> SyncConflicts { get; }
     DbSet<PosAuditLog> PosAuditLogs { get; }
+    DbSet<EnrolledDevice> EnrolledDevices { get; }
+    DbSet<StoreAssortment> StoreAssortments { get; }
+    DbSet<StorePriceListAssignment> StorePriceListAssignments { get; }
+    DbSet<MasterPackItem> MasterPackItems { get; }
+    DbSet<MasterChange> MasterChanges { get; }
+    DbSet<DeviceSyncAck> DeviceSyncAcks { get; }
     DbSet<OutboxEvent> OutboxEvents { get; }
     DbSet<InboxEvent> InboxEvents { get; }
 

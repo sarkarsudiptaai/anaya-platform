@@ -18,6 +18,8 @@ public sealed class Sku : IAuditable
     public string MakeOrBuy { get; private set; } = Buy;
     public string? HsnCode { get; private set; }
     public string? Barcode { get; private set; }
+    /// <summary>Short PLU key for weighed/loose items (S-E2.13); unique per tenant when set.</summary>
+    public string? PluCode { get; private set; }
     public bool IsActive { get; private set; } = true;
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
@@ -31,7 +33,7 @@ public sealed class Sku : IAuditable
     }
 
     private Sku(string skuCode, string name, Guid categoryId, Guid? brandId, Guid baseUomId,
-        string makeOrBuy, string? hsnCode, string? barcode)
+        string makeOrBuy, string? hsnCode, string? barcode, string? pluCode = null)
     {
         Id = Guid.NewGuid();
         SkuCode = skuCode;
@@ -42,10 +44,11 @@ public sealed class Sku : IAuditable
         MakeOrBuy = makeOrBuy;
         HsnCode = hsnCode;
         Barcode = barcode;
+        PluCode = pluCode;
     }
 
     public static Result<Sku> Create(string skuCode, string name, Guid categoryId, Guid? brandId,
-        Guid baseUomId, string makeOrBuy, string? hsnCode, string? barcode)
+        Guid baseUomId, string makeOrBuy, string? hsnCode, string? barcode, string? pluCode = null)
     {
         if (string.IsNullOrWhiteSpace(skuCode))
         {
@@ -74,11 +77,11 @@ public sealed class Sku : IAuditable
         }
 
         return Result<Sku>.Success(new Sku(skuCode.Trim(), name.Trim(), categoryId, brandId,
-            baseUomId, normalized, BlankToNull(hsnCode), BlankToNull(barcode)));
+            baseUomId, normalized, BlankToNull(hsnCode), BlankToNull(barcode), BlankToNull(pluCode)));
     }
 
     public Result Update(string name, Guid categoryId, Guid? brandId, Guid baseUomId,
-        string makeOrBuy, string? hsnCode, string? barcode)
+        string makeOrBuy, string? hsnCode, string? barcode, string? pluCode = null)
     {
         if (string.IsNullOrWhiteSpace(name))
         {
@@ -108,6 +111,7 @@ public sealed class Sku : IAuditable
         MakeOrBuy = normalized;
         HsnCode = BlankToNull(hsnCode);
         Barcode = BlankToNull(barcode);
+        PluCode = BlankToNull(pluCode);
         return Result.Success();
     }
 

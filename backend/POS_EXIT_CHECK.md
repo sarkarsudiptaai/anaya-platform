@@ -316,3 +316,50 @@ action fails closed with 403; Owner/Store Manager carry
   241 pass / 12 pre-existing failures / 25 DB-gated skips. Not verified:
   live Postgres schema/index, Identity-issued claims end to end,
   RabbitMQ, Gateway routing.
+
+## 9. Slice 4 — device provisioning + master sync (S-E3.1–S-E3.5, S-E2.11 remainder)
+
+Prerequisite: run the Slice 4 block at the end of `sql/08_pos.sql` (6 new
+tables) and the Catalog PLU block at the end of `sql/02_catalog.sql`.
+Re-login so tokens carry the new `pos.device.read` / `pos.device.manage`
+permissions (catalog now 55 codes; existing tenants need the two rows
+seeded / roles updated — new tenants get them automatically).
+
+1. As manager: `POST /pos/api/devices` `{storeId, tillId, deviceType:"TILL",
+   code:"TILL-01", name:"Counter till"}` → 201 with one-time
+   `enrolmentCode`. In DB, `enrolled_devices.enrolment_code_hash` is a
+   SHA-256 hex, never the code.
+2. Open a day on an invented tillId → 403 (unenrolled). Open on TILL-01's
+   till before enrolment → 403 (still PENDING).
+3. `POST /pos/api/devices/enrol` (header `X-Tenant-Id`) with the code →
+   200 + one-time `deviceCredential`; wrong/expired/reused code → 401.
+   Open the day now → 201.
+4. Create a SKU + set a price (Catalog/Pricing) with RabbitMQ up → POS
+   `master_changes` gains SKU + PRICE rows; `GET
+   /pos/api/devices/{id}/sync/snapshot` (headers `X-Tenant-Id`,
+   `X-Device-Credential`) returns them with `checkpointVersion`.
+   `POST .../sync/ack {packVersion: checkpoint}` → 200, `isStale:false`;
+   ack beyond latest → 400.
+5. Change the price → `GET .../sync/delta?sinceVersion=<checkpoint>`
+   returns exactly the price change; fleet `GET /pos/api/devices/fleet`
+   shows sync lag 1 until acked. Leave un-acked past
+   `Pos:SyncStaleHours` (default 24) → `isStale:true`.
+6. `PUT /pos/api/store-masters/assortment` RECALLED with reason → adding
+   that SKU to a draft sale → 400 naming RECALLED; delta carries a forced
+   BLOCK entry; snapshot keeps the tombstone. DELISTED SKU is absent from
+   a fresh snapshot. A store with assortment rows rejects unlisted SKUs.
+7. `PUT /pos/api/store-masters/price-list` assigns the store price list;
+   enrol/snapshot show it as `effectivePriceListId`; device-level
+   `PUT /pos/api/devices/{id}/price-list` overrides it.
+8. Heartbeat with queue depth/value/printer → fleet shows them; device
+   offline >5 min shows Offline. Revoke the device → heartbeat/sync 401,
+   sale create 403, day-open 403. Reissue enrolment → PENDING + new code.
+9. Deactivate the SKU in Catalog → delta carries forced BLOCK tombstone;
+   sale line for it → 400. No stale sellable copy.
+
+Honest limits: customer + stock pack producers are not built (protocol
+entity types reserved; customer identity key not assumed); search-index /
+reporting propagation consumers deferred (no search index exists);
+queue figures are heartbeat-reported until Slice 5 ingestion; device
+credential is a bearer secret (hash at rest) — mTLS/attestation not built;
+enrolment endpoint has no rate limiting yet (S-E12 hardening).

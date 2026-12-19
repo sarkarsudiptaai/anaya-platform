@@ -34,6 +34,17 @@ public sealed class SkusController : ApiControllerBase
         return ToActionResult(result);
     }
 
+    /// <summary>Exact barcode/PLU/embedded-weight lookup (S-E2.13) —
+    /// indexed, resolves beyond the first page; 404 carries the manager flow.</summary>
+    [HttpGet("lookup")]
+    [RequirePermission("catalog.read")]
+    public async Task<ActionResult<BarcodeLookupResponse>> Lookup(
+        [FromQuery] string code, CancellationToken ct)
+    {
+        var result = await _sender.Send(new LookupBarcodeQuery(code), ct);
+        return ToActionResult(result);
+    }
+
     [HttpGet("{id:guid}")]
     [RequirePermission("catalog.read")]
     public async Task<ActionResult<SkuResponse>> Get(Guid id, CancellationToken ct)

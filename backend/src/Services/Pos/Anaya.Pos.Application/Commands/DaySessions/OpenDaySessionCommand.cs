@@ -42,13 +42,14 @@ public sealed class OpenDaySessionCommandHandler
     private readonly IOutboxWriter _outbox;
     private readonly ITenantProvider _tenant;
     private readonly IPosAuditLogRepository? _audit;
+    private readonly IDeviceRepository? _devices;
     private readonly TimeProvider _clock;
     private readonly BusinessDayOptions _businessDay;
 
     public OpenDaySessionCommandHandler(IDaySessionRepository sessions, IUnitOfWork uow,
         IOutboxWriter outbox, ITenantProvider tenant,
         IPosAuditLogRepository? audit = null, TimeProvider? clock = null,
-        BusinessDayOptions? businessDay = null)
+        BusinessDayOptions? businessDay = null, IDeviceRepository? devices = null)
     {
         _sessions = sessions;
         _uow = uow;
@@ -57,6 +58,7 @@ public sealed class OpenDaySessionCommandHandler
         _audit = audit;
         _clock = clock ?? TimeProvider.System;
         _businessDay = businessDay ?? new BusinessDayOptions();
+        _devices = devices;
     }
 
     public async Task<Result<DaySessionResponse>> Handle(OpenDaySessionCommand cmd,
@@ -74,6 +76,15 @@ public sealed class OpenDaySessionCommandHandler
         if (scope.IsFailure)
         {
             return Result<DaySessionResponse>.Failure(scope.Error!);
+        }
+
+        // S-E3.1: only an enrolled ACTIVE till device bound to this
+        // store+till may open the day; invented/revoked tills are blocked.
+        var deviceGuard = await DeviceGuard.RequireActiveTillAsync(
+            _devices, request.StoreId, request.TillId, ct);
+        if (deviceGuard.IsFailure)
+        {
+            return Result<DaySessionResponse>.Failure(deviceGuard.Error!);
         }
 
         var businessDate = _businessDay.BusinessDate(_clock.GetUtcNow());

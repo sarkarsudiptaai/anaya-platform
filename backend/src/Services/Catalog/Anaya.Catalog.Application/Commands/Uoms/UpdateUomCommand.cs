@@ -1,12 +1,13 @@
 using Anaya.Catalog.Application.Cqrs;
 using Anaya.Catalog.Application.Repositories;
+using Anaya.Shared.Contracts;
 using Anaya.Shared.Kernel;
 using FluentValidation;
 using MediatR;
 
 namespace Anaya.Catalog.Application.Commands.Uoms;
 
-/// <summary>Updates a UoM's name, base flag and conversion. No outbox event.</summary>
+/// <summary>Updates a UoM's name, base flag and conversion. Outbox CatalogUomUpdated (S-E3.5).</summary>
 public sealed record UpdateUomCommand(Guid UomId, UpdateUomRequest Request) : ICommand<UomResponse>;
 
 public sealed class UpdateUomCommandValidator : AbstractValidator<UpdateUomCommand>
@@ -25,11 +26,16 @@ public sealed class UpdateUomCommandHandler : IRequestHandler<UpdateUomCommand, 
 {
     private readonly IUomRepository _uoms;
     private readonly IUnitOfWork _uow;
+    private readonly IOutboxWriter? _outbox;
+    private readonly ITenantProvider? _tenant;
 
-    public UpdateUomCommandHandler(IUomRepository uoms, IUnitOfWork uow)
+    public UpdateUomCommandHandler(IUomRepository uoms, IUnitOfWork uow,
+        IOutboxWriter? outbox = null, ITenantProvider? tenant = null)
     {
         _uoms = uoms;
         _uow = uow;
+        _outbox = outbox;
+        _tenant = tenant;
     }
 
     public async Task<Result<UomResponse>> Handle(UpdateUomCommand cmd, CancellationToken ct)
@@ -60,6 +66,10 @@ public sealed class UpdateUomCommandHandler : IRequestHandler<UpdateUomCommand, 
             return Result<UomResponse>.Failure(updated.Error!);
         }
 
+        if (_outbox is not null && _tenant is not null)
+            await _outbox.AddAsync("Uom", uom.Id, nameof(CatalogUomUpdated),
+                new CatalogUomUpdated(_tenant.TenantId, uom.Id, uom.Code,
+                    DateTimeOffset.UtcNow, uom.Name), ct);
         await _uow.SaveChangesAsync(ct);
         return Result<UomResponse>.Success(UomResponse.From(uom));
     }

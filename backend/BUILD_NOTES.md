@@ -1242,3 +1242,85 @@ plan — not claimed here.
   Identity validator property-name); frontend tsc clean, vitest 150/150,
   lint clean, `next build` green. Live Postgres/Keycloak/RabbitMQ/Gateway
   proof owed: POS_EXIT_CHECK §8b. No GitHub push (per instruction).
+
+## Slice 4 — master sync + device provisioning — built 2026-12-19
+
+Stories: S-E3.1–S-E3.5, S-E2.13, S-E2.11 remainder (store price-list /
+assortment selection). Not pushed; live proof owed (POS_EXIT_CHECK §9,
+CATALOG_EXIT_CHECK Slice 4). `.github/workflows/ci.yml` remains unpushed
+from Slice 3 (GitHub App lacks workflow permission — do not retry).
+
+- **Ownership decision (adopted, reversible):** device registry + master
+  pack live in POS (5008), not Identity — day-open/sale enforcement and
+  fleet health are POS-local; till_id still references identity.registers.
+  Catalog/Pricing remain master owners; POS holds a projection + feed.
+- **S-E3.1 devices:** `enrolled_devices` (TILL bound store+register,
+  HANDHELD bound store), PENDING→ACTIVE via one-time enrolment code
+  (72h default, SHA-256 hash only, burned on use) → device credential
+  (shown once, hash only, `X-Device-Credential` + `X-Tenant-Id`);
+  revoke/reissue; capability/peripheral JSON profile (web-standards
+  abstraction, no vendor SDK); heartbeat (version, queue depth/age/value,
+  printer). ACTIVE+store+till enforced at day-open AND sale create.
+  Permissions `pos.device.read/manage` (catalog 53→55; existing tenants
+  need seeding). One live device per till (partial unique index).
+- **S-E3.2 pack protocol:** `master_pack_items` projection (scopes ALL /
+  STORE:{id} / PRICELIST:{id}) + append-only `master_changes` feed with
+  DB-identity monotonic `pack_version` + `device_sync_acks` history.
+  Snapshot = projection + checkpoint; delta = changes since acked
+  version (capped, hasMore, forced flag); ack monotonic, cannot ack
+  beyond latest; stale = un-acked changes + ack older than
+  `Pos:SyncStaleHours` (24). Server wins for masters; charged price
+  stands (unchanged). Effective-dating carried in payload/feed
+  (price validFrom, tax effectiveFrom, promo startsAt).
+  NOT built: customer + stock snapshot producers (entity types reserved;
+  customer identity key not assumed) — S-E3.2 partial on that point.
+- **S-E3.3 assortment:** `store_assortments` LISTED/DELISTED/BLOCKED/
+  RECALLED (+reason required for block/recall); forced BLOCK/DELETE
+  tombstones in feed; delisted excluded from fresh snapshot, recall
+  tombstone retained; sale-line sellability enforced online (store with
+  assortment rows sells only LISTED — adopted, reversible).
+- **S-E2.11 remainder:** `store_price_list_assignments` (one per store) +
+  device override; effective price list selects the pack price scope and
+  is returned at enrol/snapshot; assignment change enters the feed.
+- **S-E3.4 fleet:** `GET /api/devices/fleet` (online ≤5min heartbeat,
+  sync lag, stale, queue depth/age/value heartbeat-reported, acked vs
+  latest pack version, last closed day/Z, printer) + web fleet screen
+  `/app/devices` (permission-gated nav, demo badge only when unreachable).
+  Ageing alarms/escalation not built (S-E4.6/S-E12) — stale flag is the
+  alarm surface for now.
+- **S-E3.5 propagation:** master events enriched with full snapshots
+  (optional trailing fields, back-compatible): SKU created/updated
+  (incl. IsActive), category created/updated, UoM created/updated, tax
+  slab created (new event), price changed (MRP/validity), promotion
+  created (window/status). POS `MasterPropagationConsumerWorker`
+  (queue pos.master-propagation, 9 routing keys, inbox idempotent)
+  upserts pack + feed; deactivation = forced non-sellable tombstone.
+  Catalog clears its SKU cache (Redis when configured) at source.
+  NOT built: search-index + reporting propagation (no search index
+  exists; Reporting consumers are their own story) — S-E3.5 partial.
+- **S-E2.13 barcode:** `skus.plu_code` + partial unique indexes
+  (tenant+barcode, tenant+PLU); duplicate barcode/PLU → 409 on create;
+  `GET /catalog/api/skus/lookup?code=` exact indexed barcode→PLU→
+  embedded→SKU-code; variable-measure EAN-13 parser (adopted defaults:
+  prefix 21 weight grams, 22 price paise, check-digit validated);
+  not-found 404 carries manager flow. Multiple barcodes per SKU remain
+  S-E6.2. Till FE scan still uses search — wiring lookup into Sell is a
+  follow-on (backend endpoint ready).
+- **DDL:** 6 new POS tables appended to `sql/08_pos.sql`; PLU column +
+  2 indexes appended to `sql/02_catalog.sql`; both copies updated
+  (template + anaya-complete/db/sql, verified identical). Existing DBs
+  run the appended blocks once.
+- **Compromise, stated:** device/assortment/pack handler dependencies are
+  optional constructor parameters (existing constructions keep compiling);
+  production DI registers all — enforcement is unconditional in the
+  running service, skippable only by manual construction in tests.
+  Device endpoints are AllowAnonymous + credential (tenant header is not
+  a secret); no rate limiting / mTLS / attestation yet.
+- **Tests:** +5 POS facts (`Slice4DeviceSyncTests`), +4 Catalog facts
+  (`BarcodeLookupTests`), Identity catalog count 53→55, +6 frontend
+  tests. Verified here: full `Anaya.sln` Release 0 warnings 0 errors;
+  reflection harness 9/9 new backend facts pass; frontend tsc clean,
+  vitest 156/156, lint clean, `next build` green (incl. /app/devices).
+  Not verified live: Postgres DDL/identity sequence, RabbitMQ
+  propagation, device enrolment against running stack, Gateway routing,
+  browser fleet screen against live POS.
