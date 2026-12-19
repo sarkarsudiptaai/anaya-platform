@@ -55,7 +55,8 @@ public sealed class ExpireReservationsCommandHandler : IRequestHandler<ExpireRes
                 continue;
             }
 
-            var lifted = balance.ReleaseReserved(reservation.Qty);
+            var remaining = reservation.RemainingQty;
+            var lifted = balance.ReleaseReserved(remaining);
             if (lifted.IsFailure)
             {
                 continue;
@@ -63,7 +64,7 @@ public sealed class ExpireReservationsCommandHandler : IRequestHandler<ExpireRes
 
             await _outbox.AddAsync("StockReservation", reservation.Id, nameof(InventoryReservationReleased),
                 new InventoryReservationReleased(_tenant.TenantId, reservation.Id, reservation.SkuId,
-                    reservation.StoreId, reservation.Qty, DateTimeOffset.UtcNow), ct);
+                    reservation.StoreId, remaining, DateTimeOffset.UtcNow), ct);
             expired++;
         }
 

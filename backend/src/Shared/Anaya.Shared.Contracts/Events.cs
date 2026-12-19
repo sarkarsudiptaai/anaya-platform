@@ -169,7 +169,8 @@ public sealed record WarehouseStockTransferReceived(Guid TenantId, Guid Transfer
 /// POS owns the till day and the sale: a day session opened/closed (the close
 /// carries counted vs expected cash and the variance), a sale completed or
 /// voided — both carrying the lines so Inventory can post the stock out (or
-/// back, on a void) and consume the reservation without a follow-up read,
+/// back, on a void) directly, with no reservation involved (POS creates
+/// none; integration pass §5 L1 option (i), adopted 2026-12-19),
 /// the same shape as ProcurementGoodsReceived. A DRAFT sale emits nothing.
 /// Offline sync events mark the queue: a document synced, a conflict raised
 /// for a person to resolve. The charged price on a completed sale never
@@ -221,12 +222,24 @@ public sealed record B2bCustomerCreated(Guid TenantId, Guid B2bCustomerId,
 public sealed record OrderCreditChecked(Guid TenantId, Guid OrderId, Guid B2bCustomerId,
     decimal RequestedAmount, string Result, DateTimeOffset OccurredAt);
 
+/// <summary>
+/// StoreId is the fulfilling store, decided by confirm time: Orders refuses
+/// to confirm an order without one (integration pass §4(a), adopted
+/// 2026-12-19), so Inventory can reserve against a real store, never a guess.
+/// </summary>
 public sealed record OrderConfirmed(Guid TenantId, Guid OrderId, string OrderNumber,
-    Guid ChannelId, Guid? StoreId, Guid? B2bCustomerId, decimal TotalAmount,
+    Guid ChannelId, Guid StoreId, Guid? B2bCustomerId, decimal TotalAmount,
     IReadOnlyList<OrderLineItem> Lines, DateTimeOffset OccurredAt);
 
+/// <summary>
+/// WasConfirmed tells Inventory whether a reservation exists to release:
+/// a DRAFT cancel was never confirmed, so no reservation was ever created
+/// and the release leg is a no-op; a confirmed cancel must find and release
+/// the ACTIVE reservations, and finding none is an error to retry, not a
+/// skip (integration pass §5 L4, adopted 2026-12-19).
+/// </summary>
 public sealed record OrderCancelled(Guid TenantId, Guid OrderId, string OrderNumber,
-    Guid? B2bCustomerId, IReadOnlyList<OrderLineItem> Lines,
+    Guid? B2bCustomerId, bool WasConfirmed, IReadOnlyList<OrderLineItem> Lines,
     DateTimeOffset OccurredAt);
 
 public sealed record OrderFulfilmentDispatched(Guid TenantId, Guid FulfilmentId,

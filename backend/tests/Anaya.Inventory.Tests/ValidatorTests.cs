@@ -130,6 +130,8 @@ public sealed class ValidatorTests
     {
         var validator = new ConsumeReservationCommandValidator();
         Valid(validator, new ConsumeReservationCommand(Guid.NewGuid()));
+        Valid(validator, new ConsumeReservationCommand(Guid.NewGuid(), 4m));
+        Invalid(validator, new ConsumeReservationCommand(Guid.NewGuid(), 0m), "Qty");
 
         Invalid(validator, new ConsumeReservationCommand(Guid.Empty), "ReservationId");
     }

@@ -477,6 +477,29 @@ public sealed class DomainTests
     }
 
     [Fact]
+    public void Reservation_ConsumePartial_Accumulates_UntilExhausted()
+    {
+        var reservation = StockReservation.Create(Guid.NewGuid(), Guid.NewGuid(),
+            StockReservation.B2B, Guid.NewGuid(), 10m, null).Value!;
+
+        reservation.ConsumePartial(4m).IsSuccess.Should().BeTrue();
+        reservation.Status.Should().Be(StockReservation.Active);
+        reservation.Qty.Should().Be(10m);
+        reservation.QtyConsumed.Should().Be(4m);
+        reservation.RemainingQty.Should().Be(6m);
+
+        reservation.ConsumePartial(7m).IsFailure.Should().BeTrue(); // over remaining
+        reservation.ConsumePartial(0m).IsFailure.Should().BeTrue();
+        reservation.QtyConsumed.Should().Be(4m); // failures mutate nothing
+
+        reservation.ConsumePartial(6m).IsSuccess.Should().BeTrue();
+        reservation.Status.Should().Be(StockReservation.Consumed);
+        reservation.RemainingQty.Should().Be(0m);
+        reservation.ConsumePartial(1m).IsFailure.Should().BeTrue();
+        reservation.Release().IsFailure.Should().BeTrue();
+    }
+
+    [Fact]
     public void Reservation_Expire_ThenRelease_Fails()
     {
         var reservation = StockReservation.Create(Guid.NewGuid(), Guid.NewGuid(),

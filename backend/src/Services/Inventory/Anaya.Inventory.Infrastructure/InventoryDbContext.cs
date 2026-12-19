@@ -185,12 +185,15 @@ public sealed class InventoryDbContext : DbContext, IInventoryDbContext, IUnitOf
         {
             tb.HasCheckConstraint("CK_StockReservations_SourceType", "source_type IN ('POS', 'B2B', 'OMS')");
             tb.HasCheckConstraint("CK_StockReservations_Status", "status IN ('ACTIVE', 'RELEASED', 'CONSUMED', 'EXPIRED')");
+            tb.HasCheckConstraint("CK_StockReservations_QtyConsumed", "qty_consumed >= 0 AND qty_consumed <= qty");
         });
         e.Property(x => x.SkuId).HasColumnName("sku_id");
         e.Property(x => x.StoreId).HasColumnName("store_id");
         e.Property(x => x.SourceType).HasColumnName("source_type");
         e.Property(x => x.SourceId).HasColumnName("source_id");
         e.Property(x => x.Qty).HasColumnName("qty").HasColumnType("numeric(18,4)");
+        e.Property(x => x.QtyConsumed).HasColumnName("qty_consumed").HasColumnType("numeric(18,4)");
+        e.Ignore(x => x.RemainingQty); // computed in the domain: qty - qty_consumed
         e.Property(x => x.Status).HasColumnName("status");
         e.Property(x => x.ExpiresAt).HasColumnName("expires_at");
         e.HasIndex(x => new { x.SkuId, x.StoreId });

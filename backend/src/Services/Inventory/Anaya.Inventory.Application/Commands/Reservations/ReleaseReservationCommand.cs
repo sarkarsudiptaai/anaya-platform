@@ -49,19 +49,22 @@ public sealed class ReleaseReservationCommandHandler : IRequestHandler<ReleaseRe
             return Result<StockReservationResponse>.Failure(Errors.NotFound("StockReservation"));
         }
 
-        var released = reservation.Release();
-        if (released.IsFailure)
-        {
-            return Result<StockReservationResponse>.Failure(released.Error!);
-        }
-
         var balance = await _balances.GetBySkuStoreAsync(reservation.SkuId, reservation.StoreId, ct);
         if (balance is null)
         {
             return Result<StockReservationResponse>.Failure(Errors.NotFound("StockBalance"));
         }
 
-        var lifted = balance.ReleaseReserved(reservation.Qty);
+        // Only the remaining hold lifts: a partially consumed reservation
+        // (L5) has already shipped its consumed quantity.
+        var remaining = reservation.RemainingQty;
+        var released = reservation.Release();
+        if (released.IsFailure)
+        {
+            return Result<StockReservationResponse>.Failure(released.Error!);
+        }
+
+        var lifted = balance.ReleaseReserved(remaining);
         if (lifted.IsFailure)
         {
             return Result<StockReservationResponse>.Failure(lifted.Error!);
@@ -69,7 +72,7 @@ public sealed class ReleaseReservationCommandHandler : IRequestHandler<ReleaseRe
 
         await _outbox.AddAsync("StockReservation", reservation.Id, nameof(InventoryReservationReleased),
             new InventoryReservationReleased(_tenant.TenantId, reservation.Id, reservation.SkuId,
-                reservation.StoreId, reservation.Qty, DateTimeOffset.UtcNow), ct);
+                reservation.StoreId, remaining, DateTimeOffset.UtcNow), ct);
 
         await _uow.SaveChangesAsync(ct);
         return Result<StockReservationResponse>.Success(StockReservationResponse.From(reservation));

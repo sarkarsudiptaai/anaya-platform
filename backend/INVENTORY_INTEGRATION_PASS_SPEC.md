@@ -1,13 +1,62 @@
 # Inventory integration pass — spec (draft, 2026-12-04)
 
-Status: SPEC ONLY. No code changed. To be built after the services land,
-in the same blueprint-v2 pattern as the existing Inventory consumers.
-Owner decisions needed: §4 store pick (settles §7.2 too), L5 partial
+Status: **L1–L5 BUILT 2026-12-19** (Slice 1, Babi: "keep implementing";
+decisions below adopted as the spec's recommendations, reversible).
+L6–L13 remain spec-only, still blocked on their §7/§8 payload fixes.
+
+Adopted decisions, as built:
+- L1/L2 (§5 option (i)): POS creates no reservation, so
+  `PosSaleCompleted` posts OUT directly per line (document type POS,
+  document id SaleId, invoice number, batch) and `PosSaleVoided` posts
+  back IN. No reservation, no re-emit, inbox-idempotent per SaleId.
+- §4(a): Orders refuses to confirm without a fulfilling store
+  ("fulfilling store required"); `OrderConfirmed.StoreId` is now
+  non-nullable `Guid`. The Order entity/DB column stays nullable for
+  drafts; the guard is at confirm. L3 reserves B2B per SKU (duplicate
+  SKUs aggregated) against that store.
+- L4 (§5): `OrderCancelled` now carries `WasConfirmed`. Draft cancel →
+  success no-op (inbox still recorded); confirmed cancel → release the
+  ACTIVE reservations' remaining holds; confirmed but none found →
+  failure (nack/retry), never a silent skip.
+- L5 (§5 option (i)): partial consume. `StockReservation.Qty` stays the
+  original quantity; new `QtyConsumed` accumulates, `RemainingQty =
+  Qty − QtyConsumed`, status CONSUMED at zero remaining. Release/expire
+  lift the remaining quantity only. `ConsumeReservationCommand` takes an
+  optional Qty (null = remaining; API `POST /api/reservations/{id}/consume?qty=`).
+  Dispatch consumes per SKU across ACTIVE reservations, ledger OUT +
+  `InventoryReservationConsumed` per slice, no double-post.
+- DDL: `stock_reservations.qty_consumed numeric(18,4) NOT NULL DEFAULT 0
+  CHECK (qty_consumed >= 0 AND qty_consumed <= qty)` in
+  `sql/06_inventory.sql` (and the identical anaya-complete copy).
+  Existing databases need the ALTER in INVENTORY_EXIT_CHECK.md §2f.
+- Workers: five new consumer workers mirroring the GRN worker (exchange
+  `anaya.events`, queues `inventory.pos-sale-completed`,
+  `inventory.pos-sale-voided`, `inventory.order-confirmed`,
+  `inventory.order-cancelled`, `inventory.order-fulfilment-dispatched`,
+  routing key = event name, tenant override from the event, ack on
+  success, nack/requeue on failure). No generic base extracted —
+  duplication matching the existing pattern, deliberately.
+
+Verification level (2026-12-19, this VM): full `Anaya.sln` Release build
+0 errors (only 4 NU1900 offline-NuGet warnings on Pricing); every touched
+project 0 warnings 0 errors. `dotnet test` cannot run in this VM, so the
+new handler/domain/validator tests were executed through a reflection
+console harness instead: 24/24 checks passed (15 new/changed L1–L5 +
+Orders tests, 9 neighbours incl. two pre-existing broken assertions
+fixed). NOT proven here: live RabbitMQ delivery, Postgres persistence of
+`qty_consumed`, EF query translation of the reservation lookups — those
+are INVENTORY_EXIT_CHECK.md §2f / POS §6 / ORDERS §6 on Babi's machine.
+Known limits carried: a permanently-failing event (e.g. L3 confirm
+before any GRN) nacks/requeues in a hot loop — no DLQ/backoff exists in
+the worker pattern; pre-2026-12-19 outbox payloads deserialize with
+`WasConfirmed=false` / `StoreId=Guid.Empty`, so drain or discard stale
+OrderConfirmed/OrderCancelled rows before first run.
+
+Original spec status (2026-12-04, kept for the record): SPEC ONLY.
+Owner decisions then needed: §4 store pick (settles §7.2 too), L5 partial
 consume vs per-fulfilment reservations (§5), L4 draft-cancel payload
 (§5), L9/L10 disposition lines on exchange/refund events (§7), and
 the L11–L13 payload fixes (§8, added 2026-12-13).
-Everything else follows the proven pattern. The last three were found
-by reading emit sites 2026-12-12; each has a recommended option in place.
 
 ## 1. Why this exists
 

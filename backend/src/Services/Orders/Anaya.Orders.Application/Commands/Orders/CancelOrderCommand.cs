@@ -11,8 +11,10 @@ namespace Anaya.Orders.Application.Commands.Orders;
 /// Cancels a DRAFT, CONFIRMED or ALLOCATED order. Once picking has started,
 /// a cancellation goes through Returns, not here. If the order had been
 /// confirmed, the credit reserved against the B2B customer is released.
-/// Emits <c>OrderCancelled</c> with the lines, so Inventory can release the
-/// reservation without a follow-up read.
+/// Emits <c>OrderCancelled</c> with the lines and whether the order had been
+/// confirmed, so Inventory can release the reservation without a follow-up
+/// read — and tell a draft cancel (no reservation ever created, release is
+/// a no-op) from a confirmed cancel (a missing reservation is an error).
 /// </summary>
 public sealed record CancelOrderCommand(Guid OrderId) : ICommand<OrderResponse>;
 
@@ -63,8 +65,10 @@ public sealed class CancelOrderCommandHandler
                 $"(current status: {order.Status})."));
         }
 
+        var wasConfirmed = order.Status != Domain.Order.Draft;
+
         // Release the credit reserved at confirmation, if any.
-        if (order.Status != Domain.Order.Draft && order.B2bCustomerId.HasValue)
+        if (wasConfirmed && order.B2bCustomerId.HasValue)
         {
             var customer = await _customers.GetByIdAsync(order.B2bCustomerId.Value, ct);
             if (customer is not null)
@@ -86,7 +90,7 @@ public sealed class CancelOrderCommandHandler
         var lines = await OrderLinesHelper.ListAllAsync(_lines, cmd.OrderId, ct);
         await _outbox.AddAsync("Order", order.Id, nameof(OrderCancelled),
             new OrderCancelled(_tenant.TenantId, order.Id, order.OrderNumber,
-                order.B2bCustomerId,
+                order.B2bCustomerId, wasConfirmed,
                 lines.Select(l => new OrderLineItem(l.SkuId, l.QtyOrdered)).ToList(),
                 DateTimeOffset.UtcNow), ct);
 

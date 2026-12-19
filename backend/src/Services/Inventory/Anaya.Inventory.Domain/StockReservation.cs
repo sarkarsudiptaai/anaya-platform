@@ -30,7 +30,12 @@ public sealed class StockReservation : IAuditable
     public Guid StoreId { get; private set; }
     public string SourceType { get; private set; } = string.Empty;
     public Guid SourceId { get; private set; }
+    /// <summary>Original held quantity; never reduced by consumption.</summary>
     public decimal Qty { get; private set; }
+    /// <summary>Quantity already consumed by partial dispatches (L5).</summary>
+    public decimal QtyConsumed { get; private set; }
+    /// <summary>Hold still outstanding: Qty − QtyConsumed. Release/expire lift this, never Qty.</summary>
+    public decimal RemainingQty => Qty - QtyConsumed;
     public string Status { get; private set; } = Active;
     public DateTimeOffset? ExpiresAt { get; private set; }
     public DateTimeOffset CreatedAt { get; set; }
@@ -107,7 +112,15 @@ public sealed class StockReservation : IAuditable
         return Result.Success();
     }
 
-    public Result Consume()
+    /// <summary>Consumes the whole remaining hold.</summary>
+    public Result Consume() => ConsumePartial(RemainingQty);
+
+    /// <summary>
+    /// Consumes part of the hold (split fulfilment dispatch, L5): Qty stays
+    /// the original quantity, QtyConsumed accumulates, and the reservation
+    /// stays ACTIVE until the remaining quantity reaches zero.
+    /// </summary>
+    public Result ConsumePartial(decimal qty)
     {
         if (Status != Active)
         {
@@ -115,7 +128,24 @@ public sealed class StockReservation : IAuditable
                 $"Only an ACTIVE reservation can be consumed (current status: {Status})."));
         }
 
-        Status = Consumed;
+        if (qty <= 0)
+        {
+            return Result.Failure(Errors.Validation("Qty must be greater than zero."));
+        }
+
+        if (qty > RemainingQty)
+        {
+            return Result.Failure(Errors.Validation(
+                $"Cannot consume {qty}: only {RemainingQty} remains on this reservation " +
+                $"(original {Qty}, already consumed {QtyConsumed})."));
+        }
+
+        QtyConsumed += qty;
+        if (RemainingQty == 0)
+        {
+            Status = Consumed;
+        }
+
         return Result.Success();
     }
 

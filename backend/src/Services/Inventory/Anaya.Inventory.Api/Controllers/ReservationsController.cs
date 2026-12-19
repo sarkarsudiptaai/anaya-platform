@@ -60,11 +60,14 @@ public sealed class ReservationsController : ApiControllerBase
         return CreatedAtAction(nameof(Get), new { id = result.Value!.Id }, result.Value);
     }
 
+    // No qty = consume the whole remaining hold; ?qty= consumes partially
+    // (split fulfilment) and the reservation stays ACTIVE until exhausted.
     [HttpPost("{id:guid}/consume")]
     [RequirePermission("inventory.write")]
-    public async Task<ActionResult<StockReservationResponse>> Consume(Guid id, CancellationToken ct)
+    public async Task<ActionResult<StockReservationResponse>> Consume(Guid id,
+        [FromQuery] decimal? qty, CancellationToken ct)
     {
-        var result = await _sender.Send(new ConsumeReservationCommand(id), ct);
+        var result = await _sender.Send(new ConsumeReservationCommand(id, qty), ct);
         return ToActionResult(result);
     }
 

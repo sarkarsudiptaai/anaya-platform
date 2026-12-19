@@ -254,6 +254,55 @@ units → approve → submit → GRN accepting 28 → post. Then, on Inventory:
 20. Try one call without the token to confirm the 401: `GET /api/ledger`
     with no `Authorization` header must return 401.
 
+### 2f. Integration legs L1–L5 (built 2026-12-19 — needs POS + Orders + RabbitMQ)
+
+First, on a database created before 2026-12-19, add the partial-consume
+column (fresh installs from `sql/06_inventory.sql` already have it):
+
+```sql
+ALTER TABLE inventory.stock_reservations
+  ADD COLUMN IF NOT EXISTS qty_consumed numeric(18,4) NOT NULL DEFAULT 0
+  CHECK (qty_consumed >= 0 AND qty_consumed <= qty);
+```
+
+Also drain or discard any pre-2026-12-19 `OrderConfirmed` /
+`OrderCancelled` outbox rows in Orders: old payloads have no
+`WasConfirmed` (reads as draft-cancel no-op) and a nullable StoreId
+(reads as empty → L3 fails and requeues).
+
+With Inventory, POS, Orders and RabbitMQ up, and stock seeded for one SKU
+at one store (Step 2a), prove each leg in the database, not the API:
+
+1. **L1 POS sale → stock down.** Complete a POS sale of 3. Expect:
+   `stock_balances.physical_qty` down 3, one `inventory_ledger` OUT row
+   (`document_type='POS'`, `document_id` = sale id, `document_number` =
+   invoice number), `inbox_events` row `PosSaleCompleted:{saleId}`
+   PROCESSED, and NO `stock_reservations` row for the sale. Restart
+   Inventory (or republish) and confirm the balance does not move again.
+2. **L2 POS void → stock back.** Void that sale. Expect physical up 3,
+   one ledger IN row (POS / sale id), inbox `PosSaleVoided:{saleId}`.
+3. **L3 Order confirm → reservation.** Create an order WITH a storeId,
+   add a line of 10, confirm. Expect one ACTIVE `stock_reservations`
+   row (`source_type='B2B'`, `source_id` = order id, `qty=10`,
+   `qty_consumed=0`), `reserved_qty` up 10, outbox
+   `InventoryReservationCreated`. Confirming an order with NO storeId
+   must return 400 "fulfilling store required" and emit nothing.
+4. **L5 Split dispatch → partial consume.** Dispatch a fulfilment of 4,
+   then another of 6. After the first: reservation still ACTIVE,
+   `qty_consumed=4`, physical and reserved both down 4, ledger OUT 4
+   (`document_type='B2B'`, `document_id` = order id). After the second:
+   status CONSUMED, `qty_consumed=10`, reserved back to its pre-order
+   value. Exactly two OUT rows (4 and 6) — a third means double-posting.
+5. **L4 Cancel → release.** Confirm a second order (reserve 5), cancel
+   it: reservation RELEASED, `reserved_qty` down 5, outbox
+   `InventoryReservationReleased` qty 5. Cancel a DRAFT order: success,
+   inbox `OrderCancelled:{orderId}` recorded, no reservation touched.
+6. **Failure legs nack, not skip.** Confirm an order for more than
+   available: no reservation, the `inventory.order-confirmed` queue
+   shows the message requeueing (check the Inventory log warning), and
+   after a GRN tops the stock up the reservation lands without
+   re-confirming. Note the hot-loop: there is no DLQ/backoff yet.
+
 ## Step 3 — Verify in the database (the proof)
 
 ```sql

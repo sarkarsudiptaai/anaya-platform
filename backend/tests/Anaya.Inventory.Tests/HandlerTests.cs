@@ -244,8 +244,9 @@ public sealed class HandlerTests
         result.Value!.Status.Should().Be(StockReservation.Released);
         world.Balance(skuId, storeId).ReservedQty.Should().Be(0m);
         world.Balance(skuId, storeId).Available().Should().Be(10m);
-        world.Outbox.Written.Should().ContainSingle();
-        world.Outbox.Written[0].EventType.Should().Be(nameof(InventoryReservationReleased));
+        // Seeding emitted Created; the release adds Released.
+        world.Outbox.Written.Should().HaveCount(2);
+        world.Outbox.Written[1].EventType.Should().Be(nameof(InventoryReservationReleased));
     }
 
     [Fact]
@@ -349,8 +350,11 @@ public sealed class HandlerTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value.Should().Be(1);
-        due.Status.Should().Be(StockReservation.Expired);
-        live.Status.Should().Be(StockReservation.Active);
+        // due/live are response snapshots from seeding; assert the entities.
+        world.Db.Reservations.Single(r => r.Id == due.Id).Status
+            .Should().Be(StockReservation.Expired);
+        world.Db.Reservations.Single(r => r.Id == live.Id).Status
+            .Should().Be(StockReservation.Active);
         world.Balance(skuId, storeId).ReservedQty.Should().Be(2m);
         world.Outbox.Written.Should().ContainSingle(
             w => w.EventType == nameof(InventoryReservationReleased));
@@ -1436,6 +1440,300 @@ public sealed class HandlerTests
         world.Inbox.Recorded[0].TenantId.Should().Be(eventTenant);
     }
 
+
+    // ------------------------------------------------------------------
+    // Integration pass L1–L5 consumers (2026-12-19).
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task L1_PosSaleCompleted_PostsOutPerLine_AndRedeliveryIsNoOp()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m, tenantId: world.TenantId);
+        var saleId = Guid.NewGuid();
+        var batchId = Guid.NewGuid();
+        var evt = new PosSaleCompleted(world.TenantId, saleId, "INV-1", storeId,
+            Guid.NewGuid(), Guid.NewGuid(), 300m,
+            new[] { new PosSaleLineItem(skuId, 3m, batchId) }, DateTimeOffset.UtcNow);
+
+        var result = await world.PosSaleCompletedHandler().HandleAsync(evt);
+        var redelivery = await world.PosSaleCompletedHandler().HandleAsync(evt);
+
+        result.IsSuccess.Should().BeTrue();
+        redelivery.IsSuccess.Should().BeTrue();
+        world.Balance(skuId, storeId, world.TenantId).PhysicalQty.Should().Be(7m);
+        var row = world.Db.Ledger.Should().ContainSingle(
+            l => l.MovementType == InventoryLedger.Out).Subject;
+        row.DocumentType.Should().Be("POS");
+        row.DocumentId.Should().Be(saleId);
+        row.DocumentNumber.Should().Be("INV-1");
+        row.BatchId.Should().Be(batchId);
+        row.Qty.Should().Be(3m);
+        row.TenantId.Should().Be(world.TenantId);
+        world.Db.Reservations.Should().BeEmpty(); // direct posting, no reservation
+        world.Outbox.Written.Should().BeEmpty(); // mirrors POS's own event
+    }
+
+    [Fact]
+    public async Task L1_PosSaleCompleted_InsufficientStock_Fails_NothingPosted()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(2m, tenantId: world.TenantId);
+        var evt = new PosSaleCompleted(world.TenantId, Guid.NewGuid(), "INV-2", storeId,
+            Guid.NewGuid(), Guid.NewGuid(), 500m,
+            new[] { new PosSaleLineItem(skuId, 5m, null) }, DateTimeOffset.UtcNow);
+
+        var result = await world.PosSaleCompletedHandler().HandleAsync(evt);
+
+        result.IsFailure.Should().BeTrue();
+        world.Balance(skuId, storeId, world.TenantId).PhysicalQty.Should().Be(2m);
+        world.Db.Ledger.Should().NotContain(l => l.MovementType == InventoryLedger.Out);
+    }
+
+    [Fact]
+    public async Task L2_PosSaleVoided_PostsBackIn_AndRedeliveryIsNoOp()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(7m, tenantId: world.TenantId);
+        var saleId = Guid.NewGuid();
+        var evt = new PosSaleVoided(world.TenantId, saleId, "INV-1", storeId, 300m,
+            new[] { new PosSaleLineItem(skuId, 3m, null) }, DateTimeOffset.UtcNow);
+
+        var result = await world.PosSaleVoidedHandler().HandleAsync(evt);
+        var redelivery = await world.PosSaleVoidedHandler().HandleAsync(evt);
+
+        result.IsSuccess.Should().BeTrue();
+        redelivery.IsSuccess.Should().BeTrue();
+        world.Balance(skuId, storeId, world.TenantId).PhysicalQty.Should().Be(10m);
+        world.Db.Ledger.Should().ContainSingle(l =>
+            l.MovementType == InventoryLedger.In && l.DocumentType == "POS"
+            && l.DocumentId == saleId && l.Qty == 3m && l.TenantId == world.TenantId);
+        world.Outbox.Written.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task L3_OrderConfirmed_ReservesPerSku_AggregatesDuplicates_AndRedeliveryIsNoOp()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m, tenantId: world.TenantId);
+        var orderId = Guid.NewGuid();
+        var evt = new OrderConfirmed(world.TenantId, orderId, "ORD-1", Guid.NewGuid(),
+            storeId, null, 1000m,
+            new[] { new OrderLineItem(skuId, 4m), new OrderLineItem(skuId, 6m) },
+            DateTimeOffset.UtcNow);
+
+        var result = await world.OrderConfirmedHandler().HandleAsync(evt);
+        var redelivery = await world.OrderConfirmedHandler().HandleAsync(evt);
+
+        result.IsSuccess.Should().BeTrue();
+        redelivery.IsSuccess.Should().BeTrue();
+        var reservation = world.Db.Reservations.Should().ContainSingle().Subject;
+        reservation.SourceType.Should().Be(StockReservation.B2B);
+        reservation.SourceId.Should().Be(orderId);
+        reservation.StoreId.Should().Be(storeId);
+        reservation.Qty.Should().Be(10m);
+        reservation.TenantId.Should().Be(world.TenantId);
+        reservation.Status.Should().Be(StockReservation.Active);
+        world.Balance(skuId, storeId, world.TenantId).ReservedQty.Should().Be(10m);
+        var created = world.Outbox.Written.Should().ContainSingle(
+            w => w.EventType == nameof(InventoryReservationCreated)).Subject;
+        ((InventoryReservationCreated)created.Payload).Qty.Should().Be(10m);
+        ((InventoryReservationCreated)created.Payload).TenantId.Should().Be(world.TenantId);
+    }
+
+    [Fact]
+    public async Task L3_OrderConfirmed_InsufficientStock_Fails_NoReservationTaken()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(5m, tenantId: world.TenantId);
+        var evt = new OrderConfirmed(world.TenantId, Guid.NewGuid(), "ORD-2",
+            Guid.NewGuid(), storeId, null, 1000m,
+            new[] { new OrderLineItem(skuId, 10m) }, DateTimeOffset.UtcNow);
+
+        var result = await world.OrderConfirmedHandler().HandleAsync(evt);
+
+        result.IsFailure.Should().BeTrue();
+        world.Db.Reservations.Should().BeEmpty();
+        world.Balance(skuId, storeId, world.TenantId).ReservedQty.Should().Be(0m);
+        world.Outbox.Written.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task L4_OrderCancelled_DraftCancel_IsSuccessNoOp_InboxStillRecorded()
+    {
+        var world = new World();
+        var orderId = Guid.NewGuid();
+        var evt = new OrderCancelled(world.TenantId, orderId, "ORD-3", null,
+            WasConfirmed: false,
+            new[] { new OrderLineItem(Guid.NewGuid(), 2m) }, DateTimeOffset.UtcNow);
+
+        var result = await world.OrderCancelledHandler().HandleAsync(evt);
+
+        result.IsSuccess.Should().BeTrue();
+        world.Inbox.Recorded.Should().ContainSingle(
+            r => r.EventId == $"OrderCancelled:{orderId}");
+        world.Db.Reservations.Should().BeEmpty();
+        world.Outbox.Written.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task L4_OrderCancelled_ConfirmedCancel_ReleasesRemainingHold()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m, tenantId: world.TenantId);
+        var orderId = Guid.NewGuid();
+        await world.OrderConfirmedHandler().HandleAsync(new OrderConfirmed(
+            world.TenantId, orderId, "ORD-4", Guid.NewGuid(), storeId, null, 1000m,
+            new[] { new OrderLineItem(skuId, 10m) }, DateTimeOffset.UtcNow));
+        // Ship 4 of the 10 first: the cancel must release only the remaining 6.
+        await world.OrderFulfilmentDispatchedHandler().HandleAsync(
+            new OrderFulfilmentDispatched(world.TenantId, Guid.NewGuid(), orderId, null,
+                new[] { new OrderLineItem(skuId, 4m) }, DateTimeOffset.UtcNow));
+        world.Outbox.Written.Clear();
+
+        var result = await world.OrderCancelledHandler().HandleAsync(
+            new OrderCancelled(world.TenantId, orderId, "ORD-4", null,
+                WasConfirmed: true,
+                new[] { new OrderLineItem(skuId, 10m) }, DateTimeOffset.UtcNow));
+
+        result.IsSuccess.Should().BeTrue();
+        world.Db.Reservations.Single().Status.Should().Be(StockReservation.Released);
+        var balance = world.Balance(skuId, storeId, world.TenantId);
+        balance.ReservedQty.Should().Be(0m);
+        balance.PhysicalQty.Should().Be(6m); // the dispatched 4 stay out
+        var released = world.Outbox.Written.Should().ContainSingle(
+            w => w.EventType == nameof(InventoryReservationReleased)).Subject;
+        ((InventoryReservationReleased)released.Payload).Qty.Should().Be(6m);
+    }
+
+    [Fact]
+    public async Task L4_OrderCancelled_ConfirmedButNoReservation_Fails_NotSilentSkip()
+    {
+        var world = new World();
+        var evt = new OrderCancelled(world.TenantId, Guid.NewGuid(), "ORD-5", null,
+            WasConfirmed: true,
+            new[] { new OrderLineItem(Guid.NewGuid(), 2m) }, DateTimeOffset.UtcNow);
+
+        var result = await world.OrderCancelledHandler().HandleAsync(evt);
+
+        result.IsFailure.Should().BeTrue();
+        world.Outbox.Written.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task L5_Dispatch_PartialConsumeTwice_10Then4Then6()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m, tenantId: world.TenantId);
+        var orderId = Guid.NewGuid();
+        await world.OrderConfirmedHandler().HandleAsync(new OrderConfirmed(
+            world.TenantId, orderId, "ORD-6", Guid.NewGuid(), storeId, null, 1000m,
+            new[] { new OrderLineItem(skuId, 10m) }, DateTimeOffset.UtcNow));
+
+        var first = await world.OrderFulfilmentDispatchedHandler().HandleAsync(
+            new OrderFulfilmentDispatched(world.TenantId, Guid.NewGuid(), orderId, null,
+                new[] { new OrderLineItem(skuId, 4m) }, DateTimeOffset.UtcNow));
+
+        first.IsSuccess.Should().BeTrue();
+        var reservation = world.Db.Reservations.Single();
+        reservation.Status.Should().Be(StockReservation.Active);
+        reservation.Qty.Should().Be(10m); // original, never reduced
+        reservation.QtyConsumed.Should().Be(4m);
+        reservation.RemainingQty.Should().Be(6m);
+        var balance = world.Balance(skuId, storeId, world.TenantId);
+        balance.PhysicalQty.Should().Be(6m);
+        balance.ReservedQty.Should().Be(6m);
+
+        var secondEvt = new OrderFulfilmentDispatched(world.TenantId, Guid.NewGuid(),
+            orderId, null, new[] { new OrderLineItem(skuId, 6m) }, DateTimeOffset.UtcNow);
+        var second = await world.OrderFulfilmentDispatchedHandler().HandleAsync(secondEvt);
+        var redelivery = await world.OrderFulfilmentDispatchedHandler().HandleAsync(secondEvt);
+
+        second.IsSuccess.Should().BeTrue();
+        redelivery.IsSuccess.Should().BeTrue();
+        reservation.Status.Should().Be(StockReservation.Consumed);
+        reservation.QtyConsumed.Should().Be(10m);
+        reservation.RemainingQty.Should().Be(0m);
+        balance.PhysicalQty.Should().Be(0m);
+        balance.ReservedQty.Should().Be(0m);
+        var outRows = world.Db.Ledger
+            .Where(l => l.MovementType == InventoryLedger.Out).ToList();
+        outRows.Select(l => l.Qty).Should().Equal(4m, 6m);
+        outRows.Should().OnlyContain(l => l.DocumentType == StockReservation.B2B
+            && l.DocumentId == orderId && l.TenantId == world.TenantId);
+        var consumed = world.Outbox.Written
+            .Where(w => w.EventType == nameof(InventoryReservationConsumed))
+            .Select(w => ((InventoryReservationConsumed)w.Payload).Qty).ToList();
+        consumed.Should().Equal(4m, 6m);
+    }
+
+    [Fact]
+    public async Task L5_Dispatch_OverConsume_Fails_NothingConsumed()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m, tenantId: world.TenantId);
+        var orderId = Guid.NewGuid();
+        await world.OrderConfirmedHandler().HandleAsync(new OrderConfirmed(
+            world.TenantId, orderId, "ORD-7", Guid.NewGuid(), storeId, null, 1000m,
+            new[] { new OrderLineItem(skuId, 10m) }, DateTimeOffset.UtcNow));
+
+        var result = await world.OrderFulfilmentDispatchedHandler().HandleAsync(
+            new OrderFulfilmentDispatched(world.TenantId, Guid.NewGuid(), orderId, null,
+                new[] { new OrderLineItem(skuId, 11m) }, DateTimeOffset.UtcNow));
+
+        result.IsFailure.Should().BeTrue();
+        var reservation = world.Db.Reservations.Single();
+        reservation.Status.Should().Be(StockReservation.Active);
+        reservation.QtyConsumed.Should().Be(0m);
+        world.Balance(skuId, storeId, world.TenantId).PhysicalQty.Should().Be(10m);
+        world.Db.Ledger.Should().NotContain(l => l.MovementType == InventoryLedger.Out);
+    }
+
+    [Fact]
+    public async Task L5_Dispatch_NoActiveReservation_Fails_NotSilentSkip()
+    {
+        var world = new World();
+        var result = await world.OrderFulfilmentDispatchedHandler().HandleAsync(
+            new OrderFulfilmentDispatched(world.TenantId, Guid.NewGuid(), Guid.NewGuid(),
+                null, new[] { new OrderLineItem(Guid.NewGuid(), 1m) },
+                DateTimeOffset.UtcNow));
+
+        result.IsFailure.Should().BeTrue();
+        world.Outbox.Written.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ConsumeReservation_PartialQty_StaysActive_ThenRemainderConsumes()
+    {
+        var world = new World();
+        var (skuId, storeId) = world.SeedStock(10m);
+        var reservation = await world.SeedReservationAsync(skuId, storeId, 10m,
+            StockReservation.B2B, Guid.NewGuid());
+
+        var partial = await world.ConsumeReservationHandler().Handle(
+            new ConsumeReservationCommand(reservation.Id, 4m), CancellationToken.None);
+
+        partial.IsSuccess.Should().BeTrue();
+        partial.Value!.Status.Should().Be(StockReservation.Active);
+        partial.Value.Qty.Should().Be(10m);
+        partial.Value.QtyConsumed.Should().Be(4m);
+        partial.Value.RemainingQty.Should().Be(6m);
+        world.Balance(skuId, storeId).PhysicalQty.Should().Be(6m);
+        world.Balance(skuId, storeId).ReservedQty.Should().Be(6m);
+
+        var over = await world.ConsumeReservationHandler().Handle(
+            new ConsumeReservationCommand(reservation.Id, 7m), CancellationToken.None);
+        over.IsFailure.Should().BeTrue();
+
+        var rest = await world.ConsumeReservationHandler().Handle(
+            new ConsumeReservationCommand(reservation.Id), CancellationToken.None);
+        rest.IsSuccess.Should().BeTrue();
+        rest.Value!.Status.Should().Be(StockReservation.Consumed);
+        rest.Value.RemainingQty.Should().Be(0m);
+        world.Balance(skuId, storeId).PhysicalQty.Should().Be(0m);
+        world.Balance(skuId, storeId).ReservedQty.Should().Be(0m);
+    }
+
     // ------------------------------------------------------------------
     // World + fakes.
     // ------------------------------------------------------------------
@@ -1558,6 +1856,16 @@ public sealed class HandlerTests
             new(Inbox, Posting, Uow, Outbox);
         public ProductionRawMaterialIssuedHandler ProductionRawMaterialIssuedHandler() =>
             new(Inbox, Posting, Uow);
+        public PosSaleCompletedHandler PosSaleCompletedHandler() =>
+            new(Inbox, Balances, Posting, Uow);
+        public PosSaleVoidedHandler PosSaleVoidedHandler() =>
+            new(Inbox, Posting, Uow);
+        public OrderConfirmedHandler OrderConfirmedHandler() =>
+            new(Inbox, Reservations, Posting, Uow, Outbox);
+        public OrderCancelledHandler OrderCancelledHandler() =>
+            new(Inbox, Reservations, Balances, Uow, Outbox);
+        public OrderFulfilmentDispatchedHandler OrderFulfilmentDispatchedHandler() =>
+            new(Inbox, Reservations, Balances, Posting, Uow, Outbox);
 
         // -- seeds ---------------------------------------------------------
 

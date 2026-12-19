@@ -622,11 +622,33 @@ public sealed class HandlerTests
         evt.OrderId.Should().Be(order.Id);
         evt.OrderNumber.Should().Be(order.OrderNumber);
         evt.ChannelId.Should().Be(channel.Id);
-        evt.StoreId.Should().BeNull();
+        evt.StoreId.Should().Be(world.StoreId);
         evt.B2bCustomerId.Should().BeNull();
         evt.TotalAmount.Should().Be(200m);
         evt.Lines.Should().ContainSingle(l => l.SkuId == skuId && l.Qty == 2m);
         evt.TenantId.Should().Be(world.TenantId);
+    }
+
+    [Fact]
+    public async Task ConfirmOrder_WithoutFulfillingStore_ReturnsValidation_StaysDraft()
+    {
+        // Integration pass §4(a): Inventory reserves against the fulfilling
+        // store on OrderConfirmed, so confirm refuses a store-less order
+        // instead of emitting an event Inventory would have to guess at.
+        var world = new World();
+        var channel = world.SeedChannel("POS");
+        var order = world.SeedOrderWithoutStore(channel.Id);
+        world.SeedOrderLine(order.Id, 2m, 100m);
+        world.RecalculateOrder(order.Id);
+
+        var result = await world.ConfirmOrderHandler().Handle(
+            new ConfirmOrderCommand(order.Id), CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("validation");
+        result.Error.Message.Should().Contain("fulfilling store required");
+        order.Status.Should().Be(Order.Draft);
+        world.Outbox.Written.Should().BeEmpty();
     }
 
     [Fact]
@@ -887,6 +909,7 @@ public sealed class HandlerTests
         evt.OrderId.Should().Be(order.Id);
         evt.OrderNumber.Should().Be(order.OrderNumber);
         evt.B2bCustomerId.Should().BeNull();
+        evt.WasConfirmed.Should().BeFalse(); // draft: no reservation to release
         evt.Lines.Should().ContainSingle(l => l.SkuId == skuId && l.Qty == 2m);
     }
 
@@ -907,6 +930,7 @@ public sealed class HandlerTests
         customer.CreditUsed.Should().Be(0m);
         var evt = (OrderCancelled)world.Outbox.Written.Single().Payload;
         evt.B2bCustomerId.Should().Be(customer.Id);
+        evt.WasConfirmed.Should().BeTrue(); // Inventory must release the hold
     }
 
     [Fact]
@@ -2264,11 +2288,23 @@ public sealed class HandlerTests
             return customer;
         }
 
+        /// <summary>The fulfilling store seeded orders carry (confirm requires one).</summary>
+        public Guid StoreId { get; } = Guid.NewGuid();
+
         public Order SeedOrder(Guid channelId, Guid? b2bCustomerId = null,
-            string number = "ORD-1001", string? key = null)
+            string number = "ORD-1001", string? key = null, Guid? storeId = null)
         {
-            var order = Order.Create(number, channelId, b2bCustomerId, null, null, Today,
-                key ?? "key-" + number).Value!;
+            var order = Order.Create(number, channelId, b2bCustomerId, null,
+                storeId ?? StoreId, Today, key ?? "key-" + number).Value!;
+            Orders.Seed(order);
+            return order;
+        }
+
+        /// <summary>A draft with no fulfilling store yet — confirm must refuse it.</summary>
+        public Order SeedOrderWithoutStore(Guid channelId, string number = "ORD-NOSTORE")
+        {
+            var order = Order.Create(number, channelId, null, null, null, Today,
+                "key-" + number).Value!;
             Orders.Seed(order);
             return order;
         }

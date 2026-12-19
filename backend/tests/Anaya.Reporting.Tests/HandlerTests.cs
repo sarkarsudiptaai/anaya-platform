@@ -1026,7 +1026,7 @@ public sealed class HandlerTests
         var world = new World();
 
         await world.OrdersHandler().HandleAsync(
-            new OrderConfirmed(world.TenantId, Guid.NewGuid(), "ORD-1", Guid.NewGuid(), null,
+            new OrderConfirmed(world.TenantId, Guid.NewGuid(), "ORD-1", Guid.NewGuid(), Guid.NewGuid(),
                 Guid.NewGuid(), 1000m, Array.Empty<OrderLineItem>(), Day),
             CancellationToken.None);
         await world.OrdersHandler().HandleAsync(

@@ -143,14 +143,15 @@ from the Catalog check for `<sku-id>`. Any Guid works for the store and till.
   API, owns no stock, and creates reservations through Inventory's API —
   there is no inbound event for POS to react to. `IInboxStore` exists
   anyway for the first consumer.
-- **Follow-up — Inventory consumer for `PosSaleCompleted`:** the event
-  carries its lines specifically so Inventory can post the stock out and
-  consume the reservation without a follow-up read, but Inventory (built
-  before POS) has no such consumer yet. Until it is added, a completed POS
-  sale does **not** move Inventory stock — the exit check's §3 proves the
-  sale, not the stock movement. Adding the consumer is a small, deliberate
-  change to Inventory (handler + worker + wiring), owed in the integration
-  pass after the services land.
+- **Inventory consumer for `PosSaleCompleted` — BUILT 2026-12-19 (L1/L2):**
+  Inventory now posts a completed sale out of stock directly per line
+  (POS creates no reservation) and posts a void back in, inbox-idempotent
+  per SaleId. Proof steps live in `INVENTORY_EXIT_CHECK.md` §2f items
+  1–2 (sale → physical down + ledger OUT POS/sale id; void → back in;
+  redelivery no-op). This check's §3 still proves the sale itself; §2f
+  proves the stock movement. A sale exceeding available (unreserved)
+  stock fails the leg and requeues — the till and ledger must not
+  silently disagree.
 - **Tests:** 205 total (191 unit + 14 DB-gated, env `POS_TEST_CONNECTION`).
   `dotnet test` cannot run in this VM (the sandbox redirects .NET localhost
   TCP, so vstest's testhost never connects) — run it on your machine. The

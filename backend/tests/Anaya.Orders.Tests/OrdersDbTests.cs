@@ -158,7 +158,8 @@ public sealed class OrdersDbTests : IClassFixture<TestFixture>
 
             var order = await new CreateOrderCommandHandler(orders, channels, customers, db)
                 .Handle(new CreateOrderCommand(new CreateOrderRequest(
-                    "ORD-" + suffix, channel.Value!.Id, customer.Value!.Id, null, null,
+                    "ORD-" + suffix, channel.Value!.Id, customer.Value!.Id, null,
+                    Guid.NewGuid(),
                     Today, "key-" + suffix)),
                     CancellationToken.None);
             order.IsSuccess.Should().BeTrue();

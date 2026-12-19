@@ -102,6 +102,7 @@ CREATE TABLE stock_reservations (
     source_type text NOT NULL CHECK (source_type IN ('POS', 'B2B', 'OMS')),
     source_id uuid NOT NULL,
     qty numeric(18,4) NOT NULL,
+    qty_consumed numeric(18,4) NOT NULL DEFAULT 0 CHECK (qty_consumed >= 0 AND qty_consumed <= qty), -- partial dispatch consume (L5); remaining = qty - qty_consumed
     status text NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'RELEASED', 'CONSUMED', 'EXPIRED')),
     expires_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),

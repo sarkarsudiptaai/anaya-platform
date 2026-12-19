@@ -8,7 +8,10 @@ using MediatR;
 namespace Anaya.Orders.Application.Commands.Orders;
 
 /// <summary>
-/// Confirms a DRAFT order. For a B2B order the credit gate runs first: the
+/// Confirms a DRAFT order. The fulfilling store must be decided by confirm
+/// time (integration pass §4(a)): an order with no StoreId cannot confirm,
+/// because Inventory reserves against that store and must never guess one.
+/// For a B2B order the credit gate runs first: the
 /// customer must be ACTIVE and the latest credit check for this order must be
 /// APPROVED — a BLOCKED result (or no check at all) holds the order. On
 /// confirmation the order total is reserved against the customer's credit
@@ -65,6 +68,13 @@ public sealed class ConfirmOrderCommandHandler
                 $"Only a DRAFT order can be confirmed (current status: {order.Status})."));
         }
 
+        if (!order.StoreId.HasValue || order.StoreId.Value == Guid.Empty)
+        {
+            return Result<OrderResponse>.Failure(Errors.Validation(
+                "Order cannot be confirmed: fulfilling store required — set StoreId " +
+                "on the order so Inventory can reserve stock at that store."));
+        }
+
         if (order.B2bCustomerId.HasValue)
         {
             var customer = await _customers.GetByIdAsync(order.B2bCustomerId.Value, ct);
@@ -113,7 +123,7 @@ public sealed class ConfirmOrderCommandHandler
         var lines = await OrderLinesHelper.ListAllAsync(_lines, cmd.OrderId, ct);
         await _outbox.AddAsync("Order", order.Id, nameof(OrderConfirmed),
             new OrderConfirmed(_tenant.TenantId, order.Id, order.OrderNumber,
-                order.ChannelId, order.StoreId, order.B2bCustomerId, order.TotalAmount,
+                order.ChannelId, order.StoreId.Value, order.B2bCustomerId, order.TotalAmount,
                 lines.Select(l => new OrderLineItem(l.SkuId, l.QtyOrdered)).ToList(),
                 DateTimeOffset.UtcNow), ct);
 

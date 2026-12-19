@@ -948,3 +948,34 @@ No new KPI formula invented; D8's formulas are the definitions.
   proof steps (sign in through the gateway, then GET /catalog/api/brands with the
   token). GATEWAY_ROUTES.md at template root: prefix table, auth rule, client
   example, known limits.
+
+## Inventory integration pass L1–L5 — built 2026-12-19
+
+- Five new Inventory consumers + workers (PosSaleCompleted/Voided,
+  OrderConfirmed/Cancelled/FulfilmentDispatched), mirroring the GRN
+  worker: exchange `anaya.events`, queues `inventory.<event-kebab>`,
+  tenant override from the event, ack on success, nack/requeue on
+  failure, inbox-idempotent. Adopted decisions (spec recommendations,
+  reversible): L1/L2 direct PostOut/PostIn per line, no POS reservation;
+  §4(a) confirm requires a fulfilling store, `OrderConfirmed.StoreId`
+  Guid? → Guid; `OrderCancelled.WasConfirmed` (draft cancel = no-op,
+  confirmed-but-missing reservation = failure); L5 partial consume —
+  `StockReservation.Qty` original, new `QtyConsumed`/`RemainingQty`,
+  release/expire lift remaining only, `ConsumeReservationCommand`
+  optional Qty (API `?qty=`), DTO exposes QtyConsumed/RemainingQty.
+- DDL: `stock_reservations.qty_consumed numeric(18,4) NOT NULL DEFAULT 0
+  CHECK (0 <= qty_consumed <= qty)` in `sql/06_inventory.sql` + the
+  identical anaya-complete copy; ALTER for existing DBs in
+  INVENTORY_EXIT_CHECK §2f. EF maps qty_consumed, ignores RemainingQty.
+- Orders test seeds now carry a fulfilling store by default; API/DB test
+  payloads that confirm pass a storeId; Reporting's OrderConfirmed
+  construction updated. Two pre-existing broken Inventory handler-test
+  assertions fixed (release outbox count, expire DTO-snapshot status) —
+  found by executing them, both unrelated to this change.
+- Verified here: full `Anaya.sln` Release 0 errors (4 NU1900 offline
+  warnings on Pricing only); touched projects 0/0. `dotnet test` cannot
+  run in this VM; new/changed tests executed via reflection console
+  harness 24/24. Live RabbitMQ/Postgres proof owed: INVENTORY_EXIT_CHECK
+  §2f. Known limit: permanently-failing events hot-loop on requeue (no
+  DLQ/backoff in the worker pattern); stale pre-change outbox payloads
+  must be drained first.

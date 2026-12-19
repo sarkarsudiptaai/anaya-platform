@@ -12,17 +12,22 @@ namespace Anaya.Inventory.Application.Commands.Reservations;
 /// The sale completes against the reservation: the hold lifts AND the stock
 /// leaves physically (ledger OUT row, document type = the reservation's source
 /// type, document id = the reservation's source id), and
-/// <c>InventoryReservationConsumed</c> is emitted. Only the owning reservation
-/// can consume its own hold — a channel can never consume another channel's
-/// reservation.
+/// <c>InventoryReservationConsumed</c> is emitted with the quantity consumed.
+/// Only the owning reservation can consume its own hold — a channel can never
+/// consume another channel's reservation. <c>Qty</c> null consumes the whole
+/// remaining hold; a quantity consumes partially (split fulfilment, L5) and
+/// the reservation stays ACTIVE until the remaining quantity reaches zero.
 /// </summary>
-public sealed record ConsumeReservationCommand(Guid ReservationId) : ICommand<StockReservationResponse>;
+public sealed record ConsumeReservationCommand(Guid ReservationId, decimal? Qty = null)
+    : ICommand<StockReservationResponse>;
 
 public sealed class ConsumeReservationCommandValidator : AbstractValidator<ConsumeReservationCommand>
 {
     public ConsumeReservationCommandValidator()
     {
         RuleFor(x => x.ReservationId).NotEmpty();
+        RuleFor(x => x.Qty).GreaterThan(0).When(x => x.Qty.HasValue)
+            .WithMessage("Qty must be greater than zero when given.");
     }
 }
 
@@ -55,19 +60,20 @@ public sealed class ConsumeReservationCommandHandler : IRequestHandler<ConsumeRe
             return Result<StockReservationResponse>.Failure(Errors.NotFound("StockReservation"));
         }
 
-        var consumed = reservation.Consume();
-        if (consumed.IsFailure)
-        {
-            return Result<StockReservationResponse>.Failure(consumed.Error!);
-        }
-
         var balance = await _balances.GetBySkuStoreAsync(reservation.SkuId, reservation.StoreId, ct);
         if (balance is null)
         {
             return Result<StockReservationResponse>.Failure(Errors.NotFound("StockBalance"));
         }
 
-        var taken = balance.ConsumeReserved(reservation.Qty);
+        var qty = cmd.Qty ?? reservation.RemainingQty;
+        var consumed = reservation.ConsumePartial(qty);
+        if (consumed.IsFailure)
+        {
+            return Result<StockReservationResponse>.Failure(consumed.Error!);
+        }
+
+        var taken = balance.ConsumeReserved(qty);
         if (taken.IsFailure)
         {
             return Result<StockReservationResponse>.Failure(taken.Error!);
@@ -76,7 +82,7 @@ public sealed class ConsumeReservationCommandHandler : IRequestHandler<ConsumeRe
         // The balance move already happened above; this only writes the audit row.
         var outRow = await _posting.PostLedgerOnlyAsync(reservation.SkuId, reservation.StoreId,
             reservation.SourceType, reservation.SourceId, null, Domain.InventoryLedger.Out,
-            reservation.Qty, null, null, null);
+            qty, null, null, null);
         if (outRow.IsFailure)
         {
             return Result<StockReservationResponse>.Failure(outRow.Error!);
@@ -85,7 +91,7 @@ public sealed class ConsumeReservationCommandHandler : IRequestHandler<ConsumeRe
         await _outbox.AddAsync("StockReservation", reservation.Id, nameof(InventoryReservationConsumed),
             new InventoryReservationConsumed(_tenant.TenantId, reservation.Id, reservation.SkuId,
                 reservation.StoreId, reservation.SourceType, reservation.SourceId,
-                reservation.Qty, DateTimeOffset.UtcNow), ct);
+                qty, DateTimeOffset.UtcNow), ct);
 
         await _uow.SaveChangesAsync(ct);
         return Result<StockReservationResponse>.Success(StockReservationResponse.From(reservation));

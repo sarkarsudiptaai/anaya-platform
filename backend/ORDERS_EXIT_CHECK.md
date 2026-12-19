@@ -174,13 +174,17 @@ consumes nothing.
   stock is reserved, and fulfilment/delivery are driven through this API,
   not by inbound events. `IInboxStore` exists anyway for the first
   consumer.
-- **Follow-up — Inventory consumer for `OrderConfirmed`:** the event
-  carries its lines specifically so Inventory can reserve the stock, but
-  Inventory (built before Orders) has no such consumer yet — same gap
-  class as the POS-sale one in `POS_EXIT_CHECK.md` §6. Until it is added,
-  a confirmed order reserves nothing in Inventory. Owed in the
-  integration pass after the services land, together with the POS
-  consumers.
+- **Inventory consumers for Orders events — BUILT 2026-12-19 (L3/L4/L5):**
+  confirm reserves B2B stock in Inventory, cancel releases it, dispatch
+  consumes it (partially on a split fulfilment). Two contract changes
+  came with it: confirm now REFUSES an order with no storeId (400
+  "fulfilling store required" — set the fulfilling store on the draft;
+  `OrderConfirmed.StoreId` is non-nullable), and `OrderCancelled`
+  carries `WasConfirmed` so a draft cancel is a no-op in Inventory while
+  a confirmed cancel must find its reservation. Proof steps:
+  `INVENTORY_EXIT_CHECK.md` §2f items 3–6. Drain/discard pre-2026-12-19
+  OrderConfirmed/OrderCancelled outbox rows before first run (old
+  payloads read as no-store / draft-cancel).
 - **Tests:** 279 total (263 unit + 16 DB-gated, env
   `ORDERS_TEST_CONNECTION`). `dotnet test` cannot run in this VM (the
   sandbox redirects .NET localhost TCP, so vstest's testhost never

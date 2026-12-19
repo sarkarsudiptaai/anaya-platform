@@ -84,15 +84,30 @@ builder.Services.AddSwaggerGen(options =>
 builder.Services.AddScoped<ProcurementGoodsReceivedHandler>();
 builder.Services.AddScoped<ProductionReceiptPostedHandler>();
 builder.Services.AddScoped<ProductionRawMaterialIssuedHandler>();
+// Inventory integration pass L1–L5 (2026-12-19): POS sale/void post stock
+// directly (no reservation), order confirm reserves, cancel releases,
+// dispatch consumes (partially on a split fulfilment).
+builder.Services.AddScoped<PosSaleCompletedHandler>();
+builder.Services.AddScoped<PosSaleVoidedHandler>();
+builder.Services.AddScoped<OrderConfirmedHandler>();
+builder.Services.AddScoped<OrderCancelledHandler>();
+builder.Services.AddScoped<OrderFulfilmentDispatchedHandler>();
 
 builder.Services.AddHostedService<OutboxRelayWorker>();
 builder.Services.AddHostedService<ProcurementGoodsReceivedConsumerWorker>();
 builder.Services.AddHostedService<ProductionReceiptPostedConsumerWorker>();
 builder.Services.AddHostedService<ProductionRawMaterialIssuedConsumerWorker>();
-// All three consumers are wired: each event carries its store (GRN events
+builder.Services.AddHostedService<PosSaleCompletedConsumerWorker>();
+builder.Services.AddHostedService<PosSaleVoidedConsumerWorker>();
+builder.Services.AddHostedService<OrderConfirmedConsumerWorker>();
+builder.Services.AddHostedService<OrderCancelledConsumerWorker>();
+builder.Services.AddHostedService<OrderFulfilmentDispatchedConsumerWorker>();
+// All consumers are wired: each event carries its store (GRN and POS events
 // carry StoreId; Production events carry the work order's store — store_id
-// on work_orders, added 2026-12-04), so the store always comes from the
-// event, never from a guess or the ambient tenant provider.
+// on work_orders, added 2026-12-04; OrderConfirmed carries the fulfilling
+// store, enforced at confirm), or the store is recovered from the
+// reservation row (OrderCancelled / OrderFulfilmentDispatched), so the
+// store never comes from a guess or the ambient tenant provider.
 builder.Services.AddHealthChecks().AddDbContextCheck<InventoryDbContext>("inventory-db");
 
 var app = builder.Build();

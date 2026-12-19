@@ -562,7 +562,7 @@ public sealed class OrdersApiTests : IClassFixture<TestFixture>, IDisposable
                 channelId,
                 b2bCustomerId = customerId,
                 customerId = (Guid?)null,
-                storeId = (Guid?)null,
+                storeId = Guid.NewGuid(),
                 orderDate = "2026-12-04",
                 idempotencyKey = "key-" + suffix,
             });
@@ -630,7 +630,7 @@ public sealed class OrdersApiTests : IClassFixture<TestFixture>, IDisposable
                 channelId,
                 b2bCustomerId = (Guid?)null,
                 customerId = (Guid?)null,
-                storeId = (Guid?)null,
+                storeId = Guid.NewGuid(),
                 orderDate = "2026-12-04",
                 idempotencyKey = "key-" + suffix,
             });
@@ -789,7 +789,7 @@ public sealed class OrdersApiTests : IClassFixture<TestFixture>, IDisposable
                 channelId,
                 b2bCustomerId = customerId,
                 customerId = (Guid?)null,
-                storeId = (Guid?)null,
+                storeId = Guid.NewGuid(),
                 orderDate = "2026-12-04",
                 idempotencyKey = "key-" + suffix,
             });
