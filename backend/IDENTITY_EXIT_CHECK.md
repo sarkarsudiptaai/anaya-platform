@@ -214,3 +214,21 @@ the template are a near-complete service built to the blueprint pattern; the
 solution builds once 6 small edits are applied (decision pending with Babi),
 and its tests still need running on his machine — no Pricing exit check has
 been written yet.
+
+## Slice 3 update — granular POS permissions + store claims (2026-12-19)
+
+- Permission catalog 38 → 53: added `pos.sell`, `pos.day.open`,
+  `pos.day.close`, `pos.day.close.override`, `pos.day.reopen`, `pos.void`,
+  `pos.void.approve`, `pos.discount.override`, `pos.refund`, `pos.drawer`,
+  `pos.reprint`, `pos.sync.write`, `pos.sync.resolve`, `pos.audit.read`,
+  `pos.store.unrestricted`. Owner: all 53. Store Manager: 49 (all except
+  four identity-manage codes). Cashier: `pos.read`, `pos.sell`,
+  `pos.day.open`, `pos.sync.write`, `orders.read`, `returns.read`,
+  `returns.write`, `customer.read`, `inventory.read`, `catalog.read` —
+  cashier can no longer void, close the day, or resolve sync conflicts.
+- Access tokens (login + refresh) now also carry `name` and repeated
+  `store_id` claims from `UserStore` assignments. POS fails closed for a
+  cashier with no store assignment.
+- Existing tenants: seed/map the 15 new codes manually (catalog code alone
+  does not migrate a tenant DB) and have every user re-login. Migration
+  detail + proof steps: POS_EXIT_CHECK §8.

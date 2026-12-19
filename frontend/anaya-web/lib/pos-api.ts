@@ -182,7 +182,7 @@ export { newInvoiceNumber };
 /**
  * The current user's id, read from the platform JWT's `sub` claim. The
  * token is never logged or rendered — only the id is used, as the audit
- * ids the POS API requires (openedBy, voidedBy). The gateway and the
+ * display/audit. Actor ids are no longer sent to the API (Slice 3). The gateway and the
  * services already validated the token; this only reads its subject.
  */
 export async function getCurrentUserId(): Promise<string | null> {
@@ -264,17 +264,21 @@ async function mutate<T>(
 /** The OPEN day session for one of the given tills, if one exists. */
 export async function getOpenSession(tillIds?: string[]): Promise<{
   live: boolean;
+  status: number;
+  kind: import('./session').GatewayKind;
   session: DaySession | null;
 }> {
   const result = await getPosDaySessions(1, 20);
-  if (!result.live) return { live: false, session: null };
+  if (!result.live) {
+    return { live: false, status: result.status, kind: result.kind, session: null };
+  }
   const session =
     (result.data?.items ?? []).find(
       (s) =>
         s.status === 'OPEN' &&
         (tillIds === undefined || tillIds.includes(s.tillId)),
     ) ?? null;
-  return { live: true, session };
+  return { live: true, status: result.status, kind: 'live', session };
 }
 
 /**
@@ -284,18 +288,13 @@ export async function getOpenSession(tillIds?: string[]): Promise<{
  */
 export async function openDaySession(
   openingCash: number,
-  openedBy: string,
   storeId: string,
   tillId: string,
 ): Promise<MutationResult<DaySession>> {
+  // OpenedBy is the JWT actor server-side (Slice 3) — not sent.
   return mutate<DaySession>('/pos/api/day-sessions', {
     method: 'POST',
-    body: JSON.stringify({
-      storeId,
-      tillId,
-      openedBy,
-      openingCash,
-    }),
+    body: JSON.stringify({ storeId, tillId, openingCash }),
   });
 }
 
@@ -347,6 +346,8 @@ export async function createSale(
 export function getSale(saleId: string): Promise<ApiResult<Sale>> {
   return gatewayJson<Sale>(`/pos/api/sales/${saleId}`).then((r) => ({
     live: r.ok && r.data !== null,
+    status: r.status,
+    kind: r.kind,
     data: r.data,
   }));
 }
@@ -357,7 +358,7 @@ export function getSaleLines(
 ): Promise<ApiResult<Paged<SaleLine>>> {
   return gatewayJson<Paged<SaleLine>>(
     `/pos/api/sales/${saleId}/lines?page=1&pageSize=100`,
-  ).then((r) => ({ live: r.ok && r.data !== null, data: r.data }));
+  ).then((r) => ({ live: r.ok && r.data !== null, status: r.status, kind: r.kind, data: r.data }));
 }
 
 /** GET /pos/api/sales/{id}/payments — the sale's payments. */
@@ -366,7 +367,7 @@ export function getSalePayments(
 ): Promise<ApiResult<Paged<SalePayment>>> {
   return gatewayJson<Paged<SalePayment>>(
     `/pos/api/sales/${saleId}/payments?page=1&pageSize=100`,
-  ).then((r) => ({ live: r.ok && r.data !== null, data: r.data }));
+  ).then((r) => ({ live: r.ok && r.data !== null, status: r.status, kind: r.kind, data: r.data }));
 }
 
 /** Re-read a sale with its lines and payments — one refresh after a mutation. */
@@ -540,7 +541,7 @@ export async function listSyncConflicts(): Promise<
   const result = await gatewayJson<Paged<SyncConflict>>(
     '/pos/api/sync-conflicts?page=1&pageSize=100',
   );
-  return { live: result.ok && result.data !== null, data: result.data };
+  return { live: result.ok && result.data !== null, status: result.status, kind: result.kind, data: result.data };
 }
 
 /**
@@ -550,22 +551,19 @@ export async function listSyncConflicts(): Promise<
  */
 export async function resolveSyncConflict(
   conflictId: string,
-  resolvedBy: string,
   resolution: string,
 ): Promise<MutationResult<SyncConflict>> {
+  // ResolvedBy is the JWT actor server-side (Slice 3) — not sent.
   return mutate<SyncConflict>(
     `/pos/api/sync-conflicts/${conflictId}/resolve`,
-    {
-      method: 'POST',
-      body: JSON.stringify({ resolvedBy, resolution }),
-    },
+    { method: 'POST', body: JSON.stringify({ resolution }) },
   );
 }
 
 /** GET /catalog/api/skus/{id} — one SKU, with barcode and hsnCode. */
 export async function getSku(skuId: string): Promise<ApiResult<Sku>> {
   const result = await gatewayJson<Sku>(`/catalog/api/skus/${skuId}`);
-  return { live: result.ok && result.data !== null, data: result.data };
+  return { live: result.ok && result.data !== null, status: result.status, kind: result.kind, data: result.data };
 }
 
 /**
@@ -585,15 +583,14 @@ export async function completeSale(
  */
 export async function voidSale(
   saleId: string,
-  input: { reasonCode: string; voidedBy: string; approvedBy: string },
+  input: { reasonCode: string; approverToken: string },
 ): Promise<MutationResult<unknown>> {
+  // Approver authenticates with their own token (manager step-up, Slice 3);
+  // no approver GUID is accepted in the body.
   return mutate<unknown>(`/pos/api/sales/${saleId}/void`, {
     method: 'POST',
-    body: JSON.stringify({
-      reasonCode: input.reasonCode,
-      voidedBy: input.voidedBy,
-      approvedBy: input.approvedBy,
-    }),
+    headers: { 'X-Approver-Authorization': `Bearer ${input.approverToken}` },
+    body: JSON.stringify({ reasonCode: input.reasonCode }),
   });
 }
 
@@ -608,7 +605,7 @@ export async function getEffectivePrice(
   const result = await gatewayJson<EffectivePrice>(
     `/pricing/api/Prices/effective?skuId=${encodeURIComponent(skuId)}`,
   );
-  return { live: result.ok && result.data !== null, data: result.data };
+  return { live: result.ok && result.data !== null, status: result.status, kind: result.kind, data: result.data };
 }
 
 /** GET /catalog/api/skus?search= — product search for the till. */
@@ -630,7 +627,7 @@ export async function listBatches(
   const result = await gatewayJson<Paged<Batch>>(
     `/inventory/api/batches?skuId=${encodeURIComponent(skuId)}&status=ACTIVE&page=1&pageSize=100`,
   );
-  return { live: result.ok && result.data !== null, data: result.data };
+  return { live: result.ok && result.data !== null, status: result.status, kind: result.kind, data: result.data };
 }
 
 /**
@@ -645,5 +642,5 @@ export async function getAtpForSku(
   const result = await gatewayJson<AvailableToPromise>(
     `/inventory/api/stock-balances/atp?skuId=${encodeURIComponent(skuId)}&storeId=${encodeURIComponent(storeId)}`,
   );
-  return { live: result.ok && result.data !== null, data: result.data };
+  return { live: result.ok && result.data !== null, status: result.status, kind: result.kind, data: result.data };
 }

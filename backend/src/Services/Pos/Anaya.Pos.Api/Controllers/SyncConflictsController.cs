@@ -10,7 +10,8 @@ namespace Anaya.Pos.Api.Controllers;
 
 /// <summary>
 /// Sync conflicts: where local and server copies disagree, a person decides.
-/// Reads need pos.read, writes need pos.write. Lifecycle: OPEN → RESOLVED.
+/// Reads need pos.read; create needs pos.sync.write; resolve needs
+/// pos.sync.resolve. Lifecycle: OPEN → RESOLVED.
 /// Server wins for masters; the charged price on a bill never changes.
 /// Creating a conflict emits PosSyncConflictRaised.
 /// </summary>
@@ -45,7 +46,7 @@ public sealed class SyncConflictsController : ApiControllerBase
     }
 
     [HttpPost]
-    [RequirePermission("pos.write")]
+    [RequirePermission("pos.sync.write")]
     public async Task<ActionResult<SyncConflictResponse>> Create(
         [FromBody] CreateSyncConflictRequest request, CancellationToken ct)
     {
@@ -59,11 +60,12 @@ public sealed class SyncConflictsController : ApiControllerBase
     }
 
     [HttpPost("{id:guid}/resolve")]
-    [RequirePermission("pos.write")]
+    [RequirePermission("pos.sync.resolve")]
     public async Task<ActionResult<SyncConflictResponse>> Resolve(Guid id,
         [FromBody] ResolveSyncConflictRequest request, CancellationToken ct)
     {
-        var result = await _sender.Send(new ResolveSyncConflictCommand(id, request), ct);
+        var result = await _sender.Send(
+            new ResolveSyncConflictCommand(id, request, CurrentActor()), ct);
         return ToActionResult(result);
     }
 }

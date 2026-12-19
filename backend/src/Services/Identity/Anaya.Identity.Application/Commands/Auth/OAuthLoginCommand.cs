@@ -138,7 +138,8 @@ public sealed class OAuthLoginCommandHandler : IRequestHandler<OAuthLoginCommand
         var permissions = await _roles.GetPermissionCodesForRolesAsync(
             roles.Select(r => r.Id), ct);
 
-        var accessToken = _tokens.CreateAccessToken(user, roleCodes, permissions);
+        var storeIds = await _users.GetStoreIdsAsync(user.Id, user.TenantId, ct);
+        var accessToken = _tokens.CreateAccessToken(user, roleCodes, permissions, storeIds);
         var refreshToken = _tokens.CreateRefreshToken();
         var refresh = RefreshToken.Create(user.TenantId, user.Id,
             _tokens.HashRefreshToken(refreshToken),

@@ -21,6 +21,7 @@ public interface IPosDbContext
     DbSet<Domain.Void> Voids { get; }
     DbSet<OfflineSyncQueue> OfflineSyncQueue { get; }
     DbSet<SyncConflict> SyncConflicts { get; }
+    DbSet<PosAuditLog> PosAuditLogs { get; }
     DbSet<OutboxEvent> OutboxEvents { get; }
     DbSet<InboxEvent> InboxEvents { get; }
 

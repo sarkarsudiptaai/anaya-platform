@@ -24,6 +24,17 @@ public sealed class DaySession : IAuditable
     /// <summary>References master.tills; no FK across services.</summary>
     public Guid TillId { get; private set; }
     public Guid OpenedBy { get; private set; }
+    /// <summary>Trading date in the store timezone/cut-off (S-E5.1), set by
+    /// the server at open — never client-supplied.</summary>
+    public DateOnly BusinessDate { get; private set; }
+    public Guid? ClosedBy { get; private set; }
+    public string? CloseOverrideReason { get; private set; }
+    public Guid? CloseApprovedBy { get; private set; }
+    /// <summary>Set when this session is a supervised re-open of a closed
+    /// session for the same till + business date (S-E5.1).</summary>
+    public Guid? ReopenOfSessionId { get; private set; }
+    public string? ReopenReason { get; private set; }
+    public Guid? ReopenApprovedBy { get; private set; }
     public DateTimeOffset OpenedAt { get; private set; }
     public decimal OpeningCash { get; private set; }
     public string Status { get; private set; } = Open;
@@ -42,18 +53,20 @@ public sealed class DaySession : IAuditable
     {
     }
 
-    private DaySession(Guid storeId, Guid tillId, Guid openedBy, decimal openingCash)
+    private DaySession(Guid storeId, Guid tillId, Guid openedBy, decimal openingCash,
+        DateOnly businessDate)
     {
         Id = Guid.NewGuid();
         StoreId = storeId;
         TillId = tillId;
         OpenedBy = openedBy;
+        BusinessDate = businessDate;
         OpenedAt = DateTimeOffset.UtcNow;
         OpeningCash = openingCash;
     }
 
     public static Result<DaySession> Create(Guid storeId, Guid tillId, Guid openedBy,
-        decimal openingCash)
+        decimal openingCash, DateOnly? businessDate = null)
     {
         if (storeId == Guid.Empty)
         {
@@ -76,7 +89,8 @@ public sealed class DaySession : IAuditable
                 "OpeningCash cannot be negative."));
         }
 
-        return Result<DaySession>.Success(new DaySession(storeId, tillId, openedBy, openingCash));
+        return Result<DaySession>.Success(new DaySession(storeId, tillId, openedBy, openingCash,
+            businessDate ?? DateOnly.FromDateTime(DateTime.UtcNow)));
     }
 
     /// <summary>
@@ -84,7 +98,15 @@ public sealed class DaySession : IAuditable
     /// the caller (the close handler computes it from the day's sales);
     /// Variance is ClosingCash minus ExpectedCash.
     /// </summary>
-    public Result Close(decimal closingCash, decimal expectedCash)
+    public void MarkReopenOf(Guid closedSessionId, string reason, Guid approvedBy)
+    {
+        ReopenOfSessionId = closedSessionId;
+        ReopenReason = reason.Trim();
+        ReopenApprovedBy = approvedBy;
+    }
+
+    public Result Close(decimal closingCash, decimal expectedCash, Guid? closedBy = null,
+        string? overrideReason = null, Guid? overrideApprovedBy = null)
     {
         if (Status != Open)
         {
@@ -102,6 +124,9 @@ public sealed class DaySession : IAuditable
             return Result.Failure(Errors.Validation("ExpectedCash cannot be negative."));
         }
 
+        ClosedBy = closedBy;
+        CloseOverrideReason = string.IsNullOrWhiteSpace(overrideReason) ? null : overrideReason.Trim();
+        CloseApprovedBy = overrideApprovedBy;
         ClosingCash = closingCash;
         ExpectedCash = expectedCash;
         Variance = closingCash - expectedCash;

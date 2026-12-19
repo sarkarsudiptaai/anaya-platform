@@ -13,7 +13,8 @@ namespace Anaya.Pos.Application.Commands.Sales;
 /// idempotency key returns the original sale instead of creating a second
 /// one. No outbox event: a DRAFT sale is internal until it completes.
 /// </summary>
-public sealed record CreateSaleCommand(CreateSaleRequest Request) : ICommand<SaleResponse>;
+public sealed record CreateSaleCommand(CreateSaleRequest Request, PosActor? Actor = null)
+    : ICommand<SaleResponse>;
 
 public sealed class CreateSaleCommandValidator : AbstractValidator<CreateSaleCommand>
 {
@@ -45,6 +46,12 @@ public sealed class CreateSaleCommandHandler
 
     public async Task<Result<SaleResponse>> Handle(CreateSaleCommand cmd, CancellationToken ct)
     {
+        var actorResult = PosActor.Require(cmd.Actor);
+        if (actorResult.IsFailure)
+        {
+            return Result<SaleResponse>.Failure(actorResult.Error!);
+        }
+
         var request = cmd.Request;
 
         var session = await _sessions.GetByIdAsync(request.DaySessionId, ct);
@@ -57,6 +64,21 @@ public sealed class CreateSaleCommandHandler
         {
             return Result<SaleResponse>.Failure(Errors.Validation(
                 $"A sale belongs to an OPEN day session (current status: {session.Status})."));
+        }
+
+        // Store/till consistency + user store scope (S-E2.11): a sale cannot
+        // claim a different store/till than its session, and the cashier
+        // must be assigned to that store.
+        if (request.StoreId != session.StoreId || request.TillId != session.TillId)
+        {
+            return Result<SaleResponse>.Failure(Errors.Validation(
+                "Sale store/till must match the day session's store/till."));
+        }
+
+        var scope = actorResult.Value!.RequireStore(session.StoreId);
+        if (scope.IsFailure)
+        {
+            return Result<SaleResponse>.Failure(scope.Error!);
         }
 
         if (await _sales.ExistsAsync(s => s.InvoiceNumber == request.InvoiceNumber, ct))

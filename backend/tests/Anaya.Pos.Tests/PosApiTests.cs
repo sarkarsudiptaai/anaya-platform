@@ -154,7 +154,6 @@ public sealed class PosApiTests : IClassFixture<TestFixture>, IDisposable
         {
             storeId = Guid.NewGuid(),
             tillId = Guid.NewGuid(),
-            openedBy = TestUserId,
             openingCash = 5000m,
         });
 
@@ -172,7 +171,6 @@ public sealed class PosApiTests : IClassFixture<TestFixture>, IDisposable
         {
             storeId = Guid.NewGuid(),
             tillId = Guid.NewGuid(),
-            openedBy = TestUserId,
             openingCash = -1m,
         });
 
@@ -228,7 +226,6 @@ public sealed class PosApiTests : IClassFixture<TestFixture>, IDisposable
             {
                 storeId,
                 tillId,
-                openedBy = TestUserId,
                 openingCash = 5000m,
             });
             sessionResponse.StatusCode.Should().Be(HttpStatusCode.Created);
@@ -241,7 +238,6 @@ public sealed class PosApiTests : IClassFixture<TestFixture>, IDisposable
             {
                 storeId,
                 tillId,
-                openedBy = TestUserId,
                 openingCash = 5000m,
             });
             secondOpen.StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -418,7 +414,6 @@ public sealed class PosApiTests : IClassFixture<TestFixture>, IDisposable
             {
                 storeId,
                 tillId,
-                openedBy = TestUserId,
                 openingCash = 5000m,
             });
             var session = await sessionResponse.Content.ReadFromJsonAsync<JsonElement>();
@@ -489,7 +484,6 @@ public sealed class PosApiTests : IClassFixture<TestFixture>, IDisposable
             {
                 storeId,
                 tillId,
-                openedBy = TestUserId,
                 openingCash = 5000m,
             });
             var session = await sessionResponse.Content.ReadFromJsonAsync<JsonElement>();
@@ -527,21 +521,37 @@ public sealed class PosApiTests : IClassFixture<TestFixture>, IDisposable
             var completed = await client.PostAsync($"/api/sales/{saleId}/complete", null);
             completed.StatusCode.Should().Be(HttpStatusCode.OK);
 
-            // Self-approval is rejected by the validator: 400.
-            var selfApproved = await client.PostAsJsonAsync($"/api/sales/{saleId}/void", new
-            {
-                reasonCode = "CUSTOMER_LEFT",
-                voidedBy = TestUserId,
-                approvedBy = TestUserId,
-            });
-            selfApproved.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-
-            var voided = await client.PostAsJsonAsync($"/api/sales/{saleId}/void", new
+            // Forged approver GUID in the body is ignored (field no longer
+            // exists): without an approver token the void is refused 401.
+            var forged = await client.PostAsJsonAsync($"/api/sales/{saleId}/void", new
             {
                 reasonCode = "CUSTOMER_LEFT",
                 voidedBy = TestUserId,
                 approvedBy,
             });
+            forged.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+            // Self-approval with own token: 400.
+            using var selfRequest = new HttpRequestMessage(HttpMethod.Post,
+                $"/api/sales/{saleId}/void")
+            {
+                Content = JsonContent.Create(new { reasonCode = "CUSTOMER_LEFT" }),
+            };
+            selfRequest.Headers.Add("X-Approver-Authorization",
+                "Bearer " + CreateAccessToken("pos.void.approve", "pos.store.unrestricted"));
+            var selfApproved = await client.SendAsync(selfRequest);
+            selfApproved.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+            // Manager step-up: approver's own token.
+            using var voidRequest = new HttpRequestMessage(HttpMethod.Post,
+                $"/api/sales/{saleId}/void")
+            {
+                Content = JsonContent.Create(new { reasonCode = "CUSTOMER_LEFT" }),
+            };
+            voidRequest.Headers.Add("X-Approver-Authorization",
+                "Bearer " + CreateAccessTokenFor(approvedBy,
+                    "pos.void.approve", "pos.store.unrestricted"));
+            var voided = await client.SendAsync(voidRequest);
             voided.StatusCode.Should().Be(HttpStatusCode.OK);
             var voidedBody = await voided.Content.ReadFromJsonAsync<JsonElement>();
             voidedBody.GetProperty("status").GetString().Should().Be("VOIDED");
@@ -554,12 +564,15 @@ public sealed class PosApiTests : IClassFixture<TestFixture>, IDisposable
             voidsBody.GetProperty("items")[0].GetProperty("approvedBy").GetGuid().Should().Be(approvedBy);
 
             // Voiding a VOIDED sale: 400.
-            var voidAgain = await client.PostAsJsonAsync($"/api/sales/{saleId}/void", new
+            using var voidAgainRequest = new HttpRequestMessage(HttpMethod.Post,
+                $"/api/sales/{saleId}/void")
             {
-                reasonCode = "CUSTOMER_LEFT",
-                voidedBy = TestUserId,
-                approvedBy,
-            });
+                Content = JsonContent.Create(new { reasonCode = "CUSTOMER_LEFT" }),
+            };
+            voidAgainRequest.Headers.Add("X-Approver-Authorization",
+                "Bearer " + CreateAccessTokenFor(approvedBy,
+                    "pos.void.approve", "pos.store.unrestricted"));
+            var voidAgain = await client.SendAsync(voidAgainRequest);
             voidAgain.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         }
         finally
@@ -622,7 +635,6 @@ public sealed class PosApiTests : IClassFixture<TestFixture>, IDisposable
 
             var resolved = await client.PostAsJsonAsync($"/api/sync-conflicts/{conflictId}/resolve", new
             {
-                resolvedBy = TestUserId,
                 resolution = "SERVER_WINS",
             });
             resolved.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -663,7 +675,9 @@ public sealed class PosApiTests : IClassFixture<TestFixture>, IDisposable
         var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization =
             new AuthenticationHeaderValue(
-                "Bearer", CreateAccessToken("pos.read", "pos.write"));
+                "Bearer", CreateAccessToken("pos.read", "pos.sell", "pos.day.open", "pos.day.close",
+                "pos.void", "pos.sync.write", "pos.sync.resolve", "pos.audit.read",
+                "pos.store.unrestricted"));
         return client;
     }
 
@@ -675,11 +689,14 @@ public sealed class PosApiTests : IClassFixture<TestFixture>, IDisposable
     /// test-only, mirroring the token Identity issues. The sub claim is
     /// the fixed TestUserId so attribution is deterministic.
     /// </summary>
-    private string CreateAccessToken(params string[] permissions)
+    private string CreateAccessToken(params string[] permissions) =>
+        CreateAccessTokenFor(TestUserId, permissions);
+
+    private string CreateAccessTokenFor(Guid userId, params string[] permissions)
     {
         var claims = new List<Claim>
         {
-            new(JwtRegisteredClaimNames.Sub, TestUserId.ToString()),
+            new(JwtRegisteredClaimNames.Sub, userId.ToString()),
             new("tenant_id", _fixture.TenantId.ToString()),
             new(JwtRegisteredClaimNames.Email, "test@anaya.local"),
         };
@@ -721,6 +738,7 @@ public sealed class PosApiTests : IClassFixture<TestFixture>, IDisposable
                 "day_sessions",
                 "offline_sync_queue",
                 "sync_conflicts",
+                "pos_audit_log",
                 "outbox_events",
                 "inbox_events",
             };

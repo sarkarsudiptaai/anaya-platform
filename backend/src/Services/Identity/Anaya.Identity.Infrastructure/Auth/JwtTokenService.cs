@@ -63,16 +63,22 @@ public sealed class JwtTokenService : IJwtTokenService
         return key;
     }
 
-    public string CreateAccessToken(User user, IReadOnlyList<string> roles, IReadOnlyList<string> permissions)
+    public string CreateAccessToken(User user, IReadOnlyList<string> roles, IReadOnlyList<string> permissions,
+        IReadOnlyList<Guid>? storeIds = null)
     {
         var claims = new List<Claim>
         {
             new(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
             new("tenant_id", user.TenantId.ToString()),
             new(JwtRegisteredClaimNames.Email, user.Email ?? ""),
+            new("name", user.FullName ?? ""),
         };
         claims.AddRange(roles.Select(r => new Claim("role", r)));
         claims.AddRange(permissions.Select(p => new Claim("perm", p)));
+        if (storeIds is not null)
+        {
+            claims.AddRange(storeIds.Select(id => new Claim("store_id", id.ToString())));
+        }
 
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_signingKey));
         var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);

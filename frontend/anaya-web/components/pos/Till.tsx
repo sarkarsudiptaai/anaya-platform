@@ -1301,19 +1301,19 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
               ))}
             </select>
             <label htmlFor="void-approver" className="mb-1 mt-3 block text-sm font-medium text-slate-300">
-              {mode === 'demo' ? 'Approver’s name' : 'Approver’s user ID'}
+              {mode === 'demo' ? 'Approver’s name' : 'Manager approval token'}
             </label>
             <input
               id="void-approver"
-              type="text"
+              type={mode === 'demo' ? 'text' : 'password'}
               value={voidApprover}
               onChange={(e) => setVoidApprover(e.target.value)}
-              placeholder={mode === 'demo' ? 'e.g. Store Manager' : 'Paste the approver’s user ID'}
+              placeholder={mode === 'demo' ? 'e.g. Store Manager' : 'Manager pastes their sign-in token'}
               className={inputClass}
               autoComplete="off"
             />
             <p className="mt-1 text-xs text-slate-500">
-              You are {shortId(currentUser)}. The approver must be someone else.
+              You are {shortId(currentUser)}. A different manager must approve with their own sign-in.
             </p>
             {error ? (
               <p role="alert" className="mt-3 rounded-lg border border-red-900 bg-red-950/60 px-3 py-2 text-sm text-red-200">

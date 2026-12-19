@@ -9,8 +9,9 @@ using Microsoft.AspNetCore.Mvc;
 namespace Anaya.Pos.Api.Controllers;
 
 /// <summary>
-/// Day sessions: one open/close cycle per till per day. Reads need pos.read,
-/// writes need pos.write. Lifecycle: OPEN → CLOSED. Opening emits
+/// Day sessions: one open/close cycle per till per day. Reads need pos.read; open needs pos.day.open, close needs pos.day.close
+/// (cashier seed has open, not close — S-E2.2). Actor from JWT; a manager
+/// approver token (X-Approver-Authorization) covers re-open/force-close. Lifecycle: OPEN → CLOSED. Opening emits
 /// PosDaySessionOpened, closing emits PosDaySessionClosed (with counted vs
 /// expected cash and the variance).
 /// </summary>
@@ -18,10 +19,12 @@ namespace Anaya.Pos.Api.Controllers;
 public sealed class DaySessionsController : ApiControllerBase
 {
     private readonly ISender _sender;
+    private readonly ApproverTokenValidator _approver;
 
-    public DaySessionsController(ISender sender)
+    public DaySessionsController(ISender sender, ApproverTokenValidator approver)
     {
         _sender = sender;
+        _approver = approver;
     }
 
     [HttpGet]
@@ -45,11 +48,18 @@ public sealed class DaySessionsController : ApiControllerBase
     }
 
     [HttpPost]
-    [RequirePermission("pos.write")]
+    [RequirePermission("pos.day.open")]
     public async Task<ActionResult<DaySessionResponse>> Open(
         [FromBody] OpenDaySessionRequest request, CancellationToken ct)
     {
-        var result = await _sender.Send(new OpenDaySessionCommand(request), ct);
+        var approver = Approver(_approver);
+        if (approver.IsFailure)
+        {
+            return ToErrorResult(approver.Error!);
+        }
+
+        var result = await _sender.Send(
+            new OpenDaySessionCommand(request, CurrentActor(), approver.Value), ct);
         if (result.IsFailure)
         {
             return ToActionResult(result);
@@ -59,11 +69,18 @@ public sealed class DaySessionsController : ApiControllerBase
     }
 
     [HttpPost("{id:guid}/close")]
-    [RequirePermission("pos.write")]
+    [RequirePermission("pos.day.close")]
     public async Task<ActionResult<DaySessionResponse>> Close(Guid id,
         [FromBody] CloseDaySessionRequest request, CancellationToken ct)
     {
-        var result = await _sender.Send(new CloseDaySessionCommand(id, request), ct);
+        var approver = Approver(_approver);
+        if (approver.IsFailure)
+        {
+            return ToErrorResult(approver.Error!);
+        }
+
+        var result = await _sender.Send(
+            new CloseDaySessionCommand(id, request, CurrentActor(), approver.Value), ct);
         return ToActionResult(result);
     }
 }

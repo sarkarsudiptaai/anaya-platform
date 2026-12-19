@@ -22,13 +22,18 @@ namespace Anaya.Pos.Tests;
 /// real <c>EfInboxStore</c> records an event id exactly once — the second
 /// recording returns false.
 ///
-/// The schema is sql/08_pos.sql (9 tables, schema "pos"), run by Babi —
+/// The schema is sql/08_pos.sql (10 tables incl. pos_audit_log, schema "pos"), run by Babi —
 /// never by EF migrations. These tests assume it is already applied to the
 /// database POS_TEST_CONNECTION points at.
 /// </summary>
 public sealed class PosDbTests : IClassFixture<TestFixture>
 {
     private readonly TestFixture _fixture;
+
+    private static PosActor Actor(Guid userId) => PosActor.Unrestricted(userId,
+        "pos.sell", "pos.day.open", "pos.day.close", "pos.void");
+    private static PosActor Approver(Guid userId) =>
+        PosActor.Unrestricted(userId, "pos.void.approve");
 
     public PosDbTests(TestFixture fixture)
     {
@@ -49,7 +54,7 @@ public sealed class PosDbTests : IClassFixture<TestFixture>
 
             var result = await handler.Handle(
                 new OpenDaySessionCommand(new OpenDaySessionRequest(
-                    Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 5000m)),
+                    Guid.NewGuid(), Guid.NewGuid(), 5000m), Actor(Guid.NewGuid())),
                 CancellationToken.None);
             result.IsSuccess.Should().BeTrue();
             sessionId = result.Value!.Id;
@@ -100,7 +105,7 @@ public sealed class PosDbTests : IClassFixture<TestFixture>
 
             var session = await new OpenDaySessionCommandHandler(sessions, db, outbox, tenant)
                 .Handle(new OpenDaySessionCommand(new OpenDaySessionRequest(
-                    storeId, tillId, openedBy, 5000m)), CancellationToken.None);
+                    storeId, tillId, 5000m), Actor(openedBy)), CancellationToken.None);
             session.IsSuccess.Should().BeTrue();
             sessionId = session.Value!.Id;
 
@@ -108,7 +113,7 @@ public sealed class PosDbTests : IClassFixture<TestFixture>
             var sale1 = await new CreateSaleCommandHandler(sales, sessions, db)
                 .Handle(new CreateSaleCommand(new CreateSaleRequest(
                     "INV-" + invoiceSuffix + "-1", storeId, tillId, sessionId, null, false,
-                    "key-" + invoiceSuffix + "-1")), CancellationToken.None);
+                    "key-" + invoiceSuffix + "-1"), Actor(openedBy)), CancellationToken.None);
             sale1.IsSuccess.Should().BeTrue();
             sale1Id = sale1.Value!.Id;
 
@@ -124,7 +129,7 @@ public sealed class PosDbTests : IClassFixture<TestFixture>
             payment1.IsSuccess.Should().BeTrue();
 
             var completed1 = await new CompleteSaleCommandHandler(sales, lines, payments, db, outbox, tenant)
-                .Handle(new CompleteSaleCommand(sale1Id), CancellationToken.None);
+                .Handle(new CompleteSaleCommand(sale1Id, Actor(openedBy)), CancellationToken.None);
             completed1.IsSuccess.Should().BeTrue();
             completed1.Value!.GrandTotal.Should().Be(330m);
 
@@ -132,7 +137,7 @@ public sealed class PosDbTests : IClassFixture<TestFixture>
             var sale2 = await new CreateSaleCommandHandler(sales, sessions, db)
                 .Handle(new CreateSaleCommand(new CreateSaleRequest(
                     "INV-" + invoiceSuffix + "-2", storeId, tillId, sessionId, null, false,
-                    "key-" + invoiceSuffix + "-2")), CancellationToken.None);
+                    "key-" + invoiceSuffix + "-2"), Actor(openedBy)), CancellationToken.None);
             sale2.IsSuccess.Should().BeTrue();
             sale2Id = sale2.Value!.Id;
 
@@ -144,12 +149,13 @@ public sealed class PosDbTests : IClassFixture<TestFixture>
                 .Handle(new AddSalePaymentCommand(sale2Id,
                     new AddSalePaymentRequest("UPI", 100m, null, null)), CancellationToken.None);
             var completed2 = await new CompleteSaleCommandHandler(sales, lines, payments, db, outbox, tenant)
-                .Handle(new CompleteSaleCommand(sale2Id), CancellationToken.None);
+                .Handle(new CompleteSaleCommand(sale2Id, Actor(openedBy)), CancellationToken.None);
             completed2.IsSuccess.Should().BeTrue();
 
             // Close: expected 5000 + 330 (capped) = 5330.
             var closed = await new CloseDaySessionCommandHandler(sessions, sales, payments, db, outbox, tenant)
-                .Handle(new CloseDaySessionCommand(sessionId, new CloseDaySessionRequest(5330m)),
+                .Handle(new CloseDaySessionCommand(sessionId, new CloseDaySessionRequest(5330m),
+                    Actor(openedBy)),
                     CancellationToken.None);
             closed.IsSuccess.Should().BeTrue();
             closed.Value!.ExpectedCash.Should().Be(5330m);
@@ -202,13 +208,13 @@ public sealed class PosDbTests : IClassFixture<TestFixture>
 
             var session = await new OpenDaySessionCommandHandler(sessions, db, outbox, tenant)
                 .Handle(new OpenDaySessionCommand(new OpenDaySessionRequest(
-                    storeId, tillId, Guid.NewGuid(), 5000m)), CancellationToken.None);
+                    storeId, tillId, 5000m), Actor(voidedBy)), CancellationToken.None);
             session.IsSuccess.Should().BeTrue();
 
             var sale = await new CreateSaleCommandHandler(sales, sessions, db)
                 .Handle(new CreateSaleCommand(new CreateSaleRequest(
                     invoice, storeId, tillId, session.Value!.Id, null, false,
-                    "key-" + invoice)), CancellationToken.None);
+                    "key-" + invoice), Actor(voidedBy)), CancellationToken.None);
             sale.IsSuccess.Should().BeTrue();
             saleId = sale.Value!.Id;
 
@@ -220,12 +226,13 @@ public sealed class PosDbTests : IClassFixture<TestFixture>
                 .Handle(new AddSalePaymentCommand(saleId,
                     new AddSalePaymentRequest("CASH", 100m, null, null)), CancellationToken.None);
             var completed = await new CompleteSaleCommandHandler(sales, lines, payments, db, outbox, tenant)
-                .Handle(new CompleteSaleCommand(saleId), CancellationToken.None);
+                .Handle(new CompleteSaleCommand(saleId, Actor(voidedBy)), CancellationToken.None);
             completed.IsSuccess.Should().BeTrue();
 
             var voided = await new VoidSaleCommandHandler(sales, lines, voids, db, outbox, tenant)
                 .Handle(new VoidSaleCommand(saleId,
-                    new VoidSaleRequest("CUSTOMER_LEFT", voidedBy, approvedBy)), CancellationToken.None);
+                    new VoidSaleRequest("CUSTOMER_LEFT"), Actor(voidedBy), Approver(approvedBy)),
+                    CancellationToken.None);
             voided.IsSuccess.Should().BeTrue();
         }
 

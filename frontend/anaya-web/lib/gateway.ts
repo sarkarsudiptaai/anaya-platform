@@ -7,6 +7,7 @@ import 'server-only';
 import { cookies } from 'next/headers';
 
 import { config } from './config';
+import { classifyStatus, type GatewayKind } from './session';
 
 export const ACCESS_TOKEN_COOKIE = 'anaya_access_token';
 export const REFRESH_TOKEN_COOKIE = 'anaya_refresh_token';
@@ -41,6 +42,9 @@ export async function gatewayFetch(
 export type GatewayResult<T> = {
   ok: boolean;
   status: number;
+  /** live / unreachable / unauthenticated / forbidden / not-found / error.
+   * Demo fallback is allowed only for unreachable (S-E11.1). */
+  kind: GatewayKind;
   data: T | null;
 };
 
@@ -53,9 +57,9 @@ export async function gatewayJson<T>(
   try {
     res = await gatewayFetch(path, init);
   } catch {
-    return { ok: false, status: 0, data: null };
+    return { ok: false, status: 0, kind: 'unreachable', data: null };
   }
-  if (!res.ok) return { ok: false, status: res.status, data: null };
+  if (!res.ok) return { ok: false, status: res.status, kind: classifyStatus(res.status), data: null };
   const data = (await res.json()) as T;
-  return { ok: true, status: res.status, data };
+  return { ok: true, status: res.status, kind: 'live', data };
 }

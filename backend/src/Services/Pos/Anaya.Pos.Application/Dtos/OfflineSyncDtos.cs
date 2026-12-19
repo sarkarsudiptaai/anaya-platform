@@ -22,7 +22,8 @@ public sealed record OfflineSyncQueueResponse(Guid Id, string DocumentType, Guid
 public sealed record CreateSyncConflictRequest(string DocumentType, Guid DocumentId,
     string? LocalPayload, string? ServerPayload);
 
-public sealed record ResolveSyncConflictRequest(Guid ResolvedBy, string Resolution);
+/// <summary>ResolvedBy is the JWT actor, never body-supplied (S-E2.1).</summary>
+public sealed record ResolveSyncConflictRequest(string Resolution);
 
 public sealed record SyncConflictResponse(Guid Id, string DocumentType, Guid DocumentId,
     string? LocalPayload, string? ServerPayload, string Status, Guid? ResolvedBy,

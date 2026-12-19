@@ -10,7 +10,7 @@ namespace Anaya.Pos.Api.Controllers;
 
 /// <summary>
 /// Offline sync queue: documents created offline wait here until the store is
-/// back online (R3 OFF-01–OFF-10). Reads need pos.read, writes need pos.write.
+/// back online (R3 OFF-01–OFF-10). Reads need pos.read, writes need pos.sync.write.
 /// Lifecycle: QUEUED → SYNCED, FAILED (retryable), CONFLICT (a person decides;
 /// server wins for masters, the charged price on a bill never changes).
 /// Marking a document synced emits PosOfflineSyncCompleted; marking a conflict
@@ -47,7 +47,7 @@ public sealed class OfflineSyncController : ApiControllerBase
     }
 
     [HttpPost]
-    [RequirePermission("pos.write")]
+    [RequirePermission("pos.sync.write")]
     public async Task<ActionResult<OfflineSyncQueueResponse>> Enqueue(
         [FromBody] EnqueueOfflineDocumentRequest request, CancellationToken ct)
     {
@@ -61,7 +61,7 @@ public sealed class OfflineSyncController : ApiControllerBase
     }
 
     [HttpPost("{id:guid}/mark-synced")]
-    [RequirePermission("pos.write")]
+    [RequirePermission("pos.sync.write")]
     public async Task<ActionResult<OfflineSyncQueueResponse>> MarkSynced(Guid id, CancellationToken ct)
     {
         var result = await _sender.Send(new MarkOfflineSyncSyncedCommand(id), ct);
@@ -69,7 +69,7 @@ public sealed class OfflineSyncController : ApiControllerBase
     }
 
     [HttpPost("{id:guid}/mark-failed")]
-    [RequirePermission("pos.write")]
+    [RequirePermission("pos.sync.write")]
     public async Task<ActionResult<OfflineSyncQueueResponse>> MarkFailed(Guid id,
         [FromBody] MarkOfflineSyncFailedRequest request, CancellationToken ct)
     {
@@ -78,7 +78,7 @@ public sealed class OfflineSyncController : ApiControllerBase
     }
 
     [HttpPost("{id:guid}/mark-conflict")]
-    [RequirePermission("pos.write")]
+    [RequirePermission("pos.sync.write")]
     public async Task<ActionResult<OfflineSyncQueueResponse>> MarkConflict(Guid id,
         [FromBody] MarkOfflineSyncConflictRequest request, CancellationToken ct)
     {
@@ -87,7 +87,7 @@ public sealed class OfflineSyncController : ApiControllerBase
     }
 
     [HttpPost("{id:guid}/retry")]
-    [RequirePermission("pos.write")]
+    [RequirePermission("pos.sync.write")]
     public async Task<ActionResult<OfflineSyncQueueResponse>> Retry(Guid id, CancellationToken ct)
     {
         var result = await _sender.Send(new RetryOfflineSyncCommand(id), ct);

@@ -23,4 +23,10 @@ public interface IUserRepository : IRepository<User>
 
     /// <summary>Loads a user with the roles assigned to them (tenant-filtered).</summary>
     Task<UserWithRoles?> GetWithRolesAsync(Guid userId, CancellationToken ct = default);
+
+    /// <summary>Store ids assigned to the user (UserStore), bypassing the
+    /// tenant filter for the anonymous login/refresh paths; the tenant id is
+    /// matched explicitly. Minted into store_id JWT claims (Slice 3).</summary>
+    Task<IReadOnlyList<Guid>> GetStoreIdsAsync(Guid userId, Guid tenantId,
+        CancellationToken ct = default);
 }

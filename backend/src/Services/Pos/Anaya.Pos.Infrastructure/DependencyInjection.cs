@@ -47,7 +47,11 @@ public static class DependencyInjection
         services.AddScoped<IVoidRepository, VoidRepository>();
         services.AddScoped<IOfflineSyncQueueRepository, OfflineSyncQueueRepository>();
         services.AddScoped<ISyncConflictRepository, SyncConflictRepository>();
+        services.AddScoped<IPosAuditLogRepository, PosAuditLogRepository>();
         services.AddScoped<IInboxStore, EfInboxStore>();
+        services.AddSingleton(new BusinessDayOptions(
+            config["Pos:BusinessTimeZone"] ?? "Asia/Kolkata",
+            config["Pos:BusinessDayCutoff"] ?? "00:00"));
         services.AddScoped<IOutboxWriter, OutboxWriter>();
         return services;
     }

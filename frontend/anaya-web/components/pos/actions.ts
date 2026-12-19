@@ -22,7 +22,6 @@ import {
   getCurrentUserId,
   getEffectivePrice,
   getSku,
-  isGuid,
   listBatches,
   listSyncConflicts,
   markOfflineSyncSynced,
@@ -137,11 +136,7 @@ export async function openDay(
     revalidatePath('/app/pos/sell');
     return { ok: true };
   }
-  const userId = await getCurrentUserId();
-  if (!userId) {
-    return { ok: false, error: 'Your sign-in has expired — log in again.' };
-  }
-  const result = await openDaySession(openingCash, userId, storeId, tillId);
+  const result = await openDaySession(openingCash, storeId, tillId);
   if (!result.ok) return { ok: false, error: result.error };
   revalidatePath('/app/pos/sell');
   return { ok: true };
@@ -599,19 +594,12 @@ export async function voidSaleAction(
     }
     return { ok: true, state, todaySales: getDemoTodaySales() };
   }
-  const voidedBy = await getCurrentUserId();
-  if (!voidedBy) {
-    return { ok: false, error: 'Your sign-in has expired — log in again.' };
+  if (!approvedBy.trim()) {
+    return { ok: false, error: 'The manager must approve with their sign-in token.' };
   }
-  if (!isGuid(approvedBy.trim())) {
-    return { ok: false, error: 'The approver must be a user ID.' };
-  }
-  const problem = validateVoidApproval(voidedBy, approvedBy.trim());
-  if (problem) return { ok: false, error: problem };
   const voided = await voidSale(saleId, {
     reasonCode: reasonCode.trim(),
-    voidedBy,
-    approvedBy: approvedBy.trim(),
+    approverToken: approvedBy.trim(),
   });
   if (!voided.ok) {
     return { ok: false, error: voided.error ?? 'Could not void the sale.' };
@@ -803,7 +791,7 @@ export async function resolveSyncConflictAction(
   if (!userId) {
     return { ok: false, error: 'Your sign-in has expired — log in again.' };
   }
-  const resolved = await resolveSyncConflict(conflictId, userId, 'SERVER_WINS');
+  const resolved = await resolveSyncConflict(conflictId, 'SERVER_WINS');
   if (!resolved.ok) {
     return { ok: false, error: resolved.error ?? 'Could not resolve the conflict.' };
   }

@@ -81,6 +81,7 @@ export default function CloseDay({
     sessionId: string,
     closingCash: number,
     expectedCash: number,
+    override?: { forceCloseReason: string; approverToken: string },
   ) => Promise<CloseResult>;
 }) {
   const { session, expectedCash } = summary;
@@ -91,6 +92,8 @@ export default function CloseDay({
     filed: false,
   });
   const [closing, setClosing] = useState(false);
+  const [forceReason, setForceReason] = useState('');
+  const [approverToken, setApproverToken] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [closed, setClosed] = useState<DaySession | null>(null);
 
@@ -106,7 +109,10 @@ export default function CloseDay({
     if (!canClose || variance === null) return;
     setClosing(true);
     setError(null);
-    const result = await closeDay(mode, session.id, parsed, expectedCash);
+    const result = await closeDay(mode, session.id, parsed, expectedCash,
+      forceReason.trim() && approverToken.trim()
+        ? { forceCloseReason: forceReason.trim(), approverToken: approverToken.trim() }
+        : undefined);
     setClosing(false);
     if (result.ok && result.session !== null) {
       setClosed(result.session);
@@ -340,6 +346,36 @@ export default function CloseDay({
           <p role="alert" className="text-sm font-semibold text-danger-soft">
             {error}
           </p>
+        ) : null}
+        {mode === 'live' ? (
+          <details className="mt-3">
+            <summary className="cursor-pointer text-sm font-semibold">
+              Manager force-close (drafts or unsynced bills block closing)
+            </summary>
+            <label htmlFor="force-reason" className="mt-2 block text-sm font-semibold">
+              Reason
+            </label>
+            <input
+              id="force-reason"
+              type="text"
+              value={forceReason}
+              onChange={(e) => setForceReason(e.target.value)}
+              className="mt-1 w-full max-w-[420px] rounded-md border border-panel-border bg-panel px-3 py-2 text-[15px]"
+              autoComplete="off"
+            />
+            <label htmlFor="force-approver" className="mt-2 block text-sm font-semibold">
+              Manager approval token
+            </label>
+            <input
+              id="force-approver"
+              type="password"
+              value={approverToken}
+              onChange={(e) => setApproverToken(e.target.value)}
+              placeholder="Manager pastes their sign-in token"
+              className="mt-1 w-full max-w-[420px] rounded-md border border-panel-border bg-panel px-3 py-2 text-[15px]"
+              autoComplete="off"
+            />
+          </details>
         ) : null}
         <button
           type="button"

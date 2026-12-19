@@ -28,6 +28,12 @@ builder.Services.AddScoped<HttpContextTenantProvider>();
 builder.Services.AddScoped<ITenantProvider>(sp => sp.GetRequiredService<HttpContextTenantProvider>());
 builder.Services.AddScoped<IOverrideableTenantProvider>(sp => sp.GetRequiredService<HttpContextTenantProvider>());
 
+// Actor from JWT claims (Slice 3): stamps CreatedBy/UpdatedBy and feeds the
+// command actor; approver step-up tokens validate against the same JWT config.
+builder.Services.AddScoped<HttpContextActorProvider>();
+builder.Services.AddScoped<IActorProvider>(sp => sp.GetRequiredService<HttpContextActorProvider>());
+builder.Services.AddSingleton<ApproverTokenValidator>();
+
 // Cache: Redis when a connection string is configured, in-memory otherwise.
 var redisConnection = builder.Configuration["Redis:ConnectionString"];
 if (!string.IsNullOrWhiteSpace(redisConnection))

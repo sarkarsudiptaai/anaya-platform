@@ -100,7 +100,8 @@ public sealed class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCom
         var permissions = await _roles.GetPermissionCodesForRolesAsync(
             roles.Select(r => r.Id), ct);
 
-        var accessToken = _tokens.CreateAccessToken(user, roleCodes, permissions);
+        var storeIds = await _users.GetStoreIdsAsync(user.Id, user.TenantId, ct);
+        var accessToken = _tokens.CreateAccessToken(user, roleCodes, permissions, storeIds);
         return Result<AuthResponse>.Success(new AuthResponse(
             accessToken, newRefreshToken, _tokens.AccessTokenLifetimeSeconds,
             user.Id, user.TenantId, roleCodes, permissions));

@@ -51,4 +51,13 @@ public sealed class UserRepository : EfRepository<User>, IUserRepository
             : await Db.Roles.Where(r => roleIds.Contains(r.Id)).ToListAsync(ct);
         return new UserWithRoles(user, roles);
     }
+
+    public async Task<IReadOnlyList<Guid>> GetStoreIdsAsync(Guid userId, Guid tenantId,
+        CancellationToken ct = default)
+    {
+        return await Db.UserStores.IgnoreQueryFilters()
+            .Where(us => us.UserId == userId && us.TenantId == tenantId)
+            .Select(us => us.StoreId)
+            .ToListAsync(ct);
+    }
 }

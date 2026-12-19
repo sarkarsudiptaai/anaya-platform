@@ -17,7 +17,8 @@ namespace Anaya.Pos.Application.Commands.Sales;
 /// as ProcurementGoodsReceived). A completed sale's charged prices stand even
 /// if master prices change later.
 /// </summary>
-public sealed record CompleteSaleCommand(Guid SaleId) : ICommand<SaleResponse>;
+public sealed record CompleteSaleCommand(Guid SaleId, PosActor? Actor = null)
+    : ICommand<SaleResponse>;
 
 public sealed class CompleteSaleCommandValidator : AbstractValidator<CompleteSaleCommand>
 {
@@ -36,10 +37,11 @@ public sealed class CompleteSaleCommandHandler
     private readonly IUnitOfWork _uow;
     private readonly IOutboxWriter _outbox;
     private readonly ITenantProvider _tenant;
+    private readonly IDaySessionRepository? _sessions;
 
     public CompleteSaleCommandHandler(ISaleRepository sales, ISaleLineRepository lines,
         ISalePaymentRepository payments, IUnitOfWork uow, IOutboxWriter outbox,
-        ITenantProvider tenant)
+        ITenantProvider tenant, IDaySessionRepository? sessions = null)
     {
         _sales = sales;
         _lines = lines;
@@ -47,10 +49,17 @@ public sealed class CompleteSaleCommandHandler
         _uow = uow;
         _outbox = outbox;
         _tenant = tenant;
+        _sessions = sessions;
     }
 
     public async Task<Result<SaleResponse>> Handle(CompleteSaleCommand cmd, CancellationToken ct)
     {
+        var actorResult = PosActor.Require(cmd.Actor);
+        if (actorResult.IsFailure)
+        {
+            return Result<SaleResponse>.Failure(actorResult.Error!);
+        }
+
         var sale = await _sales.GetByIdAsync(cmd.SaleId, ct);
         if (sale is null)
         {
@@ -63,6 +72,24 @@ public sealed class CompleteSaleCommandHandler
                 $"Only a DRAFT sale can be completed (current status: {sale.Status})."));
         }
 
+        var scope = actorResult.Value!.RequireStore(sale.StoreId);
+        if (scope.IsFailure)
+        {
+            return Result<SaleResponse>.Failure(scope.Error!);
+        }
+
+        // Completion only in an OPEN session (S-E5.2): a draft left over a
+        // close cannot complete into a closed day.
+        if (_sessions is not null && sale.DaySessionId.HasValue)
+        {
+            var session = await _sessions.GetByIdAsync(sale.DaySessionId.Value, ct);
+            if (session is null || session.Status != Domain.DaySession.Open)
+            {
+                return Result<SaleResponse>.Failure(Errors.Validation(
+                    "This sale's day session is not OPEN — it cannot be completed. Start a new sale in the open day."));
+            }
+        }
+
         var lines = await ListLinesAsync(cmd.SaleId, ct);
         if (lines.Count == 0)
         {
@@ -70,11 +97,8 @@ public sealed class CompleteSaleCommandHandler
                 "A sale cannot be completed without at least one line."));
         }
 
-        var payments = await _payments.ListAsync(p => p.SaleId == cmd.SaleId,
-            new PaginationParams(1, 100), ct);
-        var covered = payments.Items
-            .Where(p => Domain.SalePayment.CountsTowardTotal(p.Status))
-            .Sum(p => p.Amount);
+        // Aggregate sum (S-E2.12): no 100-payment page-and-sum ceiling.
+        var covered = await _payments.SumCountingTowardTotalAsync(cmd.SaleId, ct);
         if (covered < sale.GrandTotal)
         {
             return Result<SaleResponse>.Failure(Errors.Validation(

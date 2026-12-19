@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Anaya.Pos.Application;
 using Anaya.Shared.Kernel;
 using Microsoft.AspNetCore.Mvc;
 
@@ -52,7 +53,18 @@ public abstract class ApiControllerBase : ControllerBase
             : Result<Guid>.Failure(Errors.Unauthorized("The authenticated user has no usable id claim."));
     }
 
-    private ActionResult ToErrorResult(Error error)
+    /// <summary>The actor from JWT claims (sub/perm/store_id), never the body.</summary>
+    protected PosActor? CurrentActor() => HttpContextActorProvider.FromClaims(User);
+
+    /// <summary>Validates the manager step-up approver token header, if any.</summary>
+    protected Result<PosActor?> Approver(ApproverTokenValidator validator)
+    {
+        var tenantClaim = User.FindFirst("tenant_id")?.Value;
+        var tenantId = Guid.TryParse(tenantClaim, out var parsed) ? parsed : Guid.Empty;
+        return validator.Validate(Request, tenantId);
+    }
+
+    protected ActionResult ToErrorResult(Error error)
     {
         var statusCode = error.Code switch
         {

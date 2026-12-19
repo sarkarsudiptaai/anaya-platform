@@ -181,6 +181,7 @@ export async function getDaySummary(
 export async function closeDaySession(
   sessionId: string,
   closingCash: number,
+  override?: { forceCloseReason: string; approverToken: string },
 ): Promise<CloseResult> {
   if (!Number.isFinite(closingCash) || closingCash < 0) {
     return {
@@ -194,7 +195,13 @@ export async function closeDaySession(
   try {
     res = await gatewayFetch(`/pos/api/day-sessions/${sessionId}/close`, {
       method: 'POST',
-      body: JSON.stringify({ closingCash }),
+      headers: override
+        ? { 'X-Approver-Authorization': `Bearer ${override.approverToken}` }
+        : undefined,
+      body: JSON.stringify({
+        closingCash,
+        forceCloseReason: override?.forceCloseReason ?? null,
+      }),
     });
   } catch {
     return { ok: false, status: 0, session: null, error: closeError(0) };

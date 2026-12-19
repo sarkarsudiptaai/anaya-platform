@@ -11,7 +11,11 @@ public sealed class PermissionAuthorizationHandler : AuthorizationHandler<Permis
 {
     protected override Task HandleRequirementAsync(AuthorizationHandlerContext context, PermissionRequirement requirement)
     {
-        if (context.User.HasClaim("perm", requirement.Code))
+        if (context.User.HasClaim("perm", requirement.Code)
+            // Slice 3 (S-E2.2): legacy pos.write implies only non-sensitive
+            // till actions. It never implies void/close/resolve/approve.
+            || (context.User.HasClaim("perm", "pos.write")
+                && requirement.Code is "pos.sell" or "pos.day.open" or "pos.sync.write"))
         {
             context.Succeed(requirement);
         }

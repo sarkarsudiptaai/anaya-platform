@@ -117,10 +117,10 @@ async function get<T>(path: string): Promise<ApiResult<T>> {
   try {
     result = await gatewayJson<T>(path);
   } catch {
-    return { live: false, data: null };
+    return { live: false, status: 0, kind: 'unreachable', data: null };
   }
-  if (!result.ok || result.data === null) return { live: false, data: null };
-  return { live: true, data: result.data };
+  if (!result.ok || result.data === null) return { live: false, status: result.status, kind: result.kind, data: null };
+  return { live: true, status: result.status, kind: 'live', data: result.data };
 }
 
 function mutationError(status: number, detail?: string): string {
@@ -193,7 +193,7 @@ export async function getOpenPurchaseOrders(): Promise<
   const list = await get<Paged<PurchaseOrder>>(
     '/procurement/api/purchase-orders?status=SENT&page=1&pageSize=20',
   );
-  if (!list.live || list.data === null) return { live: false, data: null };
+  if (!list.live || list.data === null) return { live: false, status: list.status, kind: list.kind, data: null };
   const detailed = await Promise.all(
     list.data.items.map(async (po) => {
       const detail = await getPurchaseOrder(po.id);
@@ -202,7 +202,7 @@ export async function getOpenPurchaseOrders(): Promise<
         : { ...po, lines: [] };
     }),
   );
-  return { live: true, data: detailed };
+  return { live: true, status: 200, kind: 'live', data: detailed };
 }
 
 /** GET /procurement/api/purchase-orders/{id} — lines included. */
@@ -215,8 +215,8 @@ export async function getSuppliers(): Promise<ApiResult<Supplier[]>> {
   const result = await get<Paged<Supplier>>(
     '/procurement/api/suppliers?page=1&pageSize=100',
   );
-  if (!result.live || result.data === null) return { live: false, data: null };
-  return { live: true, data: result.data.items };
+  if (!result.live || result.data === null) return { live: false, status: result.status, kind: result.kind, data: null };
+  return { live: true, status: result.status, kind: 'live', data: result.data.items };
 }
 
 /** GET /catalog/api/skus/{id} — Catalog 5002, for the SKU name on a line. */

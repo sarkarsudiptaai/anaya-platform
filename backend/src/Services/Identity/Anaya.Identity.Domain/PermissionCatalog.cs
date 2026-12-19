@@ -40,9 +40,27 @@ public static class PermissionCatalog
     public const string WarehouseRead = "warehouse.read";
     public const string WarehouseWrite = "warehouse.write";
 
-    // POS.
+    // POS. PosWrite is the legacy coarse code (pre-Slice-3 tokens): it now
+    // implies only pos.sell / pos.day.open / pos.sync.write at enforcement.
     public const string PosRead = "pos.read";
     public const string PosWrite = "pos.write";
+    // Granular POS actions (Slice 3, S-E2.2). Discount/refund/drawer/reprint
+    // are seeded now so roles are ready when Slice 6 wires those actions.
+    public const string PosSell = "pos.sell";
+    public const string PosDayOpen = "pos.day.open";
+    public const string PosDayClose = "pos.day.close";
+    public const string PosDayCloseOverride = "pos.day.close.override";
+    public const string PosDayReopen = "pos.day.reopen";
+    public const string PosVoid = "pos.void";
+    public const string PosVoidApprove = "pos.void.approve";
+    public const string PosDiscountOverride = "pos.discount.override";
+    public const string PosRefund = "pos.refund";
+    public const string PosDrawer = "pos.drawer";
+    public const string PosReprint = "pos.reprint";
+    public const string PosSyncWrite = "pos.sync.write";
+    public const string PosSyncResolve = "pos.sync.resolve";
+    public const string PosAuditRead = "pos.audit.read";
+    public const string PosStoreUnrestricted = "pos.store.unrestricted";
 
     // Orders.
     public const string OrdersRead = "orders.read";
@@ -90,7 +108,10 @@ public static class PermissionCatalog
         ProductionRead, ProductionWrite,
         InventoryRead, InventoryWrite,
         WarehouseRead, WarehouseWrite,
-        PosRead, PosWrite,
+        PosRead, PosWrite, PosSell, PosDayOpen, PosDayClose, PosDayCloseOverride,
+        PosDayReopen, PosVoid, PosVoidApprove, PosDiscountOverride, PosRefund,
+        PosDrawer, PosReprint, PosSyncWrite, PosSyncResolve, PosAuditRead,
+        PosStoreUnrestricted,
         OrdersRead, OrdersWrite,
         ReturnsRead, ReturnsWrite,
         CustomerRead, CustomerWrite,
@@ -121,9 +142,12 @@ public static class PermissionCatalog
         .Where(c => c != TenantsManage && c != UsersManage && c != RolesManage && c != PermissionsManage)
         .ToList();
 
+    /// <summary>Cashier can sell and open the day, but cannot void, close,
+    /// override, resolve sync conflicts or read the audit log (S-E2.2).</summary>
     public static readonly IReadOnlyList<string> CashierPermissions = new[]
     {
-        PosRead, PosWrite, OrdersRead, ReturnsRead, ReturnsWrite, CustomerRead, InventoryRead, CatalogRead,
+        PosRead, PosSell, PosDayOpen, PosSyncWrite, OrdersRead, ReturnsRead, ReturnsWrite,
+        CustomerRead, InventoryRead, CatalogRead,
     };
 
     public static readonly IReadOnlyList<string> StockKeeperPermissions = new[]
@@ -158,7 +182,9 @@ public static class PermissionCatalog
             return $"{module} ({ActionDisplay(parts[1])})";
         }
 
-        return $"{module} — {ResourceDisplay(parts[1])} ({ActionDisplay(parts[2])})";
+        return parts.Length == 3
+            ? $"{module} — {ResourceDisplay(parts[1])} ({ActionDisplay(parts[2])})"
+            : $"{module} — {string.Join(" ", parts[1..].Select(Capitalize))}";
     }
 
     private static string ModuleDisplay(string module) => module switch

@@ -62,10 +62,10 @@ async function get<T>(path: string): Promise<ApiResult<T>> {
   try {
     result = await gatewayJson<T>(path);
   } catch {
-    return { live: false, data: null };
+    return { live: false, status: 0, kind: 'unreachable', data: null };
   }
-  if (!result.ok || result.data === null) return { live: false, data: null };
-  return { live: true, data: result.data };
+  if (!result.ok || result.data === null) return { live: false, status: result.status, kind: result.kind, data: null };
+  return { live: true, status: result.status, kind: 'live', data: result.data };
 }
 
 /** GET /inventory/api/stock-balances/atp?skuId&storeId — Inventory 5006. */
@@ -89,12 +89,12 @@ export async function getAllStockBalances(
   for (let page = 1; page <= 10; page++) {
     const result = await getStockBalances(storeId, undefined, page, 100);
     if (!result.live || result.data === null) {
-      return { live: false, data: null };
+      return { live: false, status: 0, kind: 'unreachable', data: null };
     }
     all.push(...result.data.items);
     if (result.data.items.length < 100) break;
   }
-  return { live: true, data: all };
+  return { live: true, status: 200, kind: 'live', data: all };
 }
 
 /** GET /inventory/api/ledger?skuId&storeId — most recent first. */
@@ -118,6 +118,6 @@ export async function getBatches(skuId: string): Promise<ApiResult<Batch[]>> {
   const result = await get<Paged<Batch>>(
     `/inventory/api/batches?skuId=${encodeURIComponent(skuId)}&status=ACTIVE&page=1&pageSize=100`,
   );
-  if (!result.live || result.data === null) return { live: false, data: null };
-  return { live: true, data: result.data.items };
+  if (!result.live || result.data === null) return { live: false, status: result.status, kind: result.kind, data: null };
+  return { live: true, status: result.status, kind: 'live', data: result.data.items };
 }

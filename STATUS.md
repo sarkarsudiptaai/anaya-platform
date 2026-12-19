@@ -134,3 +134,23 @@ Steps 4–5, on your machine.
   disposition, 17.8 Subcontracting disposition.
 - Ginesys fold-in: fold the verified Part 2 findings into R1/R6, fold
   only some sections, or hold.
+
+## Slice 3 — POS integrity (built 2026-12-19, not checked in)
+
+Actor/approver identity is now real: POS request bodies carry no actor
+GUIDs, manager approval is the manager's own token
+(`X-Approver-Authorization`), 15 granular `pos.*` permissions (catalog 53;
+cashier sells/opens only), store-scoped sessions (`store_id` claims, fail
+closed), server business date + DB-enforced one OPEN session per till,
+supervised re-open, close guards with audited force-close override,
+append-only POS audit log, optimistic concurrency (409), aggregate
+payment/expected-cash sums. Frontend: claims-driven shell, role landing,
+permission-gated nav, live/demo discrimination (demo only when
+unreachable; 401 → login). CI started (`.github/workflows/ci.yml`).
+Partial/deferred, stated plainly: S-E11.1 primitives/catalogue/E2E/
+switch-store, S-E12.3 beyond the start, price/tax authority (Slice 6 per
+plan). Existing DBs need the §8a migration in POS_EXIT_CHECK and users
+must re-login. Verified here: solution Release 0/0, harness 241 pass /
+12 pre-existing fail / 25 skip, frontend 150/150 + lint + build. Live
+proof owed on your machine (POS_EXIT_CHECK §8b). Backend source of truth
+is the service template; `backend/` here syncs at check-in.

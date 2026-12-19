@@ -305,14 +305,14 @@ public sealed class HandlerTests
 
         // 38, not the blueprint's 36 — see the DomainTests header: the
         // catalog's own module list is 16 modules x 2 + 6 identity codes.
-        db.Permissions.Should().HaveCount(38);
+        db.Permissions.Should().HaveCount(53);
         db.Permissions.Select(p => p.Code).Should()
             .BeEquivalentTo(PermissionCatalog.All);
         db.Permissions.Should().OnlyContain(p => p.TenantId == tenant.Id);
 
         var ownerRole = db.Roles.Single(r => r.Code == "OWNER");
         db.RolePermissions.Where(rp => rp.RoleId == ownerRole.Id)
-            .Should().HaveCount(38);
+            .Should().HaveCount(53);
 
         db.Organisations.Should().HaveCount(1);
         db.Organisations[0].TenantId.Should().Be(tenant.Id);
@@ -542,6 +542,7 @@ internal sealed class FakeDatabase
     public List<Role> Roles { get; } = new();
     public List<Permission> Permissions { get; } = new();
     public List<RolePermission> RolePermissions { get; } = new();
+    public List<UserStore> UserStores { get; } = new();
     public List<UserRole> UserRoles { get; } = new();
     public List<UserIdentity> UserIdentities { get; } = new();
     public List<RefreshToken> RefreshTokens { get; } = new();
@@ -678,6 +679,12 @@ internal sealed class FakeUserRepository : InMemoryRepository<User>, IUserReposi
         var roles = _db.Roles.Where(r => roleIds.Contains(r.Id)).ToList();
         return Task.FromResult<UserWithRoles?>(new UserWithRoles(user, roles));
     }
+
+    public Task<IReadOnlyList<Guid>> GetStoreIdsAsync(Guid userId, Guid tenantId,
+        CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<Guid>>(_db.UserStores
+            .Where(us => us.UserId == userId && us.TenantId == tenantId)
+            .Select(us => us.StoreId).ToList());
 }
 
 internal sealed class FakeRoleRepository : InMemoryRepository<Role>, IRoleRepository
@@ -830,9 +837,15 @@ internal sealed class FakeExternalAuthProvider : IExternalAuthProvider
 /// </summary>
 internal sealed class FakeJwtTokenService : IJwtTokenService
 {
+    public IReadOnlyList<Guid>? LastStoreIds { get; private set; }
+
     public string CreateAccessToken(
-        User user, IReadOnlyList<string> roles, IReadOnlyList<string> permissions) =>
-        $"access-{user.Id:N}";
+        User user, IReadOnlyList<string> roles, IReadOnlyList<string> permissions,
+        IReadOnlyList<Guid>? storeIds = null)
+    {
+        LastStoreIds = storeIds;
+        return $"access-{user.Id:N}";
+    }
 
     public string CreateRefreshToken() =>
         Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");

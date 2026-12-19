@@ -67,13 +67,13 @@ describe('getBrands', () => {
   it('returns live=false when the gateway is unreachable', async () => {
     stubFetch(new Error('ECONNREFUSED'));
     const result = await getBrands();
-    expect(result).toEqual({ live: false, data: null });
+    expect(result).toEqual({ live: false, status: 0, kind: 'unreachable', data: null });
   });
 
   it('returns live=false on a non-2xx status (e.g. 401 without a token)', async () => {
     stubFetch(jsonResponse(401, { title: 'Unauthorized' }));
     const result = await getBrands();
-    expect(result).toEqual({ live: false, data: null });
+    expect(result).toEqual({ live: false, status: 401, kind: 'unauthenticated', data: null });
   });
 });
 
@@ -100,7 +100,7 @@ describe('getStockBalances', () => {
   it('returns live=false when the fetch throws', async () => {
     stubFetch(new Error('fetch failed'));
     const result = await getStockBalances();
-    expect(result).toEqual({ live: false, data: null });
+    expect(result).toEqual({ live: false, status: 0, kind: 'unreachable', data: null });
   });
 });
 
@@ -124,7 +124,7 @@ describe('getKpiValue', () => {
   it('returns live=false on 404 (no value recorded for that day yet)', async () => {
     stubFetch(jsonResponse(404, { title: 'Not Found' }));
     const result = await getKpiValue('K01', '2026-12-04');
-    expect(result).toEqual({ live: false, data: null });
+    expect(result).toEqual({ live: false, status: 404, kind: 'not-found', data: null });
   });
 });
 
@@ -132,7 +132,7 @@ describe('getDashboards', () => {
   it('returns live=false on a 502 (gateway up, Reporting down)', async () => {
     stubFetch(jsonResponse(502, { title: 'Bad Gateway' }));
     const result = await getDashboards();
-    expect(result).toEqual({ live: false, data: null });
+    expect(result).toEqual({ live: false, status: 502, kind: 'unreachable', data: null });
   });
 });
 

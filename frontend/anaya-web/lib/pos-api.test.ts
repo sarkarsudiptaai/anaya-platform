@@ -62,6 +62,13 @@ const demoSession: DaySession = {
   storeId: '10000000-0000-4000-8000-000000000001',
   tillId: '20000000-0000-4000-8000-000000000001',
   openedBy: '22222222-2222-4222-8222-222222222222',
+  businessDate: '2026-12-04',
+  closedBy: null,
+  closeOverrideReason: null,
+  closeApprovedBy: null,
+  reopenOfSessionId: null,
+  reopenReason: null,
+  reopenApprovedBy: null,
   openedAt: '2026-12-04T08:00:00Z',
   openingCash: 5000,
   status: 'OPEN',
@@ -113,7 +120,6 @@ describe('openDaySession', () => {
     stubFetch([jsonResponse(201, { ...demoSession })]);
     const result = await openDaySession(
       5000,
-      demoSession.openedBy,
       demoSession.storeId,
       demoSession.tillId,
     );
@@ -130,7 +136,6 @@ describe('openDaySession', () => {
     ]);
     const result = await openDaySession(
       5000,
-      demoSession.openedBy,
       demoSession.storeId,
       demoSession.tillId,
     );
@@ -278,11 +283,7 @@ describe('offline sync queue', () => {
     stubFetch([
       jsonResponse(200, { id: 'conf-1', status: 'RESOLVED' }),
     ]);
-    const result = await resolveSyncConflict(
-      'conf-1',
-      '22222222-2222-4222-8222-222222222222',
-      'SERVER_WINS',
-    );
+    const result = await resolveSyncConflict('conf-1', 'SERVER_WINS');
     expect(result.ok).toBe(true);
     expect(result.data?.status).toBe('RESOLVED');
   });

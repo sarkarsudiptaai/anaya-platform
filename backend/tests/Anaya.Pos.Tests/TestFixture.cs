@@ -63,6 +63,7 @@ public sealed class TestFixture : IDisposable
                 "day_sessions",
                 "offline_sync_queue",
                 "sync_conflicts",
+                "pos_audit_log",
                 "outbox_events",
                 "inbox_events",
             };

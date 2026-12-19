@@ -807,3 +807,22 @@ Gap IDs were extracted from the four audit parts by regex (`POS|INV|DEL|HH|DOM|F
 ---
 
 *End of backlog. Status 2026-12-19: Slice 1 (L1–L5) and Slice 2 (L6–L13 + POS RETURNED + leg recon, S-E1.4–S-E1.9) BUILT in code under adopted decisions D-A1…D-A9; live exit-check proof still owed on Babi's machine (INVENTORY §2f–§2i, POS §6, RETURNS §7, PROCUREMENT §2b, WAREHOUSE §3b) — no slice is 'verified' until those run. Next action: Slice 3 (POS integrity core + FE foundation: S-E2.1, S-E2.2, S-E2.11, S-E2.12, S-E5.1, S-E5.2, S-E11.1, S-E12.3 start), each story gated by §4.1 and verified by its exit check run — not by code-read alone.*
+
+*Slice 3 status update 2026-12-19 (built in code, not pushed, live proof
+owed): S-E2.1, S-E2.2, S-E2.12, S-E5.1, S-E5.2 BUILT (JWT actor/approver
+step-up via manager token header, 15 granular pos.* permissions, catalog
+53, append-only pos_audit_log + query, version concurrency token → 409,
+aggregate payment/expected-cash sums, server business_date + partial-unique
+one-OPEN index, supervised re-open, close guards + force-close override,
+completion only in OPEN session). S-E2.11 BUILT except store
+price-list/assortment selection (waits on S-E3.1 device provisioning,
+Slice 4). S-E11.1 PARTIAL: claims-driven shell, permission-gated nav, role
+landing, live/demo discrimination, POS client actor contract — primitives,
+component catalogue, E2E harness, switch-store, full route gating, logout
+wiring remain. S-E12.3 STARTED: CI workflow (backend build gate, POS
+schema on fresh Postgres, frontend gates; dotnet test continue-on-error
+until pre-existing failures clear). S-E2.3/S-E2.4 remain Slice 6 as
+planned. Verified here: full solution Release 0/0; POS+Identity harness
+241/12 pre-existing/25 skip; frontend tsc + vitest 150/150 + lint + build
+green. Live proof: POS_EXIT_CHECK §8b on Babi's machine. Next: Slice 4
+(master sync + device provisioning) after check-in approval.*

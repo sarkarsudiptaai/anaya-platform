@@ -2,6 +2,7 @@ using System.Reflection;
 using Anaya.Shared.Kernel;
 using FluentValidation;
 using MediatR;
+using Microsoft.EntityFrameworkCore;
 
 namespace Anaya.Pos.Application.Cqrs;
 
@@ -72,5 +73,46 @@ public sealed class ValidationBehavior<TRequest, TResponse> : IPipelineBehavior<
         }
 
         return await next();
+    }
+}
+
+
+/// <summary>
+/// Maps an optimistic-concurrency failure (S-E2.12: Version token on
+/// sale/session) to a 409 conflict Result instead of a 500 — the second
+/// terminal editing one draft is told, not silently overwritten.
+/// </summary>
+public sealed class ConcurrencyBehavior<TRequest, TResponse> : IPipelineBehavior<TRequest, TResponse>
+    where TRequest : notnull
+{
+    public async Task<TResponse> Handle(TRequest request, RequestHandlerDelegate<TResponse> next,
+        CancellationToken ct)
+    {
+        try
+        {
+            return await next();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            var error = Errors.Conflict(
+                "This record was changed by someone else. Reload and try again.");
+            var responseType = typeof(TResponse);
+            if (responseType == typeof(Result))
+            {
+                return (TResponse)(object)Result.Failure(error);
+            }
+
+            if (responseType.IsGenericType
+                && responseType.GetGenericTypeDefinition() == typeof(Result<>))
+            {
+                var failure = responseType
+                    .GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
+                    .Single(m => m.Name == "Failure"
+                        && m.GetParameters() is [{ ParameterType: var p }] && p == typeof(Error));
+                return (TResponse)failure.Invoke(null, new object[] { error })!;
+            }
+
+            throw;
+        }
     }
 }

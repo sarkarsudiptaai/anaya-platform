@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Anaya.Pos.Api.Controllers;
 
 /// <summary>
-/// Sale payment status updates. Writes need pos.write. A payment's status
+/// Sale payment status updates. Writes need pos.sell. A payment's status
 /// moves AUTHORISED → CAPTURED (or FAILED / REFUNDED); payments are added
 /// through the sale (POST /api/sales/{id}/payments) and listed there too.
 /// </summary>
@@ -22,7 +22,7 @@ public sealed class SalePaymentsController : ApiControllerBase
     }
 
     [HttpPut("{id:guid}/status")]
-    [RequirePermission("pos.write")]
+    [RequirePermission("pos.sell")]
     public async Task<ActionResult<SalePaymentResponse>> UpdateStatus(Guid id,
         [FromBody] UpdateSalePaymentStatusRequest request, CancellationToken ct)
     {

@@ -8,6 +8,7 @@
 // whole flow in memory with the demo figures and a visible badge.
 // Stores and tills come from the store directory (config/stores.json).
 import { Suspense } from 'react';
+import { redirect } from 'next/navigation';
 import { io } from 'next/cache';
 
 import PageHeader from '@/components/ui/PageHeader';
@@ -59,6 +60,29 @@ async function SellContent() {
       .map((t) => ({ id: t.id, code: t.code, label: t.label })),
   }));
   const sessionResult = await getOpenSession(tills.map((t) => t.id));
+  // Live/demo discrimination (S-E11.1): demo only when unreachable.
+  // Expired sign-in goes to login; forbidden/server errors are honest
+  // states, never demo figures dressed as truth.
+  if (sessionResult.kind === 'unauthenticated') redirect('/login');
+  if (!sessionResult.live && sessionResult.kind !== 'unreachable') {
+    return (
+      <div>
+        <PageHeader
+          eyebrow="Today"
+          title="Sell at the till"
+          subtitle="Scan or pick the goods, take the payment, hand over the bill."
+        />
+        <div
+          role="alert"
+          className="rounded-lg border border-red-900 bg-red-950/60 px-4 py-3 text-sm text-red-200"
+        >
+          {sessionResult.kind === 'forbidden'
+            ? 'You do not have permission to use the till. Ask an administrator.'
+            : `The till service answered ${sessionResult.status}. Try again, or ask for help if it stays.`}
+        </div>
+      </div>
+    );
+  }
   const mode: TillMode = sessionResult.live ? 'live' : 'demo';
   const session = sessionResult.live
     ? sessionResult.session

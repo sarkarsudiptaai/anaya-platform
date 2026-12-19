@@ -216,3 +216,103 @@ for one SKU (§3 shape, line qty 10):
   Same lesson as Warehouse's `Warehouse`/`Anaya.Warehouse` collision:
   an entity name matching a namespace segment or a framework type needs
   qualification wherever it is used.
+
+## 8. Slice 3 — POS integrity (built 2026-12-19; S-E2.1/2.2/2.11/2.12, S-E5.1/5.2)
+
+Actor and approver identity now come from JWT claims only. Request bodies
+no longer carry `openedBy` / `voidedBy` / `approvedBy` / `resolvedBy` —
+forged GUIDs in JSON are ignored because the fields do not exist.
+
+### 8a. Existing-database migration (run once, before starting the new build)
+
+Fresh installs just run the updated `sql/08_pos.sql`. Existing `anaya_pos`:
+
+```sql
+SET search_path TO pos;
+ALTER TABLE day_sessions ADD COLUMN business_date date;
+-- Backfill: trading date approximated from opened_at in store time.
+-- Asia/Kolkata matches the default Pos:BusinessTimeZone; adjust if the
+-- store runs a different timezone/cut-off (cut-off shifts are NOT
+-- recoverable for old rows — the approximation is stated, not hidden).
+UPDATE day_sessions
+   SET business_date = (opened_at AT TIME ZONE 'Asia/Kolkata')::date
+ WHERE business_date IS NULL;
+ALTER TABLE day_sessions ALTER COLUMN business_date SET NOT NULL;
+ALTER TABLE day_sessions ADD COLUMN closed_by uuid;
+ALTER TABLE day_sessions ADD COLUMN close_override_reason text;
+ALTER TABLE day_sessions ADD COLUMN close_approved_by uuid;
+ALTER TABLE day_sessions ADD COLUMN reopen_of_session_id uuid REFERENCES day_sessions(id);
+ALTER TABLE day_sessions ADD COLUMN reopen_reason text;
+ALTER TABLE day_sessions ADD COLUMN reopen_approved_by uuid;
+CREATE INDEX idx_day_sessions_till_business_date ON day_sessions (till_id, business_date);
+-- Resolve duplicate OPEN sessions per till FIRST or this fails:
+--   SELECT tenant_id, till_id, count(*) FROM day_sessions
+--    WHERE status='OPEN' GROUP BY 1,2 HAVING count(*) > 1;
+CREATE UNIQUE INDEX uq_day_sessions_one_open_per_till
+    ON day_sessions (tenant_id, till_id) WHERE status = 'OPEN';
+```
+
+Then create `pos_audit_log` + its three indexes exactly as in the updated
+`sql/08_pos.sql` (copy that block; it is `CREATE TABLE`, no seed data).
+
+Identity side, existing tenants: the permission catalog grew 38 → 53
+(15 granular `pos.*` codes). New permission rows and role mappings do NOT
+appear in an existing tenant database just because the code changed —
+re-run tenant seeding for a fresh tenant, or insert the 15 codes and map
+them per `PermissionCatalog` (Owner: all; Store Manager: all except the
+four identity-manage codes; Cashier: `pos.read`, `pos.sell`,
+`pos.day.open`, `pos.sync.write` + orders/returns/customer/inventory/
+catalog reads). **Every user must re-login** to receive the new `perm`
+claims plus the new `name` and `store_id` claims. Until they do, legacy
+`pos.write` implies only `pos.sell` / `pos.day.open` / `pos.sync.write` —
+never void, close, resolve or approve (deliberate, reversible).
+
+Cashiers also need `UserStore` assignments (Identity) or every POS store
+action fails closed with 403; Owner/Store Manager carry
+`pos.store.unrestricted`.
+
+### 8b. Proof steps (live stack: Identity + POS + Postgres)
+
+1. Login as cashier assigned to Store A. Open day at Store A → 201,
+   `openedBy` = cashier id, `businessDate` = today (store tz/cut-off from
+   `Pos:BusinessTimeZone` / `Pos:BusinessDayCutoff`, default
+   Asia/Kolkata / 00:00). Open day claiming Store B → 403.
+2. Second open on the same till → 409 (handler check; the partial unique
+   index is the race backstop — two parallel opens cannot both land).
+3. Create a sale claiming a different store/till than the session → 400.
+4. Void a completed sale with a forged `approvedBy` GUID in the body and
+   no approver header → 401. With the cashier's own token in
+   `X-Approver-Authorization: Bearer …` → 400 (self-approval). With a
+   manager token holding `pos.void.approve` → 200; `voidedBy`/`approvedBy`
+   are the two real users.
+5. Cashier token calling close-day / sync-conflict resolve / audit-log
+   → 403 (granular permissions; cashier can sell and open only).
+6. Leave a draft sale in the session, close the day → 409 naming the
+   blockers. Retry with `forceCloseReason` + manager token holding
+   `pos.day.close.override` → 200, override fields recorded.
+7. Complete a draft after its session closed → 400.
+8. Re-open the same till the same business date without reason/approver
+   → 409; with `reopenReason` + manager token holding `pos.day.reopen`
+   → 201, `reopenOfSessionId` points at the closed session.
+9. `GET /api/audit-log?storeId=…` as manager → DAY_OPENED / SALE_VOIDED /
+   DAY_CLOSE_OVERRIDE rows with actor + approver. As cashier → 403.
+   Store-scoped manager querying another store → 403.
+10. Audit columns: rows written by authenticated calls have non-null
+    `created_by`/`updated_by` = the JWT actor.
+
+### 8c. Honest limits
+
+- Manager step-up is the manager's own access token in a header — no PIN
+  is stored anywhere. PIN/quick-switch UX is S-E5.3 (Slice 6); the token
+  paste in the web till is the interim flow.
+- Discount/refund/drawer/reprint permissions are seeded but their
+  workflows are Slice 6 (S-E2.3 price authority, S-E2.4 tax authority
+  also Slice 6 — client price/tax is still accepted until then).
+- Held sales do not exist yet (S-E5.4); drafts are the close blocker.
+- Optimistic concurrency: `version` is an EF concurrency token on POS
+  aggregates; a stale write returns 409, not 500. Proven by build +
+  handler tests here; the two-terminal race itself needs the live stack.
+- Verified here: full solution Release build 0/0; POS+Identity harness
+  241 pass / 12 pre-existing failures / 25 DB-gated skips. Not verified:
+  live Postgres schema/index, Identity-issued claims end to end,
+  RabbitMQ, Gateway routing.

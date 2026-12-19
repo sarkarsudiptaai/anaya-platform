@@ -126,7 +126,7 @@ describe('getOpenPurchaseOrders', () => {
   it('returns live false when the gateway is unreachable', async () => {
     stubFetch([new Error('fetch failed')]);
     const result = await getOpenPurchaseOrders();
-    expect(result).toEqual({ live: false, data: null });
+    expect(result).toEqual({ live: false, status: 0, kind: 'unreachable', data: null });
   });
 
   it('returns live false on a 401', async () => {

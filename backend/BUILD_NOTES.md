@@ -1165,3 +1165,80 @@ No new KPI formula invented; D8's formulas are the definitions.
   proof owed: POS_EXIT_CHECK §6, INVENTORY_EXIT_CHECK §2i. Slice 2 is
   complete in code; next is Slice 3 (POS integrity core + FE
   foundation). No GitHub push (per instruction).
+
+## Slice 3 — POS integrity core + FE foundation — built 2026-12-19
+
+Stories: S-E2.1, S-E2.2, S-E2.11, S-E2.12, S-E5.1, S-E5.2 (backend core),
+S-E11.1 (frontend foundation subset), S-E12.3 (CI start only). Price
+authority (S-E2.3) and tax authority (S-E2.4) are Slice 6 per the backlog
+plan — not claimed here.
+
+- **Actor from JWT (S-E2.1):** `OpenedBy`/`VoidedBy`/`ApprovedBy`/
+  `ResolvedBy` removed from POS request bodies; handlers take a `PosActor`
+  built only from claims (`sub`, repeated `perm`, repeated `store_id`).
+  Approver step-up: manager's own access token in
+  `X-Approver-Authorization` header, validated (signature/issuer/audience/
+  lifetime/tenant) by `ApproverTokenValidator`; approver must differ from
+  actor, hold the approve permission, and be store-scoped. No PIN/password
+  stored. `CreatedBy`/`UpdatedBy` stamped from actor via `IActorProvider`
+  in `PosDbContext` (workers leave them null, never forged).
+- **Granular permissions (S-E2.2):** 15 new `pos.*` codes; catalog 38→53.
+  Cashier seed = sell/open/sync-write + reads (no void/close/resolve).
+  Legacy `pos.write` implies only `pos.sell`/`pos.day.open`/
+  `pos.sync.write` (reversible compat). Append-only `pos_audit_log`
+  (DAY_OPENED/REOPENED/CLOSED/CLOSE_OVERRIDE, SALE_VOIDED,
+  SYNC_CONFLICT_RESOLVED) + `GET /api/audit-log` (`pos.audit.read`,
+  store-scoped). Discount/refund/drawer/reprint codes seeded; workflows
+  are Slice 6.
+- **Store scope (S-E2.11):** sale store/till must equal session's; actor
+  must hold `pos.store.unrestricted` (Owner/Manager) or a `store_id`
+  claim from Identity `UserStore` assignments; fail closed otherwise.
+  Store price-list/assortment selection deferred (device provisioning
+  S-E3.1 is Slice 4).
+- **Concurrency + aggregates (S-E2.12):** `version` is an EF concurrency
+  token on POS auditable aggregates; `DbUpdateConcurrencyException` maps
+  to 409 via mediator behavior. Payment coverage and expected cash use
+  set-based aggregates (no 100-row page-and-sum; >100 payments complete).
+- **Business date (S-E5.1):** server-set `business_date` from
+  `Pos:BusinessTimeZone`/`Pos:BusinessDayCutoff` (default Asia/Kolkata /
+  00:00, reversible config). Partial unique index = one OPEN session per
+  till, DB-enforced. Same-day re-open needs reason + `pos.day.reopen`
+  approver, recorded. Stale OPEN session from an earlier business date
+  blocks opening with an explicit message.
+- **Close guards (S-E5.2):** drafts / unsynced offline queue / open sync
+  conflicts block close (409 with counts) or need force-close reason +
+  `pos.day.close.override` approver; both actors audited. Completion only
+  in an OPEN session. Held sales don't exist yet (S-E5.4, Slice 6).
+- **Identity:** tokens now carry `name` + repeated `store_id` claims
+  (login + refresh). Existing tenants need the 15 codes seeded/mapped and
+  users must re-login — see POS_EXIT_CHECK §8a.
+- **Frontend foundation (S-E11.1 subset):** `lib/session.ts` claims
+  decoding, permission checks mirroring backend, role landing
+  (cashier→till), permission-gated nav, claims-driven shell (real
+  name/role/store count; demo identity only with no session, labelled),
+  live/demo discrimination (`kind`: demo only when unreachable; 401→login,
+  403/5xx→honest error, never demo), POS client contract updated (no
+  actor GUIDs; approver token header for void + force-close UI).
+  NOT done: grid/form/queue primitives, component catalogue, E2E harness,
+  switch-store, full route gating beyond nav/landing, logout wiring.
+  S-E11.1 is therefore partial, not complete.
+- **CI start (S-E12.3):** `.github/workflows/ci.yml` in anaya-complete —
+  backend Release build gate, POS schema applies to fresh Postgres 16,
+  frontend tsc/test/lint/build gates; `dotnet test` step
+  continue-on-error until the ~16 pre-existing failures are cleared.
+  No Mongo/RabbitMQ/contract tests yet. Workflow paths assume repo root
+  mirrors anaya-complete (backend/ synced from template at check-in).
+- **Implementation compromise, stated:** new handler dependencies
+  (audit repo, session repo, queue/conflict repos) are optional
+  constructor parameters to avoid breaking existing constructions;
+  production DI registers all of them. A manually constructed handler
+  without the audit repo would skip audit writing.
+- **Tests:** +9 POS Slice 3 facts (`Slice3IntegrityTests`), Identity
+  catalog/token tests updated, POS handler/API/validator tests updated to
+  the actor contract, +6 frontend session tests. Verified here: full
+  `Anaya.sln` Release build 0 warnings 0 errors; POS+Identity reflection
+  harness 241 pass / 12 fail / 25 skip — all 12 failures are the known
+  pre-existing set (POS close-day expected-cash 5530 vs 5630, 7 POS + 4
+  Identity validator property-name); frontend tsc clean, vitest 150/150,
+  lint clean, `next build` green. Live Postgres/Keycloak/RabbitMQ/Gateway
+  proof owed: POS_EXIT_CHECK §8b. No GitHub push (per instruction).

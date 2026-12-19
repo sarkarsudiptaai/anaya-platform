@@ -1,7 +1,21 @@
+import { Suspense } from 'react';
 import { redirect } from 'next/navigation';
 
-// The literal `app` segment carries the shell; the app home redirects to
-// the Owner dashboard at /app/dashboard/owner.
+import { getSessionUser } from '@/lib/auth';
+import { landingPath } from '@/lib/session';
+
+// Role landing (S-E11.1): cashier -> till, stock keeper -> stock,
+// owner/manager -> their dashboards. No session -> login.
 export default function AppHomePage() {
-  redirect('/app/dashboard/owner');
+  return (
+    <Suspense fallback={<p className="text-sm text-slate-400">Loading…</p>}>
+      <AppHomeRedirect />
+    </Suspense>
+  );
+}
+
+async function AppHomeRedirect() {
+  const session = await getSessionUser();
+  redirect(landingPath(session));
+  return null;
 }

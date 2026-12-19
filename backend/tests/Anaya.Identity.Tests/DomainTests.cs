@@ -146,10 +146,10 @@ public sealed class DomainTests
     }
 
     [Fact]
-    public void PermissionCatalog_Has38Codes_AllDistinct()
+    public void PermissionCatalog_Has53Codes_AllDistinct()
     {
-        PermissionCatalog.All.Should().HaveCount(38);
-        PermissionCatalog.All.Distinct().Should().HaveCount(38);
+        PermissionCatalog.All.Should().HaveCount(53);
+        PermissionCatalog.All.Distinct().Should().HaveCount(53);
     }
 
     [Fact]
@@ -164,7 +164,7 @@ public sealed class DomainTests
     }
 
     [Fact]
-    public void PermissionCatalog_Owner_HasAll38Codes()
+    public void PermissionCatalog_Owner_HasAllCodes()
     {
         PermissionCatalog.OwnerPermissions.Should().BeEquivalentTo(PermissionCatalog.All);
         PermissionCatalog.StandardRoles
@@ -178,7 +178,7 @@ public sealed class DomainTests
         var storeManager = PermissionCatalog.StoreManagerPermissions;
 
         // All except the four identity.*.manage codes other than stores.
-        storeManager.Should().HaveCount(34);
+        storeManager.Should().HaveCount(49);
         storeManager.Should().Contain("identity.stores.manage");
         storeManager.Should().Contain("identity.approval-limits.manage");
         storeManager.Should().Contain("catalog.read");
@@ -189,15 +189,19 @@ public sealed class DomainTests
     }
 
     [Fact]
-    public void PermissionCatalog_Cashier_HasExpected8Codes()
+    public void PermissionCatalog_Cashier_CanSellButNotVoidOrClose()
     {
+        // Slice 3 S-E2.2: granular POS permissions.
         PermissionCatalog.CashierPermissions.Should().BeEquivalentTo(
-            "pos.read", "pos.write",
+            "pos.read", "pos.sell", "pos.day.open", "pos.sync.write",
             "orders.read",
             "returns.read", "returns.write",
             "customer.read",
             "inventory.read",
             "catalog.read");
+        PermissionCatalog.CashierPermissions.Should().NotContain("pos.void");
+        PermissionCatalog.CashierPermissions.Should().NotContain("pos.day.close");
+        PermissionCatalog.CashierPermissions.Should().NotContain("pos.sync.resolve");
     }
 
     [Fact]

@@ -22,7 +22,14 @@ CREATE TABLE day_sessions (
     tenant_id       uuid NOT NULL,
     store_id        uuid NOT NULL, -- references master.organisation store, no FK across services
     till_id         uuid NOT NULL, -- references master.tills, no FK across services
-    opened_by       uuid NOT NULL,
+    opened_by       uuid NOT NULL, -- JWT actor (Slice 3 S-E2.1), never body-supplied
+    business_date   date NOT NULL, -- store timezone/cut-off trading date (S-E5.1), server-set
+    closed_by       uuid,
+    close_override_reason text, -- force-close reason when guards were overridden (S-E5.2)
+    close_approved_by uuid,
+    reopen_of_session_id uuid REFERENCES day_sessions (id), -- supervised re-open (S-E5.1)
+    reopen_reason   text,
+    reopen_approved_by uuid,
     opened_at       timestamptz NOT NULL DEFAULT now(),
     opening_cash    numeric(18,2) NOT NULL,
     status          text NOT NULL CHECK (status IN ('OPEN', 'CLOSED')),
@@ -42,6 +49,11 @@ CREATE INDEX idx_day_sessions_tenant ON day_sessions (tenant_id);
 CREATE INDEX idx_day_sessions_store ON day_sessions (store_id);
 CREATE INDEX idx_day_sessions_till ON day_sessions (till_id);
 CREATE INDEX idx_day_sessions_status ON day_sessions (status);
+CREATE INDEX idx_day_sessions_till_business_date ON day_sessions (till_id, business_date);
+-- DB-enforced single OPEN session per till (S-E5.1): the race the handler
+-- check alone cannot close.
+CREATE UNIQUE INDEX uq_day_sessions_one_open_per_till
+    ON day_sessions (tenant_id, till_id) WHERE status = 'OPEN';
 
 -- ----------------------------------------------------------------------------
 -- Sales: one POS invoice. Charged price stands even if the master price
@@ -201,6 +213,32 @@ COMMENT ON TABLE sync_conflicts IS 'Sync disagreements between till and server, 
 CREATE INDEX idx_sync_conflicts_tenant ON sync_conflicts (tenant_id);
 CREATE INDEX idx_sync_conflicts_status ON sync_conflicts (status);
 CREATE INDEX idx_sync_conflicts_document ON sync_conflicts (document_type, document_id);
+
+-- ----------------------------------------------------------------------------
+-- POS audit log: append-only sensitive-action record (Slice 3 S-E2.2).
+-- Day open/re-open/close/override, voids, conflict resolutions; both actors
+-- recorded for manager overrides. No update/delete path in the API.
+-- ----------------------------------------------------------------------------
+CREATE TABLE pos_audit_log (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id   uuid NOT NULL,
+    store_id    uuid,
+    till_id     uuid,
+    actor_id    uuid NOT NULL,
+    approver_id uuid,
+    action      text NOT NULL,
+    entity_type text NOT NULL,
+    entity_id   uuid NOT NULL,
+    reason      text,
+    details     text,
+    created_at  timestamptz NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE pos_audit_log IS 'Append-only POS sensitive-action audit (actor + approver).';
+
+CREATE INDEX idx_pos_audit_log_store_created ON pos_audit_log (store_id, created_at);
+CREATE INDEX idx_pos_audit_log_actor_created ON pos_audit_log (actor_id, created_at);
+CREATE INDEX idx_pos_audit_log_action ON pos_audit_log (action);
+CREATE INDEX idx_pos_audit_log_tenant ON pos_audit_log (tenant_id);
 
 -- ----------------------------------------------------------------------------
 -- Outbox: events this service publishes to other services (transactional

@@ -12,7 +12,19 @@ type NavItem = {
   badge?: number;
   /** Screens not built yet link to '#' and are marked "Soon". */
   placeholder?: boolean;
+  /** Permission required to see this item (S-E11.1). Legacy pos.write
+   * implies pos.sell/pos.day.open only, mirroring the backend. */
+  permission?: string;
 };
+
+function canSee(permissions: string[], permission?: string): boolean {
+  if (!permission) return true;
+  if (permissions.includes(permission)) return true;
+  return (
+    permissions.includes("pos.write") &&
+    ["pos.sell", "pos.day.open", "pos.sync.write"].includes(permission)
+  );
+}
 
 type NavGroup = {
   heading: string | null;
@@ -36,22 +48,22 @@ const NAV_GROUPS: NavGroup[] = [
   {
     heading: "Till",
     items: [
-      { label: "Sell at POS", href: "/app/pos/sell" },
-      { label: "Handle a return", href: "/app/pos/return" },
-      { label: "Close the day", href: "/app/pos/close-day" },
+      { label: "Sell at POS", href: "/app/pos/sell", permission: "pos.sell" },
+      { label: "Handle a return", href: "/app/pos/return", permission: "returns.read" },
+      { label: "Close the day", href: "/app/pos/close-day", permission: "pos.day.close" },
     ],
   },
   {
     heading: "Stock",
     items: [
-      { label: "Receive stock", href: "/app/stock/receive" },
-      { label: "Check stock", href: "/app/stock/check" },
+      { label: "Receive stock", href: "/app/stock/receive", permission: "procurement.read" },
+      { label: "Check stock", href: "/app/stock/check", permission: "inventory.read" },
     ],
   },
   {
     heading: "Data & Insight",
     items: [
-      { label: "Catalog", href: "/app/catalog" },
+      { label: "Catalog", href: "/app/catalog", permission: "catalog.read" },
       { label: "Business reports", href: "#", placeholder: true },
       { label: "Documents", href: "#", placeholder: true },
     ],
@@ -119,7 +131,13 @@ function NavLink({ item, active }: { item: NavItem; active: boolean }) {
  * phone layout). Only Home points at a real route so far; every other link
  * is a '#' placeholder marked "Soon" until its screen is built.
  */
-export default function LeftNav() {
+export default function LeftNav({
+  permissions = [],
+  signedIn = false,
+}: {
+  permissions?: string[];
+  signedIn?: boolean;
+}) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
 
@@ -149,18 +167,26 @@ export default function LeftNav() {
           open ? "block" : "hidden"
         } bg-nav px-3 pb-5 pt-3 md:sticky md:top-14 md:block md:max-h-[calc(100vh-3.5rem)] md:overflow-y-auto`}
       >
-        {NAV_GROUPS.map((group) => (
-          <div key={group.heading ?? "home"}>
-            {group.heading ? (
-              <h4 className="mx-2 mb-1.5 mt-[18px] text-[11px] uppercase tracking-[1.5px] text-faint first:mt-0">
-                {group.heading}
-              </h4>
-            ) : null}
-            {group.items.map((item) => (
-              <NavLink key={item.label} item={item} active={isActive(item)} />
-            ))}
-          </div>
-        ))}
+        {NAV_GROUPS.map((group) => {
+          // Signed-in users see only what their permissions allow; the
+          // demo entry (no session) sees the full map, labelled demo.
+          const items = signedIn
+            ? group.items.filter((item) => canSee(permissions, item.permission))
+            : group.items;
+          if (items.length === 0) return null;
+          return (
+            <div key={group.heading ?? "home"}>
+              {group.heading ? (
+                <h4 className="mx-2 mb-1.5 mt-[18px] text-[11px] uppercase tracking-[1.5px] text-faint first:mt-0">
+                  {group.heading}
+                </h4>
+              ) : null}
+              {items.map((item) => (
+                <NavLink key={item.label} item={item} active={isActive(item)} />
+              ))}
+            </div>
+          );
+        })}
         <div className="mx-2 mt-5 border-t border-panel-border pt-3 text-[13px] text-muted">
           <span
             className="mr-1.5 inline-block h-2 w-2 rounded-full bg-success"

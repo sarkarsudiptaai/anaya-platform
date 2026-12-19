@@ -14,7 +14,8 @@ namespace Anaya.Pos.Application.Commands.SyncConflicts;
 /// remains for its document).
 /// </summary>
 public sealed record ResolveSyncConflictCommand(Guid ConflictId,
-    ResolveSyncConflictRequest Request) : ICommand<SyncConflictResponse>;
+    ResolveSyncConflictRequest Request, PosActor? Actor = null)
+    : ICommand<SyncConflictResponse>;
 
 public sealed class ResolveSyncConflictCommandValidator
     : AbstractValidator<ResolveSyncConflictCommand>
@@ -22,7 +23,6 @@ public sealed class ResolveSyncConflictCommandValidator
     public ResolveSyncConflictCommandValidator()
     {
         RuleFor(x => x.ConflictId).NotEmpty();
-        RuleFor(x => x.Request.ResolvedBy).NotEmpty();
         RuleFor(x => x.Request.Resolution).NotEmpty().MaximumLength(500);
     }
 }
@@ -32,29 +32,40 @@ public sealed class ResolveSyncConflictCommandHandler
 {
     private readonly ISyncConflictRepository _conflicts;
     private readonly IUnitOfWork _uow;
+    private readonly IPosAuditLogRepository? _audit;
 
     public ResolveSyncConflictCommandHandler(ISyncConflictRepository conflicts,
-        IUnitOfWork uow)
+        IUnitOfWork uow, IPosAuditLogRepository? audit = null)
     {
         _conflicts = conflicts;
         _uow = uow;
+        _audit = audit;
     }
 
     public async Task<Result<SyncConflictResponse>> Handle(ResolveSyncConflictCommand cmd,
         CancellationToken ct)
     {
+        var actorResult = PosActor.Require(cmd.Actor);
+        if (actorResult.IsFailure)
+        {
+            return Result<SyncConflictResponse>.Failure(actorResult.Error!);
+        }
+
         var conflict = await _conflicts.GetByIdAsync(cmd.ConflictId, ct);
         if (conflict is null)
         {
             return Result<SyncConflictResponse>.Failure(Errors.NotFound("SyncConflict"));
         }
 
-        var resolved = conflict.Resolve(cmd.Request.ResolvedBy, cmd.Request.Resolution);
+        var resolved = conflict.Resolve(actorResult.Value!.UserId, cmd.Request.Resolution);
         if (resolved.IsFailure)
         {
             return Result<SyncConflictResponse>.Failure(resolved.Error!);
         }
 
+        _audit?.Add(Domain.PosAuditLog.Create(null, null, actorResult.Value.UserId, null,
+            Domain.PosAuditLog.SyncConflictResolved, "SyncConflict", conflict.Id,
+            cmd.Request.Resolution, $"document={conflict.DocumentType}:{conflict.DocumentId}").Value!);
         await _uow.SaveChangesAsync(ct);
         return Result<SyncConflictResponse>.Success(SyncConflictResponse.From(conflict));
     }

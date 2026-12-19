@@ -13,7 +13,11 @@ public sealed record AddSalePaymentRequest(string Method, decimal Amount, string
 
 public sealed record UpdateSalePaymentStatusRequest(string Status);
 
-public sealed record VoidSaleRequest(string ReasonCode, Guid VoidedBy, Guid ApprovedBy);
+/// <summary>VoidedBy is the JWT actor; ApprovedBy is the manager who
+/// authenticated with their own token (X-Approver-Authorization). Neither is
+/// accepted from the body (Slice 3, S-E2.1) — a forged GUID here is ignored
+/// by JSON binding because the fields no longer exist.</summary>
+public sealed record VoidSaleRequest(string ReasonCode);
 
 public sealed record SaleResponse(Guid Id, string InvoiceNumber, Guid StoreId, Guid TillId,
     Guid? DaySessionId, Guid? CustomerId, string Status, decimal Subtotal,

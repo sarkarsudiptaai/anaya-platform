@@ -8,15 +8,17 @@ using MediatR;
 namespace Anaya.Pos.Application.Commands.DaySessions;
 
 /// <summary>
-/// Closes an OPEN day session with counted cash. ExpectedCash is computed
-/// here, not typed: opening cash plus the cash taken on the day's COMPLETED
-/// sales, capped per sale at its grand total — overpayment beyond the total
-/// is change given back, not cash held. Only AUTHORISED and CAPTURED cash
-/// payments count; VOIDED and RETURNED sales are excluded (their money went
-/// back). Variance is ClosingCash minus ExpectedCash, so a short till shows
-/// negative. Emits <c>PosDaySessionClosed</c>.
+/// Closes an OPEN day session with counted cash (Slice 3: S-E2.1 actor,
+/// S-E2.11 store scope, S-E2.12 aggregate expected cash, S-E5.2 guards).
+/// ExpectedCash is computed by aggregate query, not typed and not
+/// page-and-summed. Close is blocked while DRAFT sales, unsynced offline
+/// documents or OPEN sync conflicts exist for the session, unless a manager
+/// overrides (pos.day.close.override, reason recorded, both actors audited)
+/// — that override is also the force-close path for a stale session.
+/// Emits <c>PosDaySessionClosed</c>.
 /// </summary>
-public sealed record CloseDaySessionCommand(Guid DaySessionId, CloseDaySessionRequest Request)
+public sealed record CloseDaySessionCommand(Guid DaySessionId, CloseDaySessionRequest Request,
+    PosActor? Actor = null, PosActor? Approver = null)
     : ICommand<DaySessionResponse>;
 
 public sealed class CloseDaySessionCommandValidator : AbstractValidator<CloseDaySessionCommand>
@@ -25,6 +27,7 @@ public sealed class CloseDaySessionCommandValidator : AbstractValidator<CloseDay
     {
         RuleFor(x => x.DaySessionId).NotEmpty();
         RuleFor(x => x.Request.ClosingCash).GreaterThanOrEqualTo(0);
+        RuleFor(x => x.Request.ForceCloseReason).MaximumLength(500);
     }
 }
 
@@ -37,10 +40,14 @@ public sealed class CloseDaySessionCommandHandler
     private readonly IUnitOfWork _uow;
     private readonly IOutboxWriter _outbox;
     private readonly ITenantProvider _tenant;
+    private readonly IOfflineSyncQueueRepository? _queue;
+    private readonly ISyncConflictRepository? _conflicts;
+    private readonly IPosAuditLogRepository? _audit;
 
     public CloseDaySessionCommandHandler(IDaySessionRepository sessions, ISaleRepository sales,
         ISalePaymentRepository payments, IUnitOfWork uow, IOutboxWriter outbox,
-        ITenantProvider tenant)
+        ITenantProvider tenant, IOfflineSyncQueueRepository? queue = null,
+        ISyncConflictRepository? conflicts = null, IPosAuditLogRepository? audit = null)
     {
         _sessions = sessions;
         _sales = sales;
@@ -48,15 +55,31 @@ public sealed class CloseDaySessionCommandHandler
         _uow = uow;
         _outbox = outbox;
         _tenant = tenant;
+        _queue = queue;
+        _conflicts = conflicts;
+        _audit = audit;
     }
 
     public async Task<Result<DaySessionResponse>> Handle(CloseDaySessionCommand cmd,
         CancellationToken ct)
     {
+        var actorResult = PosActor.Require(cmd.Actor);
+        if (actorResult.IsFailure)
+        {
+            return Result<DaySessionResponse>.Failure(actorResult.Error!);
+        }
+
+        var actor = actorResult.Value!;
         var session = await _sessions.GetByIdAsync(cmd.DaySessionId, ct);
         if (session is null)
         {
             return Result<DaySessionResponse>.Failure(Errors.NotFound("DaySession"));
+        }
+
+        var scope = actor.RequireStore(session.StoreId);
+        if (scope.IsFailure)
+        {
+            return Result<DaySessionResponse>.Failure(scope.Error!);
         }
 
         if (session.Status != Domain.DaySession.Open)
@@ -65,13 +88,40 @@ public sealed class CloseDaySessionCommandHandler
                 $"Only an OPEN day session can be closed (current status: {session.Status})."));
         }
 
-        var expectedCash = await ComputeExpectedCashAsync(session, ct);
+        var blockers = await CountBlockersAsync(session.Id, ct);
+        PosActor? approver = null;
+        if (blockers.Total > 0)
+        {
+            if (string.IsNullOrWhiteSpace(cmd.Request.ForceCloseReason))
+            {
+                return Result<DaySessionResponse>.Failure(Errors.Conflict(
+                    $"Day cannot close: {blockers.Describe()}. Finish them, or force-close with a reason and manager approval."));
+            }
 
-        var closed = session.Close(cmd.Request.ClosingCash, expectedCash);
+            var approverResult = PosActor.RequireApprover(actor, cmd.Approver,
+                "pos.day.close.override", session.StoreId);
+            if (approverResult.IsFailure)
+            {
+                return Result<DaySessionResponse>.Failure(approverResult.Error!);
+            }
+
+            approver = approverResult.Value!;
+        }
+
+        var expectedCash = await _sales.GetExpectedCashAsync(session, ct);
+
+        var closed = session.Close(cmd.Request.ClosingCash, expectedCash, actor.UserId,
+            approver is null ? null : cmd.Request.ForceCloseReason, approver?.UserId);
         if (closed.IsFailure)
         {
             return Result<DaySessionResponse>.Failure(closed.Error!);
         }
+
+        _audit?.Add(Domain.PosAuditLog.Create(session.StoreId, session.TillId, actor.UserId,
+            approver?.UserId,
+            approver is null ? Domain.PosAuditLog.DayClosed : Domain.PosAuditLog.DayCloseOverride,
+            "DaySession", session.Id, cmd.Request.ForceCloseReason,
+            $"closing={session.ClosingCash} expected={session.ExpectedCash} variance={session.Variance} blockers={blockers.Describe()}").Value!);
 
         await _outbox.AddAsync("DaySession", session.Id, nameof(PosDaySessionClosed),
             new PosDaySessionClosed(_tenant.TenantId, session.Id, session.StoreId,
@@ -82,35 +132,19 @@ public sealed class CloseDaySessionCommandHandler
         return Result<DaySessionResponse>.Success(DaySessionResponse.From(session));
     }
 
-    private async Task<decimal> ComputeExpectedCashAsync(Domain.DaySession session,
-        CancellationToken ct)
+    private async Task<Blockers> CountBlockersAsync(Guid sessionId, CancellationToken ct)
     {
-        var expected = session.OpeningCash;
-        var page = 1;
-        while (true)
-        {
-            var sales = await _sales.ListAsync(
-                s => s.DaySessionId == session.Id && s.Status == Domain.Sale.Completed,
-                new PaginationParams(page, 100), ct);
-            foreach (var sale in sales.Items)
-            {
-                var payments = await _payments.ListAsync(
-                    p => p.SaleId == sale.Id && p.Method == Domain.SalePayment.Cash
-                        && (p.Status == Domain.SalePayment.Authorised
-                            || p.Status == Domain.SalePayment.Captured),
-                    new PaginationParams(1, 100), ct);
-                var cashPaid = payments.Items.Sum(p => p.Amount);
-                expected += Math.Min(cashPaid, sale.GrandTotal);
-            }
+        var drafts = await _sales.CountDraftsAsync(sessionId, ct);
+        var unsynced = _queue is null ? 0 : await _queue.CountUnsyncedForSessionAsync(sessionId, ct);
+        var conflicts = _conflicts is null ? 0 : await _conflicts.CountOpenForSessionAsync(sessionId, ct);
+        return new Blockers(drafts, unsynced, conflicts);
+    }
 
-            if (sales.Items.Count < 100)
-            {
-                break;
-            }
+    private sealed record Blockers(int Drafts, int Unsynced, int Conflicts)
+    {
+        public int Total => Drafts + Unsynced + Conflicts;
 
-            page++;
-        }
-
-        return expected;
+        public string Describe() =>
+            $"{Drafts} draft sale(s), {Unsynced} unsynced offline document(s), {Conflicts} open sync conflict(s)";
     }
 }

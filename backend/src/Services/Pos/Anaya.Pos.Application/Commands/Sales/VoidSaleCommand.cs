@@ -15,7 +15,8 @@ namespace Anaya.Pos.Application.Commands.Sales;
 /// voided again — the status check rejects it — and a person cannot approve
 /// their own void (A02 void/discount abuse control).
 /// </summary>
-public sealed record VoidSaleCommand(Guid SaleId, VoidSaleRequest Request)
+public sealed record VoidSaleCommand(Guid SaleId, VoidSaleRequest Request,
+    PosActor? Actor = null, PosActor? Approver = null)
     : ICommand<VoidResponse>;
 
 public sealed class VoidSaleCommandValidator : AbstractValidator<VoidSaleCommand>
@@ -24,10 +25,6 @@ public sealed class VoidSaleCommandValidator : AbstractValidator<VoidSaleCommand
     {
         RuleFor(x => x.SaleId).NotEmpty();
         RuleFor(x => x.Request.ReasonCode).NotEmpty().MaximumLength(64);
-        RuleFor(x => x.Request.VoidedBy).NotEmpty();
-        RuleFor(x => x.Request.ApprovedBy).NotEmpty();
-        RuleFor(x => x.Request).Must(r => r.ApprovedBy != r.VoidedBy)
-            .WithMessage("ApprovedBy must differ from VoidedBy: a person cannot approve their own void.");
     }
 }
 
@@ -40,9 +37,11 @@ public sealed class VoidSaleCommandHandler
     private readonly IUnitOfWork _uow;
     private readonly IOutboxWriter _outbox;
     private readonly ITenantProvider _tenant;
+    private readonly IPosAuditLogRepository? _audit;
 
     public VoidSaleCommandHandler(ISaleRepository sales, ISaleLineRepository lines,
-        IVoidRepository voids, IUnitOfWork uow, IOutboxWriter outbox, ITenantProvider tenant)
+        IVoidRepository voids, IUnitOfWork uow, IOutboxWriter outbox, ITenantProvider tenant,
+        IPosAuditLogRepository? audit = null)
     {
         _sales = sales;
         _lines = lines;
@@ -50,10 +49,18 @@ public sealed class VoidSaleCommandHandler
         _uow = uow;
         _outbox = outbox;
         _tenant = tenant;
+        _audit = audit;
     }
 
     public async Task<Result<VoidResponse>> Handle(VoidSaleCommand cmd, CancellationToken ct)
     {
+        var actorResult = PosActor.Require(cmd.Actor);
+        if (actorResult.IsFailure)
+        {
+            return Result<VoidResponse>.Failure(actorResult.Error!);
+        }
+
+        var actor = actorResult.Value!;
         var sale = await _sales.GetByIdAsync(cmd.SaleId, ct);
         if (sale is null)
         {
@@ -66,9 +73,25 @@ public sealed class VoidSaleCommandHandler
                 $"Only a COMPLETED sale can be voided (current status: {sale.Status})."));
         }
 
+        var scope = actor.RequireStore(sale.StoreId);
+        if (scope.IsFailure)
+        {
+            return Result<VoidResponse>.Failure(scope.Error!);
+        }
+
+        // Approver authenticated with their own token (S-E2.1), holding
+        // pos.void.approve, different person — self-void is impossible with
+        // real identities, and a forged GUID in the body no longer exists.
+        var approverResult = PosActor.RequireApprover(actor, cmd.Approver,
+            "pos.void.approve", sale.StoreId);
+        if (approverResult.IsFailure)
+        {
+            return Result<VoidResponse>.Failure(approverResult.Error!);
+        }
+
         var request = cmd.Request;
-        var created = Domain.Void.Create(cmd.SaleId, request.ReasonCode, request.VoidedBy,
-            request.ApprovedBy);
+        var created = Domain.Void.Create(cmd.SaleId, request.ReasonCode, actor.UserId,
+            approverResult.Value!.UserId);
         if (created.IsFailure)
         {
             return Result<VoidResponse>.Failure(created.Error!);
@@ -82,6 +105,9 @@ public sealed class VoidSaleCommandHandler
 
         var voidRecord = created.Value!;
         _voids.Add(voidRecord);
+        _audit?.Add(Domain.PosAuditLog.Create(sale.StoreId, sale.TillId, actor.UserId,
+            approverResult.Value.UserId, Domain.PosAuditLog.SaleVoided, "Sale", sale.Id,
+            request.ReasonCode, $"invoice={sale.InvoiceNumber} total={sale.GrandTotal}").Value!);
 
         var lines = await ListLinesAsync(cmd.SaleId, ct);
         await _outbox.AddAsync("Sale", sale.Id, nameof(PosSaleVoided),

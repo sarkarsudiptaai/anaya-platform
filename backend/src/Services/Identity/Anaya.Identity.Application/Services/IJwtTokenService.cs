@@ -6,12 +6,14 @@ namespace Anaya.Identity.Application.Services;
 /// JWT minting for the custom auth (blueprint section 7). The Infrastructure
 /// implementation uses <c>System.IdentityModel.Tokens.Jwt</c> with an HMAC-SHA256
 /// signing key. Access-token claims: <c>sub</c> = user id, <c>tenant_id</c>,
-/// <c>email</c>, <c>role</c> (repeated), <c>perm</c> (repeated permission codes).
+/// <c>email</c>, <c>name</c>, <c>role</c> (repeated), <c>perm</c> (repeated),
+/// <c>store_id</c> (repeated UserStore assignments — Slice 3 store scoping).
 /// Only the SHA-256 hash of a refresh token is ever stored.
 /// </summary>
 public interface IJwtTokenService
 {
-    string CreateAccessToken(User user, IReadOnlyList<string> roles, IReadOnlyList<string> permissions);
+    string CreateAccessToken(User user, IReadOnlyList<string> roles, IReadOnlyList<string> permissions,
+        IReadOnlyList<Guid>? storeIds = null);
 
     /// <summary>64 random bytes, Base64Url — the raw token, shown to the caller once.</summary>
     string CreateRefreshToken();

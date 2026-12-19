@@ -77,6 +77,14 @@ public sealed class HandlerTests
     private static readonly Guid VoidedBy = Guid.NewGuid();
     private static readonly Guid ApprovedBy = Guid.NewGuid();
 
+    // Slice 3 actors: JWT-derived in production, explicit here. Actor is the
+    // cashier/manager acting; ApproverActor is the step-up manager.
+    private static readonly PosActor Actor = PosActor.Unrestricted(OpenedBy,
+        "pos.sell", "pos.day.open", "pos.day.close", "pos.void", "pos.sync.resolve");
+    private static readonly PosActor VoidActor = PosActor.Unrestricted(VoidedBy, "pos.void");
+    private static readonly PosActor ApproverActor = PosActor.Unrestricted(ApprovedBy,
+        "pos.void.approve", "pos.day.close.override", "pos.day.reopen");
+
     // ------------------------------------------------------------------
     // Day sessions.
     // ------------------------------------------------------------------
@@ -87,7 +95,7 @@ public sealed class HandlerTests
         var world = new World();
 
         var result = await world.OpenDaySessionHandler().Handle(
-            new OpenDaySessionCommand(new OpenDaySessionRequest(StoreId, TillId, OpenedBy, 5000m)),
+            new OpenDaySessionCommand(new OpenDaySessionRequest(StoreId, TillId, 5000m), Actor),
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
@@ -114,7 +122,7 @@ public sealed class HandlerTests
         world.SeedSession();
 
         var duplicate = await world.OpenDaySessionHandler().Handle(
-            new OpenDaySessionCommand(new OpenDaySessionRequest(StoreId, TillId, OpenedBy, 5000m)),
+            new OpenDaySessionCommand(new OpenDaySessionRequest(StoreId, TillId, 5000m), Actor),
             CancellationToken.None);
 
         duplicate.IsFailure.Should().BeTrue();
@@ -129,27 +137,37 @@ public sealed class HandlerTests
         world.SeedSession();
 
         var result = await world.OpenDaySessionHandler().Handle(
-            new OpenDaySessionCommand(new OpenDaySessionRequest(StoreId, Guid.NewGuid(), OpenedBy, 1000m)),
+            new OpenDaySessionCommand(new OpenDaySessionRequest(StoreId, Guid.NewGuid(), 1000m), Actor),
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
     }
 
     [Fact]
-    public async Task OpenDaySession_AfterClose_Succeeds()
+    public async Task OpenDaySession_AfterClose_WithoutApprover_Conflict_WithApprover_Succeeds()
     {
         var world = new World();
         var session = world.SeedSession();
         var closed = await world.CloseDaySessionHandler().Handle(
-            new CloseDaySessionCommand(session.Id, new CloseDaySessionRequest(5000m)),
+            new CloseDaySessionCommand(session.Id, new CloseDaySessionRequest(5000m), Actor),
             CancellationToken.None);
         closed.IsSuccess.Should().BeTrue();
 
+        var blocked = await world.OpenDaySessionHandler().Handle(
+            new OpenDaySessionCommand(new OpenDaySessionRequest(StoreId, TillId, 5000m), Actor),
+            CancellationToken.None);
+        blocked.IsFailure.Should().BeTrue();
+        blocked.Error!.Code.Should().Be("conflict");
+
         var reopened = await world.OpenDaySessionHandler().Handle(
-            new OpenDaySessionCommand(new OpenDaySessionRequest(StoreId, TillId, OpenedBy, 5000m)),
+            new OpenDaySessionCommand(
+                new OpenDaySessionRequest(StoreId, TillId, 5000m, "Till closed by mistake"),
+                Actor, ApproverActor),
             CancellationToken.None);
 
         reopened.IsSuccess.Should().BeTrue();
+        reopened.Value!.ReopenOfSessionId.Should().Be(session.Id);
+        reopened.Value.ReopenApprovedBy.Should().Be(ApprovedBy);
     }
 
     [Fact]
@@ -159,7 +177,7 @@ public sealed class HandlerTests
         var session = world.SeedSession(openingCash: 5000m);
 
         var result = await world.CloseDaySessionHandler().Handle(
-            new CloseDaySessionCommand(session.Id, new CloseDaySessionRequest(5000m)),
+            new CloseDaySessionCommand(session.Id, new CloseDaySessionRequest(5000m), Actor),
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
@@ -192,7 +210,7 @@ public sealed class HandlerTests
         // Cash 150 on a 150 sale, then voided: excluded.
         var voided = await world.SeedCompletedSaleAsync(session.Id, "INV-4", 150m, ("CASH", 150m, "AUTHORISED"));
         var voidResult = await world.VoidSaleHandler().Handle(
-            new VoidSaleCommand(voided, new VoidSaleRequest("CUSTOMER_LEFT", VoidedBy, ApprovedBy)),
+            new VoidSaleCommand(voided, new VoidSaleRequest("CUSTOMER_LEFT"), VoidActor, ApproverActor),
             CancellationToken.None);
         voidResult.IsSuccess.Should().BeTrue();
         // DRAFT sale with cash: not completed, excluded.
@@ -214,7 +232,7 @@ public sealed class HandlerTests
 
         // Expected: 5000 + 330 (capped) + 200 = 5530.
         var result = await world.CloseDaySessionHandler().Handle(
-            new CloseDaySessionCommand(session.Id, new CloseDaySessionRequest(5500m)),
+            new CloseDaySessionCommand(session.Id, new CloseDaySessionRequest(5500m, "Draft INV-5 left open at close"), Actor, ApproverActor),
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
@@ -228,12 +246,12 @@ public sealed class HandlerTests
         var world = new World();
         var session = world.SeedSession();
         var closed = await world.CloseDaySessionHandler().Handle(
-            new CloseDaySessionCommand(session.Id, new CloseDaySessionRequest(5000m)),
+            new CloseDaySessionCommand(session.Id, new CloseDaySessionRequest(5000m), Actor),
             CancellationToken.None);
         closed.IsSuccess.Should().BeTrue();
 
         var again = await world.CloseDaySessionHandler().Handle(
-            new CloseDaySessionCommand(session.Id, new CloseDaySessionRequest(5000m)),
+            new CloseDaySessionCommand(session.Id, new CloseDaySessionRequest(5000m), Actor),
             CancellationToken.None);
 
         again.IsFailure.Should().BeTrue();
@@ -246,7 +264,7 @@ public sealed class HandlerTests
         var world = new World();
 
         var result = await world.CloseDaySessionHandler().Handle(
-            new CloseDaySessionCommand(Guid.NewGuid(), new CloseDaySessionRequest(5000m)),
+            new CloseDaySessionCommand(Guid.NewGuid(), new CloseDaySessionRequest(5000m), Actor),
             CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
@@ -265,7 +283,7 @@ public sealed class HandlerTests
 
         var result = await world.CreateSaleHandler().Handle(
             new CreateSaleCommand(new CreateSaleRequest("INV-1001", StoreId, TillId, session.Id,
-                null, false, "key-1")),
+                null, false, "key-1"), Actor),
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
@@ -281,13 +299,13 @@ public sealed class HandlerTests
         var world = new World();
         var session = world.SeedSession();
         var closed = await world.CloseDaySessionHandler().Handle(
-            new CloseDaySessionCommand(session.Id, new CloseDaySessionRequest(5000m)),
+            new CloseDaySessionCommand(session.Id, new CloseDaySessionRequest(5000m), Actor),
             CancellationToken.None);
         closed.IsSuccess.Should().BeTrue();
 
         var result = await world.CreateSaleHandler().Handle(
             new CreateSaleCommand(new CreateSaleRequest("INV-1001", StoreId, TillId, session.Id,
-                null, false, "key-1")),
+                null, false, "key-1"), Actor),
             CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
@@ -301,7 +319,7 @@ public sealed class HandlerTests
 
         var result = await world.CreateSaleHandler().Handle(
             new CreateSaleCommand(new CreateSaleRequest("INV-1001", StoreId, TillId, Guid.NewGuid(),
-                null, false, "key-1")),
+                null, false, "key-1"), Actor),
             CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
@@ -317,7 +335,7 @@ public sealed class HandlerTests
 
         var result = await world.CreateSaleHandler().Handle(
             new CreateSaleCommand(new CreateSaleRequest("INV-1001", StoreId, TillId, session.Id,
-                null, false, "key-2")),
+                null, false, "key-2"), Actor),
             CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
@@ -333,7 +351,7 @@ public sealed class HandlerTests
 
         var replay = await world.CreateSaleHandler().Handle(
             new CreateSaleCommand(new CreateSaleRequest("INV-1002", StoreId, TillId, session.Id,
-                null, false, "key-1")),
+                null, false, "key-1"), Actor),
             CancellationToken.None);
 
         replay.IsSuccess.Should().BeTrue();
@@ -629,7 +647,7 @@ public sealed class HandlerTests
         world.SeedPayment(sale.Id, "CASH", 224.20m, "AUTHORISED");
 
         var result = await world.CompleteSaleHandler().Handle(
-            new CompleteSaleCommand(sale.Id), CancellationToken.None);
+            new CompleteSaleCommand(sale.Id, Actor), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
         result.Value!.Status.Should().Be(Sale.Completed);
@@ -656,7 +674,7 @@ public sealed class HandlerTests
         var sale = world.SeedDraftSale(session.Id, "INV-1001", "key-1");
 
         var result = await world.CompleteSaleHandler().Handle(
-            new CompleteSaleCommand(sale.Id), CancellationToken.None);
+            new CompleteSaleCommand(sale.Id, Actor), CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("validation");
@@ -674,7 +692,7 @@ public sealed class HandlerTests
         world.SeedPayment(sale.Id, "CASH", 50m, "AUTHORISED");
 
         var result = await world.CompleteSaleHandler().Handle(
-            new CompleteSaleCommand(sale.Id), CancellationToken.None);
+            new CompleteSaleCommand(sale.Id, Actor), CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("validation");
@@ -691,7 +709,7 @@ public sealed class HandlerTests
         world.SeedPayment(sale.Id, "CARD", 100m, "FAILED");
 
         var result = await world.CompleteSaleHandler().Handle(
-            new CompleteSaleCommand(sale.Id), CancellationToken.None);
+            new CompleteSaleCommand(sale.Id, Actor), CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("validation");
@@ -708,7 +726,7 @@ public sealed class HandlerTests
         world.SeedPayment(sale.Id, "CARD", 100m, "REFUNDED");
 
         var result = await world.CompleteSaleHandler().Handle(
-            new CompleteSaleCommand(sale.Id), CancellationToken.None);
+            new CompleteSaleCommand(sale.Id, Actor), CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("validation");
@@ -726,7 +744,7 @@ public sealed class HandlerTests
         world.SeedPayment(sale.Id, "UPI", 40m, "CAPTURED");
 
         var result = await world.CompleteSaleHandler().Handle(
-            new CompleteSaleCommand(sale.Id), CancellationToken.None);
+            new CompleteSaleCommand(sale.Id, Actor), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
     }
@@ -742,7 +760,7 @@ public sealed class HandlerTests
         world.SeedPayment(sale.Id, "CASH", 500m, "AUTHORISED");
 
         var result = await world.CompleteSaleHandler().Handle(
-            new CompleteSaleCommand(sale.Id), CancellationToken.None);
+            new CompleteSaleCommand(sale.Id, Actor), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
     }
@@ -755,7 +773,7 @@ public sealed class HandlerTests
         var saleId = await world.SeedCompletedSaleAsync(session.Id, "INV-1", 100m, ("CASH", 100m, "AUTHORISED"));
 
         var result = await world.CompleteSaleHandler().Handle(
-            new CompleteSaleCommand(saleId), CancellationToken.None);
+            new CompleteSaleCommand(saleId, Actor), CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("validation");
@@ -767,7 +785,7 @@ public sealed class HandlerTests
         var world = new World();
 
         var result = await world.CompleteSaleHandler().Handle(
-            new CompleteSaleCommand(Guid.NewGuid()), CancellationToken.None);
+            new CompleteSaleCommand(Guid.NewGuid(), Actor), CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("not_found");
@@ -786,7 +804,7 @@ public sealed class HandlerTests
         var saleId = await world.SeedCompletedSaleAsync(session.Id, "INV-1", 330m, ("CASH", 330m, "AUTHORISED"), sku);
 
         var result = await world.VoidSaleHandler().Handle(
-            new VoidSaleCommand(saleId, new VoidSaleRequest("CUSTOMER_LEFT", VoidedBy, ApprovedBy)),
+            new VoidSaleCommand(saleId, new VoidSaleRequest("CUSTOMER_LEFT"), VoidActor, ApproverActor),
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
@@ -813,7 +831,7 @@ public sealed class HandlerTests
         var sale = world.SeedDraftSale(session.Id, "INV-1001", "key-1");
 
         var result = await world.VoidSaleHandler().Handle(
-            new VoidSaleCommand(sale.Id, new VoidSaleRequest("CUSTOMER_LEFT", VoidedBy, ApprovedBy)),
+            new VoidSaleCommand(sale.Id, new VoidSaleRequest("CUSTOMER_LEFT"), VoidActor, ApproverActor),
             CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
@@ -828,12 +846,12 @@ public sealed class HandlerTests
         var session = world.SeedSession();
         var saleId = await world.SeedCompletedSaleAsync(session.Id, "INV-1", 100m, ("CASH", 100m, "AUTHORISED"));
         var first = await world.VoidSaleHandler().Handle(
-            new VoidSaleCommand(saleId, new VoidSaleRequest("CUSTOMER_LEFT", VoidedBy, ApprovedBy)),
+            new VoidSaleCommand(saleId, new VoidSaleRequest("CUSTOMER_LEFT"), VoidActor, ApproverActor),
             CancellationToken.None);
         first.IsSuccess.Should().BeTrue();
 
         var second = await world.VoidSaleHandler().Handle(
-            new VoidSaleCommand(saleId, new VoidSaleRequest("CUSTOMER_LEFT", VoidedBy, ApprovedBy)),
+            new VoidSaleCommand(saleId, new VoidSaleRequest("CUSTOMER_LEFT"), VoidActor, ApproverActor),
             CancellationToken.None);
 
         second.IsFailure.Should().BeTrue();
@@ -849,7 +867,7 @@ public sealed class HandlerTests
         var saleId = await world.SeedCompletedSaleAsync(session.Id, "INV-1", 100m, ("CASH", 100m, "AUTHORISED"));
 
         var result = await world.VoidSaleHandler().Handle(
-            new VoidSaleCommand(saleId, new VoidSaleRequest("CUSTOMER_LEFT", VoidedBy, VoidedBy)),
+            new VoidSaleCommand(saleId, new VoidSaleRequest("CUSTOMER_LEFT"), VoidActor, VoidActor),
             CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
@@ -863,7 +881,7 @@ public sealed class HandlerTests
         var world = new World();
 
         var result = await world.VoidSaleHandler().Handle(
-            new VoidSaleCommand(Guid.NewGuid(), new VoidSaleRequest("CUSTOMER_LEFT", VoidedBy, ApprovedBy)),
+            new VoidSaleCommand(Guid.NewGuid(), new VoidSaleRequest("CUSTOMER_LEFT"), VoidActor, ApproverActor),
             CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
@@ -1149,7 +1167,7 @@ public sealed class HandlerTests
         var conflict = world.Conflicts.Items[0];
         var resolved = await world.ResolveSyncConflictHandler().Handle(
             new ResolveSyncConflictCommand(conflict.Id,
-                new ResolveSyncConflictRequest(Guid.NewGuid(), "SERVER_WINS")),
+                new ResolveSyncConflictRequest("SERVER_WINS"), Actor),
             CancellationToken.None);
         resolved.IsSuccess.Should().BeTrue();
 
@@ -1214,16 +1232,16 @@ public sealed class HandlerTests
     {
         var world = new World();
         var conflict = world.SeedConflict("SALE", Guid.NewGuid());
-        var resolver = Guid.NewGuid();
+        // ResolvedBy is the JWT actor now (Slice 3), not a body GUID.
 
         var result = await world.ResolveSyncConflictHandler().Handle(
             new ResolveSyncConflictCommand(conflict.Id,
-                new ResolveSyncConflictRequest(resolver, "SERVER_WINS")),
+                new ResolveSyncConflictRequest("SERVER_WINS"), Actor),
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
         result.Value!.Status.Should().Be(SyncConflict.Resolved);
-        result.Value.ResolvedBy.Should().Be(resolver);
+        result.Value.ResolvedBy.Should().Be(Actor.UserId);
         result.Value.Resolution.Should().Be("SERVER_WINS");
     }
 
@@ -1234,13 +1252,13 @@ public sealed class HandlerTests
         var conflict = world.SeedConflict("SALE", Guid.NewGuid());
         var resolved = await world.ResolveSyncConflictHandler().Handle(
             new ResolveSyncConflictCommand(conflict.Id,
-                new ResolveSyncConflictRequest(Guid.NewGuid(), "SERVER_WINS")),
+                new ResolveSyncConflictRequest("SERVER_WINS"), Actor),
             CancellationToken.None);
         resolved.IsSuccess.Should().BeTrue();
 
         var again = await world.ResolveSyncConflictHandler().Handle(
             new ResolveSyncConflictCommand(conflict.Id,
-                new ResolveSyncConflictRequest(Guid.NewGuid(), "LOCAL_WINS")),
+                new ResolveSyncConflictRequest("LOCAL_WINS"), Actor),
             CancellationToken.None);
 
         again.IsFailure.Should().BeTrue();
@@ -1254,7 +1272,7 @@ public sealed class HandlerTests
 
         var result = await world.ResolveSyncConflictHandler().Handle(
             new ResolveSyncConflictCommand(Guid.NewGuid(),
-                new ResolveSyncConflictRequest(Guid.NewGuid(), "SERVER_WINS")),
+                new ResolveSyncConflictRequest("SERVER_WINS"), Actor),
             CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
@@ -1289,7 +1307,7 @@ public sealed class HandlerTests
         var open = world.SeedSession();
         var closed = world.SeedSession();
         var closedResult = await world.CloseDaySessionHandler().Handle(
-            new CloseDaySessionCommand(closed.Id, new CloseDaySessionRequest(5000m)),
+            new CloseDaySessionCommand(closed.Id, new CloseDaySessionRequest(5000m), Actor),
             CancellationToken.None);
         closedResult.IsSuccess.Should().BeTrue();
         world.SeedSession(storeId: Guid.NewGuid());
@@ -1394,7 +1412,7 @@ public sealed class HandlerTests
         var session = world.SeedSession();
         var saleId = await world.SeedCompletedSaleAsync(session.Id, "INV-1", 100m, ("CASH", 100m, "AUTHORISED"));
         var voided = await world.VoidSaleHandler().Handle(
-            new VoidSaleCommand(saleId, new VoidSaleRequest("CUSTOMER_LEFT", VoidedBy, ApprovedBy)),
+            new VoidSaleCommand(saleId, new VoidSaleRequest("CUSTOMER_LEFT"), VoidActor, ApproverActor),
             CancellationToken.None);
         voided.IsSuccess.Should().BeTrue();
 
@@ -1471,7 +1489,7 @@ public sealed class HandlerTests
         world.RecalculateSale(sale.Id);
         world.SeedPayment(sale.Id, "CASH", lines.Sum(l => l.Qty) * 100m, "AUTHORISED");
         var completed = await world.CompleteSaleHandler().Handle(
-            new CompleteSaleCommand(sale.Id), CancellationToken.None);
+            new CompleteSaleCommand(sale.Id, Actor), CancellationToken.None);
         completed.IsSuccess.Should().BeTrue();
         return sale;
     }
@@ -1580,7 +1598,7 @@ public sealed class HandlerTests
         var sale = await SeedCompletedSaleWithLinesAsync(world, (skuId, 2m));
         var voided = await world.VoidSaleHandler().Handle(
             new VoidSaleCommand(sale.Id,
-                new VoidSaleRequest("CUSTOMER_LEFT", VoidedBy, ApprovedBy)),
+                new VoidSaleRequest("CUSTOMER_LEFT"), VoidActor, ApproverActor),
             CancellationToken.None);
         voided.IsSuccess.Should().BeTrue();
 
@@ -1638,17 +1656,19 @@ public sealed class HandlerTests
         public FakeVoidRepository Voids { get; }
         public FakeOfflineSyncQueueRepository Queue { get; }
         public FakeSyncConflictRepository Conflicts { get; }
+        public FakePosAuditLogRepository Audit { get; }
         public FakeInboxStore Inbox { get; } = new();
 
         public World()
         {
             Sessions = new FakeDaySessionRepository(Db.Sessions);
-            Sales = new FakeSaleRepository(Db.Sales);
+            Sales = new FakeSaleRepository(Db.Sales, Db.Payments);
             Lines = new FakeSaleLineRepository(Db.Lines);
             Payments = new FakeSalePaymentRepository(Db.Payments);
             Voids = new FakeVoidRepository(Db.Voids);
-            Queue = new FakeOfflineSyncQueueRepository(Db.Queue);
-            Conflicts = new FakeSyncConflictRepository(Db.Conflicts);
+            Queue = new FakeOfflineSyncQueueRepository(Db.Queue, Db.Sales);
+            Conflicts = new FakeSyncConflictRepository(Db.Conflicts, Db.Sales);
+            Audit = new FakePosAuditLogRepository(Db.AuditLogs);
             Uow = new FakeUnitOfWork();
             Uow.RegisterFlush(Sessions.Flush);
             Uow.RegisterFlush(Sales.Flush);
@@ -1657,6 +1677,7 @@ public sealed class HandlerTests
             Uow.RegisterFlush(Voids.Flush);
             Uow.RegisterFlush(Queue.Flush);
             Uow.RegisterFlush(Conflicts.Flush);
+            Uow.RegisterFlush(Audit.Flush);
             Uow.RegisterFlush(Inbox.Flush);
         }
 
@@ -1665,9 +1686,9 @@ public sealed class HandlerTests
         // -- handler factories -------------------------------------------
 
         public OpenDaySessionCommandHandler OpenDaySessionHandler() =>
-            new(Sessions, Uow, Outbox, Tenant);
+            new(Sessions, Uow, Outbox, Tenant, Audit);
         public CloseDaySessionCommandHandler CloseDaySessionHandler() =>
-            new(Sessions, Sales, Payments, Uow, Outbox, Tenant);
+            new(Sessions, Sales, Payments, Uow, Outbox, Tenant, Queue, Conflicts, Audit);
 
         public CreateSaleCommandHandler CreateSaleHandler() =>
             new(Sales, Sessions, Uow);
@@ -1680,9 +1701,9 @@ public sealed class HandlerTests
         public UpdateSalePaymentStatusCommandHandler UpdateSalePaymentStatusHandler() =>
             new(Payments, Uow);
         public CompleteSaleCommandHandler CompleteSaleHandler() =>
-            new(Sales, Lines, Payments, Uow, Outbox, Tenant);
+            new(Sales, Lines, Payments, Uow, Outbox, Tenant, Sessions);
         public VoidSaleCommandHandler VoidSaleHandler() =>
-            new(Sales, Lines, Voids, Uow, Outbox, Tenant);
+            new(Sales, Lines, Voids, Uow, Outbox, Tenant, Audit);
         public MarkSaleSyncedCommandHandler MarkSaleSyncedHandler() =>
             new(Sales, Uow);
 
@@ -1700,7 +1721,7 @@ public sealed class HandlerTests
         public CreateSyncConflictCommandHandler CreateSyncConflictHandler() =>
             new(Conflicts, Uow, Outbox, Tenant);
         public ResolveSyncConflictCommandHandler ResolveSyncConflictHandler() =>
-            new(Conflicts, Uow);
+            new(Conflicts, Uow, Audit);
 
         public ReturnReceivedHandler ReturnReceivedHandler() =>
             new(Inbox, Sales, Lines, Uow);
@@ -1797,7 +1818,7 @@ public sealed class HandlerTests
             }
 
             var completed = await CompleteSaleHandler().Handle(
-                new CompleteSaleCommand(sale.Id), CancellationToken.None);
+                new CompleteSaleCommand(sale.Id, Actor), CancellationToken.None);
             if (completed.IsFailure)
             {
                 throw new InvalidOperationException(
@@ -1837,6 +1858,7 @@ internal sealed class FakeDatabase
     public List<Domain.Void> Voids { get; } = new();
     public List<OfflineSyncQueue> Queue { get; } = new();
     public List<SyncConflict> Conflicts { get; } = new();
+    public List<PosAuditLog> AuditLogs { get; } = new();
 }
 
 /// <summary>
@@ -1974,9 +1996,26 @@ internal sealed class FakeDaySessionRepository : InMemoryRepository<DaySession>,
 
 internal sealed class FakeSaleRepository : InMemoryRepository<Sale>, ISaleRepository
 {
-    public FakeSaleRepository(List<Sale> store) : base(store)
+    private readonly List<SalePayment> _payments;
+
+    public FakeSaleRepository(List<Sale> store, List<SalePayment> payments) : base(store)
     {
+        _payments = payments;
     }
+
+    public Task<decimal> GetExpectedCashAsync(DaySession session, CancellationToken ct = default)
+    {
+        var cash = Items
+            .Where(s => s.DaySessionId == session.Id && s.Status == Sale.Completed)
+            .Sum(s => Math.Min(
+                _payments.Where(p => p.SaleId == s.Id && p.Method == SalePayment.Cash
+                    && SalePayment.CountsTowardTotal(p.Status)).Sum(p => p.Amount),
+                s.GrandTotal));
+        return Task.FromResult(session.OpeningCash + cash);
+    }
+
+    public Task<int> CountDraftsAsync(Guid daySessionId, CancellationToken ct = default) =>
+        Task.FromResult(Items.Count(s => s.DaySessionId == daySessionId && s.Status == Sale.Draft));
 }
 
 internal sealed class FakeSaleLineRepository : InMemoryRepository<SaleLine>, ISaleLineRepository
@@ -1991,6 +2030,10 @@ internal sealed class FakeSalePaymentRepository : InMemoryRepository<SalePayment
     public FakeSalePaymentRepository(List<SalePayment> store) : base(store)
     {
     }
+
+    public Task<decimal> SumCountingTowardTotalAsync(Guid saleId, CancellationToken ct = default) =>
+        Task.FromResult(Items.Where(p => p.SaleId == saleId
+            && SalePayment.CountsTowardTotal(p.Status)).Sum(p => p.Amount));
 }
 
 internal sealed class FakeVoidRepository : InMemoryRepository<Domain.Void>, IVoidRepository
@@ -2002,14 +2045,41 @@ internal sealed class FakeVoidRepository : InMemoryRepository<Domain.Void>, IVoi
 
 internal sealed class FakeOfflineSyncQueueRepository : InMemoryRepository<OfflineSyncQueue>, IOfflineSyncQueueRepository
 {
-    public FakeOfflineSyncQueueRepository(List<OfflineSyncQueue> store) : base(store)
+    private readonly List<Sale> _sales;
+
+    public FakeOfflineSyncQueueRepository(List<OfflineSyncQueue> store, List<Sale> sales) : base(store)
     {
+        _sales = sales;
+    }
+
+    public Task<int> CountUnsyncedForSessionAsync(Guid daySessionId, CancellationToken ct = default)
+    {
+        var saleIds = _sales.Where(s => s.DaySessionId == daySessionId).Select(s => s.Id).ToHashSet();
+        return Task.FromResult(Items.Count(q => q.Status != OfflineSyncQueue.Synced
+            && saleIds.Contains(q.DocumentId)));
     }
 }
 
 internal sealed class FakeSyncConflictRepository : InMemoryRepository<SyncConflict>, ISyncConflictRepository
 {
-    public FakeSyncConflictRepository(List<SyncConflict> store) : base(store)
+    private readonly List<Sale> _sales;
+
+    public FakeSyncConflictRepository(List<SyncConflict> store, List<Sale> sales) : base(store)
+    {
+        _sales = sales;
+    }
+
+    public Task<int> CountOpenForSessionAsync(Guid daySessionId, CancellationToken ct = default)
+    {
+        var saleIds = _sales.Where(s => s.DaySessionId == daySessionId).Select(s => s.Id).ToHashSet();
+        return Task.FromResult(Items.Count(c => c.Status == SyncConflict.Open
+            && saleIds.Contains(c.DocumentId)));
+    }
+}
+
+internal sealed class FakePosAuditLogRepository : InMemoryRepository<PosAuditLog>, IPosAuditLogRepository
+{
+    public FakePosAuditLogRepository(List<PosAuditLog> store) : base(store)
     {
     }
 }

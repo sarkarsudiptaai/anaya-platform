@@ -82,7 +82,7 @@ describe('getAtp', () => {
   it('returns live false when the gateway is unreachable', async () => {
     stubFetch([new Error('fetch failed')]);
     const result = await getAtp(SKU_ID, STORE_ID);
-    expect(result).toEqual({ live: false, data: null });
+    expect(result).toEqual({ live: false, status: 0, kind: 'unreachable', data: null });
   });
 });
 
@@ -175,6 +175,6 @@ describe('getAllStockBalances', () => {
   it('returns live false when the first page fails', async () => {
     stubFetch([new Error('fetch failed')]);
     const result = await getAllStockBalances(STORE_ID);
-    expect(result).toEqual({ live: false, data: null });
+    expect(result).toEqual({ live: false, status: 0, kind: 'unreachable', data: null });
   });
 });

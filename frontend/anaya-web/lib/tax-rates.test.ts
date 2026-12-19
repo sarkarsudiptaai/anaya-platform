@@ -54,6 +54,7 @@ describe('CatalogHsnTaxRateSource.getTaxRate', () => {
     mockedGatewayJson.mockResolvedValue({
       ok: true,
       status: 200,
+      kind: 'live',
       data: {
         items: MASTERS.map((m, i) => ({
           id: `hsn-${i}`,
@@ -79,7 +80,7 @@ describe('CatalogHsnTaxRateSource.getTaxRate', () => {
   });
 
   it('returns 0 when the gateway fails — never throws', async () => {
-    mockedGatewayJson.mockResolvedValue({ ok: false, status: 502, data: null });
+    mockedGatewayJson.mockResolvedValue({ ok: false, status: 502, kind: 'unreachable', data: null });
     const source = new CatalogHsnTaxRateSource();
     expect(await source.getTaxRate({ id: 'sku-1', hsnCode: '3306' })).toBe(
       0,

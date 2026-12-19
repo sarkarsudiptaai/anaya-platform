@@ -19,8 +19,10 @@ import {
   ACCESS_TOKEN_COOKIE,
   REFRESH_TOKEN_COOKIE,
   gatewayJson,
+  getAccessToken,
   getRefreshToken,
 } from './gateway';
+import { decodeSession, isExpired, type SessionUser } from './session';
 
 /** Platform token pair, exactly as Identity returns it (AuthResponse). */
 export type AuthTokens = {
@@ -118,4 +120,16 @@ export async function logout(): Promise<void> {
   jar.delete(ACCESS_TOKEN_COOKIE);
   jar.delete(REFRESH_TOKEN_COOKIE);
   redirect(buildKeycloakLogoutUrl());
+}
+
+
+/**
+ * The signed-in user from the access-token claims (S-E11.1), or null when
+ * there is no usable/expired token. Display + gating only — every service
+ * still validates the token and its permissions.
+ */
+export async function getSessionUser(): Promise<SessionUser | null> {
+  const session = decodeSession(await getAccessToken());
+  if (!session || isExpired(session)) return null;
+  return session;
 }

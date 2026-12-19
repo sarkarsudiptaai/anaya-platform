@@ -17,6 +17,10 @@ import { gatewayJson } from './gateway';
 export type ApiResult<T> = {
   /** True only when the gateway answered 2xx with data. */
   live: boolean;
+  /** HTTP status (0 = unreachable). Demo figures may stand in only when
+   * kind is 'unreachable' — 401/403/404/5xx are honest states (S-E11.1). */
+  status: number;
+  kind: import('./session').GatewayKind;
   data: T | null;
 };
 
@@ -56,6 +60,13 @@ export type DaySession = {
   storeId: string;
   tillId: string;
   openedBy: string;
+  businessDate: string;
+  closedBy: string | null;
+  closeOverrideReason: string | null;
+  closeApprovedBy: string | null;
+  reopenOfSessionId: string | null;
+  reopenReason: string | null;
+  reopenApprovedBy: string | null;
   openedAt: string;
   openingCash: number;
   status: string;
@@ -134,10 +145,12 @@ async function get<T>(path: string): Promise<ApiResult<T>> {
   try {
     result = await gatewayJson<T>(path);
   } catch {
-    return { live: false, data: null };
+    return { live: false, status: 0, kind: 'unreachable', data: null };
   }
-  if (!result.ok || result.data === null) return { live: false, data: null };
-  return { live: true, data: result.data };
+  if (!result.ok || result.data === null) {
+    return { live: false, status: result.status, kind: result.kind, data: null };
+  }
+  return { live: true, status: result.status, kind: 'live', data: result.data };
 }
 
 /** The store's day in Asia/Kolkata, YYYY-MM-DD — the K01 period key (D8: Store x Day). */
@@ -206,12 +219,12 @@ export async function getAllTodaySales(): Promise<ApiResult<Sale[]>> {
   for (let page = 1; page <= 10; page++) {
     const result = await getTodaySales(page, 100);
     if (!result.live || result.data === null) {
-      return { live: false, data: null };
+      return { live: false, status: 0, kind: 'unreachable', data: null };
     }
     all.push(...result.data.items);
     if (result.data.items.length < 100) break;
   }
-  return { live: true, data: all };
+  return { live: true, status: 200, kind: 'live', data: all };
 }
 
 /** GET /inventory/api/stock-balances — Inventory 5006. */

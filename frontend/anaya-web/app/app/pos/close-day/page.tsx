@@ -47,6 +47,7 @@ async function closeDayAction(
   sessionId: string,
   closingCash: number,
   expectedCash: number,
+  override?: { forceCloseReason: string; approverToken: string },
 ): Promise<CloseResult> {
   'use server';
   if (mode === 'demo') {
@@ -61,7 +62,7 @@ async function closeDayAction(
     }
     return closeDemoSession(demoSession, closingCash, expectedCash);
   }
-  return closeDaySession(sessionId, closingCash);
+  return closeDaySession(sessionId, closingCash, override);
 }
 
 export default function CloseDayPage() {

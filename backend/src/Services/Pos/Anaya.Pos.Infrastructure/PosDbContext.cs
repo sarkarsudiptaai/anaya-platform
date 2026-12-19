@@ -27,11 +27,14 @@ namespace Anaya.Pos.Infrastructure;
 public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
 {
     private readonly ITenantProvider _tenantProvider;
+    private readonly IActorProvider? _actorProvider;
 
-    public PosDbContext(DbContextOptions<PosDbContext> options, ITenantProvider tenantProvider)
+    public PosDbContext(DbContextOptions<PosDbContext> options, ITenantProvider tenantProvider,
+        IActorProvider? actorProvider = null)
         : base(options)
     {
         _tenantProvider = tenantProvider;
+        _actorProvider = actorProvider;
     }
 
     public DbSet<DaySession> DaySessions => Set<DaySession>();
@@ -41,6 +44,7 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
     public DbSet<Domain.Void> Voids => Set<Domain.Void>();
     public DbSet<OfflineSyncQueue> OfflineSyncQueue => Set<OfflineSyncQueue>();
     public DbSet<SyncConflict> SyncConflicts => Set<SyncConflict>();
+    public DbSet<PosAuditLog> PosAuditLogs => Set<PosAuditLog>();
     public DbSet<OutboxEvent> OutboxEvents => Set<OutboxEvent>();
     public DbSet<InboxEvent> InboxEvents => Set<InboxEvent>();
 
@@ -53,6 +57,7 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
         ConfigureVoid(modelBuilder.Entity<Domain.Void>());
         ConfigureOfflineSyncQueue(modelBuilder.Entity<OfflineSyncQueue>());
         ConfigureSyncConflict(modelBuilder.Entity<SyncConflict>());
+        ConfigurePosAuditLog(modelBuilder.Entity<PosAuditLog>());
         ConfigureOutbox(modelBuilder.Entity<OutboxEvent>());
         ConfigureInbox(modelBuilder.Entity<InboxEvent>());
     }
@@ -78,6 +83,10 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
                 {
                     auditable.UpdatedAt = now;
                     auditable.Version = 1;
+                    // CreatedBy/UpdatedBy from the JWT actor (S-E2.1); workers
+                    // have no actor and leave them null rather than forging.
+                    auditable.CreatedBy ??= _actorProvider?.ActorId;
+                    auditable.UpdatedBy ??= _actorProvider?.ActorId;
                 }
             }
             else if (entry.State == EntityState.Modified)
@@ -86,6 +95,10 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
                 {
                     modified.UpdatedAt = now;
                     modified.Version++;
+                    if (_actorProvider?.ActorId is not null)
+                    {
+                        modified.UpdatedBy = _actorProvider.ActorId;
+                    }
                 }
             }
         }
@@ -111,7 +124,9 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
         entity.Property(e => e.UpdatedAt).HasColumnName("updated_at");
         entity.Property(e => e.CreatedBy).HasColumnName("created_by");
         entity.Property(e => e.UpdatedBy).HasColumnName("updated_by");
-        entity.Property(e => e.Version).HasColumnName("version");
+        // Optimistic concurrency (S-E2.12): Version is the token; a stale
+        // writer gets DbUpdateConcurrencyException, mapped to 409.
+        entity.Property(e => e.Version).HasColumnName("version").IsConcurrencyToken();
         entity.HasQueryFilter(e => e.TenantId == _tenantProvider.TenantId);
     }
 
@@ -121,6 +136,18 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
         e.Property(x => x.StoreId).HasColumnName("store_id");
         e.Property(x => x.TillId).HasColumnName("till_id");
         e.Property(x => x.OpenedBy).HasColumnName("opened_by");
+        e.Property(x => x.BusinessDate).HasColumnName("business_date");
+        e.Property(x => x.ClosedBy).HasColumnName("closed_by");
+        e.Property(x => x.CloseOverrideReason).HasColumnName("close_override_reason");
+        e.Property(x => x.CloseApprovedBy).HasColumnName("close_approved_by");
+        e.Property(x => x.ReopenOfSessionId).HasColumnName("reopen_of_session_id");
+        e.Property(x => x.ReopenReason).HasColumnName("reopen_reason");
+        e.Property(x => x.ReopenApprovedBy).HasColumnName("reopen_approved_by");
+        // DB-enforced single OPEN session per till (S-E5.1) — the race the
+        // handler check alone cannot close.
+        e.HasIndex(x => new { x.TenantId, x.TillId }).IsUnique()
+            .HasFilter("status = 'OPEN'").HasDatabaseName("uq_day_sessions_one_open_per_till");
+        e.HasIndex(x => new { x.TillId, x.BusinessDate });
         e.Property(x => x.OpenedAt).HasColumnName("opened_at");
         e.Property(x => x.OpeningCash).HasColumnName("opening_cash").HasColumnType("numeric(18,2)");
         e.Property(x => x.Status).HasColumnName("status");
@@ -249,6 +276,28 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
         e.HasIndex(x => x.TenantId);
         e.HasIndex(x => x.Status);
         e.HasIndex(x => new { x.DocumentType, x.DocumentId });
+    }
+
+    private void ConfigurePosAuditLog(EntityTypeBuilder<PosAuditLog> e)
+    {
+        e.ToTable("pos_audit_log", "pos");
+        e.HasKey(x => x.Id);
+        e.Property(x => x.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
+        e.Property(x => x.TenantId).HasColumnName("tenant_id");
+        e.Property(x => x.StoreId).HasColumnName("store_id");
+        e.Property(x => x.TillId).HasColumnName("till_id");
+        e.Property(x => x.ActorId).HasColumnName("actor_id");
+        e.Property(x => x.ApproverId).HasColumnName("approver_id");
+        e.Property(x => x.Action).HasColumnName("action");
+        e.Property(x => x.EntityType).HasColumnName("entity_type");
+        e.Property(x => x.EntityId).HasColumnName("entity_id");
+        e.Property(x => x.Reason).HasColumnName("reason");
+        e.Property(x => x.Details).HasColumnName("details");
+        e.Property(x => x.CreatedAt).HasColumnName("created_at");
+        e.HasQueryFilter(x => x.TenantId == _tenantProvider.TenantId);
+        e.HasIndex(x => new { x.StoreId, x.CreatedAt });
+        e.HasIndex(x => new { x.ActorId, x.CreatedAt });
+        e.HasIndex(x => x.Action);
     }
 
     private void ConfigureOutbox(EntityTypeBuilder<OutboxEvent> e)

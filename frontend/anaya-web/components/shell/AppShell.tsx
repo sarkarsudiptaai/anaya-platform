@@ -1,28 +1,38 @@
 import { DEMO } from "@/lib/demo-data";
+import { getSessionUser } from "@/lib/auth";
+import { hasPermission, roleLabel } from "@/lib/session";
 
 import LeftNav from "./LeftNav";
 import TopBar from "./TopBar";
 
 /**
- * App shell for every authenticated page: sticky top bar, grouped left nav,
- * and the page content. Server Component — interactivity lives in TopBar
- * (search) and LeftNav (mobile menu, active link) only.
- *
- * Context values come from lib/demo-data.ts until the session/tenant API
- * lands — they are the established demo figures, nothing invented.
+ * App shell for every authenticated page (Slice 3, S-E11.1): the shell
+ * knows the real user/role/permissions from JWT claims. Demo identity is
+ * shown only when there is no session (demo entry), labelled as such.
+ * Nav items are permission-gated; services still enforce every call.
  */
-export default function AppShell({ children }: { children: React.ReactNode }) {
+export default async function AppShell({ children }: { children: React.ReactNode }) {
+  const session = await getSessionUser();
+  const permissions = session?.permissions ?? [];
   return (
     <div className="flex min-h-screen flex-col bg-shell text-ink">
       <TopBar
         tenant={DEMO.tenant.name}
-        company={`${DEMO.store.name} · INR`}
-        roleLabel="Owner"
-        userName={DEMO.user.name}
+        company={
+          session
+            ? session.storeIds.length > 0
+              ? `${session.storeIds.length} store${session.storeIds.length === 1 ? "" : "s"} assigned · INR`
+              : hasPermission(session, "pos.store.unrestricted")
+                ? "All stores · INR"
+                : "No store assigned · INR"
+            : `${DEMO.store.name} · INR (demo)`
+        }
+        roleLabel={session ? roleLabel(session) : "Demo"}
+        userName={session ? session.name : DEMO.user.name}
         notificationCount={DEMO.approvalsPending.owner}
       />
       <div className="flex flex-1 flex-col items-start md:flex-row">
-        <LeftNav />
+        <LeftNav permissions={permissions} signedIn={session !== null} />
         <main className="w-full min-w-0 flex-1 px-4 py-4 md:max-w-[1180px] md:px-6 md:py-6">
           {children}
         </main>

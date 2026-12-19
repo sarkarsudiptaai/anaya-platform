@@ -41,20 +41,18 @@ public sealed class ValidatorTests
     public void OpenDaySession_Valid_And_Invalid()
     {
         var validator = new OpenDaySessionCommandValidator();
+        // OpenedBy is no longer in the body (Slice 3 S-E2.1): actor from JWT.
         Valid(validator, new OpenDaySessionCommand(
-            new OpenDaySessionRequest(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 5000m)));
+            new OpenDaySessionRequest(Guid.NewGuid(), Guid.NewGuid(), 5000m)));
 
         Invalid(validator, new OpenDaySessionCommand(
-            new OpenDaySessionRequest(Guid.Empty, Guid.NewGuid(), Guid.NewGuid(), 5000m)),
+            new OpenDaySessionRequest(Guid.Empty, Guid.NewGuid(), 5000m)),
             "Request.StoreId");
         Invalid(validator, new OpenDaySessionCommand(
-            new OpenDaySessionRequest(Guid.NewGuid(), Guid.Empty, Guid.NewGuid(), 5000m)),
+            new OpenDaySessionRequest(Guid.NewGuid(), Guid.Empty, 5000m)),
             "Request.TillId");
         Invalid(validator, new OpenDaySessionCommand(
-            new OpenDaySessionRequest(Guid.NewGuid(), Guid.NewGuid(), Guid.Empty, 5000m)),
-            "Request.OpenedBy");
-        Invalid(validator, new OpenDaySessionCommand(
-            new OpenDaySessionRequest(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), -1m)),
+            new OpenDaySessionRequest(Guid.NewGuid(), Guid.NewGuid(), -1m)),
             "Request.OpeningCash");
     }
 
@@ -205,24 +203,16 @@ public sealed class ValidatorTests
     {
         var validator = new VoidSaleCommandValidator();
         Valid(validator, new VoidSaleCommand(Guid.NewGuid(),
-            new VoidSaleRequest("CUSTOMER_LEFT", Guid.NewGuid(), Guid.NewGuid())));
+            new VoidSaleRequest("CUSTOMER_LEFT")));
 
         Invalid(validator, new VoidSaleCommand(Guid.Empty,
-            new VoidSaleRequest("R", Guid.NewGuid(), Guid.NewGuid())),
+            new VoidSaleRequest("R")),
             "SaleId");
         Invalid(validator, new VoidSaleCommand(Guid.NewGuid(),
-            new VoidSaleRequest("", Guid.NewGuid(), Guid.NewGuid())),
+            new VoidSaleRequest("")),
             "Request.ReasonCode");
-        Invalid(validator, new VoidSaleCommand(Guid.NewGuid(),
-            new VoidSaleRequest("R", Guid.Empty, Guid.NewGuid())),
-            "Request.VoidedBy");
-        Invalid(validator, new VoidSaleCommand(Guid.NewGuid(),
-            new VoidSaleRequest("R", Guid.NewGuid(), Guid.Empty)),
-            "Request.ApprovedBy");
-        var person = Guid.NewGuid();
-        Invalid(validator, new VoidSaleCommand(Guid.NewGuid(),
-            new VoidSaleRequest("R", person, person)),
-            "Request");
+        // VoidedBy/ApprovedBy left the body in Slice 3: self-approval is now
+        // rejected in the handler against real JWT identities (HandlerTests).
     }
 
     [Fact]
@@ -325,19 +315,16 @@ public sealed class ValidatorTests
     {
         var validator = new ResolveSyncConflictCommandValidator();
         Valid(validator, new ResolveSyncConflictCommand(Guid.NewGuid(),
-            new ResolveSyncConflictRequest(Guid.NewGuid(), "SERVER_WINS")));
+            new ResolveSyncConflictRequest("SERVER_WINS")));
 
         Invalid(validator, new ResolveSyncConflictCommand(Guid.Empty,
-            new ResolveSyncConflictRequest(Guid.NewGuid(), "SERVER_WINS")),
+            new ResolveSyncConflictRequest("SERVER_WINS")),
             "ConflictId");
         Invalid(validator, new ResolveSyncConflictCommand(Guid.NewGuid(),
-            new ResolveSyncConflictRequest(Guid.Empty, "SERVER_WINS")),
-            "Request.ResolvedBy");
-        Invalid(validator, new ResolveSyncConflictCommand(Guid.NewGuid(),
-            new ResolveSyncConflictRequest(Guid.NewGuid(), "")),
+            new ResolveSyncConflictRequest("")),
             "Request.Resolution");
         Invalid(validator, new ResolveSyncConflictCommand(Guid.NewGuid(),
-            new ResolveSyncConflictRequest(Guid.NewGuid(), new string('R', 501))),
+            new ResolveSyncConflictRequest(new string('R', 501))),
             "Request.Resolution");
     }
 
