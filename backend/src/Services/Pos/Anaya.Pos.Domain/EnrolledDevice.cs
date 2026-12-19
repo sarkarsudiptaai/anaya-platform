@@ -49,6 +49,9 @@ public sealed class EnrolledDevice : IAuditable
     public DateTimeOffset? OldestQueuedAt { get; private set; }
     public decimal QueuedValue { get; private set; }
     public string? PrinterStatus { get; private set; }
+    /// <summary>Highest device sequence ingested so far (S-E4.2 gap check).</summary>
+    public long LastIngestedSequence { get; private set; }
+    public DateTimeOffset? LastIngestedAt { get; private set; }
     public DateTimeOffset? RevokedAt { get; private set; }
     public string? RevokeReason { get; private set; }
     public DateTimeOffset CreatedAt { get; set; }
@@ -140,6 +143,16 @@ public sealed class EnrolledDevice : IAuditable
                 $"Pack ack cannot go backwards (acked {AckedPackVersion}, got {packVersion})."));
         AckedPackVersion = packVersion; AckedAt = now; LastSeenAt = now;
         return Result.Success();
+    }
+
+    /// <summary>Records an ingested document (S-E4.2): sequence only moves
+    /// forward; a late out-of-order document does not rewind it.</summary>
+    public void RecordIngestion(long deviceSequence, DateTimeOffset now)
+    {
+        if (deviceSequence > LastIngestedSequence)
+            LastIngestedSequence = deviceSequence;
+        LastIngestedAt = now;
+        LastSeenAt = now;
     }
 
     public bool IsUsableFor(Guid storeId, Guid tillId) =>

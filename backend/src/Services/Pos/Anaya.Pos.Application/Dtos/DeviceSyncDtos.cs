@@ -33,13 +33,14 @@ public sealed record DeviceResponse(Guid Id, Guid StoreId, Guid? TillId, string 
     string? PeripheralProfile, string? AppVersion, string? Platform,
     DateTimeOffset? LastSeenAt, long AckedPackVersion, DateTimeOffset? AckedAt,
     int QueueDepth, DateTimeOffset? OldestQueuedAt, decimal QueuedValue,
-    string? PrinterStatus, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, int Version)
+    string? PrinterStatus, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, int Version,
+    long LastIngestedSequence = 0, DateTimeOffset? LastIngestedAt = null)
 {
     public static DeviceResponse From(EnrolledDevice e) => new(e.Id, e.StoreId, e.TillId,
         e.DeviceType, e.Code, e.Name, e.Status, e.PriceListId, e.Capabilities,
         e.PeripheralProfile, e.AppVersion, e.Platform, e.LastSeenAt, e.AckedPackVersion,
         e.AckedAt, e.QueueDepth, e.OldestQueuedAt, e.QueuedValue, e.PrinterStatus,
-        e.CreatedAt, e.UpdatedAt, e.Version);
+        e.CreatedAt, e.UpdatedAt, e.Version, e.LastIngestedSequence, e.LastIngestedAt);
 }
 
 /// <summary>Fleet health row (S-E3.4): online = heartbeat within 5 minutes;
@@ -47,7 +48,12 @@ public sealed record DeviceResponse(Guid Id, Guid StoreId, Guid? TillId, string 
 /// than the stale threshold (default 24h, Pos:SyncStaleHours).</summary>
 public sealed record DeviceHealthResponse(DeviceResponse Device, bool IsOnline,
     long LatestPackVersion, long SyncLagVersions, bool IsStale,
-    DateTimeOffset? LastClosedDayAt, Guid? EffectivePriceListId);
+    DateTimeOffset? LastClosedDayAt, Guid? EffectivePriceListId,
+    // Real queue state from ingestion (S-E4.6). Device.QueueDepth etc.
+    // remain the device-reported figures for documents not yet uploaded.
+    int IngestionRejectedCount = 0, int OpenConflictCount = 0,
+    DateTimeOffset? IngestionOldestPendingAt = null,
+    decimal IngestionPendingValue = 0);
 
 // ---- Assortment + store price list (S-E3.3, S-E2.11 remainder) ----
 public sealed record SetAssortmentRequest(Guid StoreId, Guid SkuId, string Status,

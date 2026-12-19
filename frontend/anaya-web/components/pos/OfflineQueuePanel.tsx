@@ -1,29 +1,58 @@
-// The offline queue panel — the till's outbox, on the sell page (live
-// mode only). Queued sales are REAL sales waiting for the server, not
-// demo figures: each row shows QUEUED / SYNCING / SYNCED / FAILED /
-// CONFLICT, and a Sync button posts the draft to POS (idempotent replay
-// by invoice + idempotency key) and records it in the POS offline-sync
-// queue. Server sync conflicts surface here with a resolve action:
-// server wins for masters, and the price charged on a bill never changes.
+// The offline queue panel — the till's durable outbox (Slice 5).
+// IndexedDB queue + enrolled device identity + master pack + ingestion
+// sync with per-document ack/reject. Queued documents are REAL and not
+// on the server until acked SYNCED with a server identity. FAILED /
+// CONFLICT entries clear only after export + manager override.
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import Dashlet from '@/components/ui/Dashlet';
 import StatusPill, { type PillTone } from '@/components/ui/StatusPill';
 import {
+  enrolDeviceAction,
+  heartbeatAction,
+  ingestBatchAction,
   listSyncConflictsAction,
+  offlinePolicyAction,
+  packAckAction,
+  packDeltaAction,
+  packSnapshotAction,
   resolveSyncConflictAction,
-  syncOfflineSaleAction,
 } from './actions';
 import {
-  LocalStorageOfflineQueueStore,
-  pendingEntries,
-  removeEntry,
-  updateEntry,
+  QUEUE_CHANGED_EVENT,
+  allocateSequence,
+  enqueueDraft,
+  exportQueue,
+  loadQueue,
+  migrateLegacyQueue,
+  newOfflineDraft,
+  queueAgeEscalation,
+  queueSummary,
+  removeDraft,
+  updateDraft,
   type OfflineSaleDraft,
 } from '@/lib/offline-queue';
-import { formatInr, saleTotals } from './totals';
+import {
+  DEFAULT_OFFLINE_POLICY,
+  applyIngestResult,
+  applyTransportFailure,
+  dueEntries,
+  loadDeviceIdentity,
+  saveDeviceIdentity,
+  toIngestDocument,
+  type DeviceIdentity,
+  type OfflinePolicy,
+} from '@/lib/device-sync';
+import {
+  applyPackEntries,
+  loadPackMeta,
+  packAgeLabel,
+  replacePackSnapshot,
+  type PackMeta,
+} from '@/lib/master-pack';
+import { formatInr } from './totals';
 
 const STATUS_TONE: Record<OfflineSaleDraft['status'], PillTone> = {
   QUEUED: 'blue',
@@ -38,240 +67,506 @@ type ServerConflict = {
   status: string;
   documentType?: string | null;
   documentId?: string | null;
+  conflictType?: string | null;
+  detail?: string | null;
+  deviceId?: string | null;
 };
 
-const btnSecondary =
+const btn =
   'rounded-lg border border-teal-500/60 px-3 py-1.5 text-sm font-medium text-teal-300 hover:bg-teal-500/10 disabled:cursor-not-allowed disabled:opacity-40';
+const input =
+  'rounded-lg border border-slate-700 bg-[#0b1220] px-3 py-1.5 text-sm text-slate-100';
 
 export default function OfflineQueuePanel({
   currentUser,
+  storeId,
+  tillId,
+  daySessionId,
 }: {
   currentUser: string;
+  storeId?: string;
+  tillId?: string;
+  daySessionId?: string | null;
 }) {
-  const storeRef = useRef<LocalStorageOfflineQueueStore | null>(null);
-  if (storeRef.current === null) {
-    storeRef.current = new LocalStorageOfflineQueueStore();
-  }
   const [entries, setEntries] = useState<OfflineSaleDraft[]>([]);
   const [conflicts, setConflicts] = useState<ServerConflict[]>([]);
-  const [syncing, setSyncing] = useState<string | null>(null);
+  const [identity, setIdentity] = useState<DeviceIdentity | null>(null);
+  const [packMeta, setPackMeta] = useState<PackMeta | null>(null);
+  const [policy, setPolicy] = useState<OfflinePolicy>(DEFAULT_OFFLINE_POLICY);
+  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [deviceCode, setDeviceCode] = useState('');
+  const [enrolmentCode, setEnrolmentCode] = useState('');
+  const [managerName, setManagerName] = useState('');
+  const [managerReason, setManagerReason] = useState('');
+  const [docType, setDocType] = useState<'RETURN' | 'COUNT'>('RETURN');
+  const [docReference, setDocReference] = useState('');
+  const [docValue, setDocValue] = useState('');
+  const syncingRef = useRef(false);
 
-  function reload(): void {
-    setEntries(storeRef.current?.load() ?? []);
-  }
+  const reload = useCallback(async () => {
+    try {
+      await migrateLegacyQueue();
+      setEntries(await loadQueue());
+      setIdentity(await loadDeviceIdentity());
+      setPackMeta(await loadPackMeta());
+    } catch (e) {
+      setError(
+        e instanceof Error
+          ? `Offline storage error: ${e.message}`
+          : 'Offline storage error.',
+      );
+    }
+  }, []);
 
-  async function loadConflicts(): Promise<void> {
+  const reloadConflicts = useCallback(async () => {
     const result = await listSyncConflictsAction();
     if (result.ok) setConflicts(result.items);
-  }
+  }, []);
 
-  async function syncOne(draft: OfflineSaleDraft): Promise<boolean> {
-    const store = storeRef.current;
-    if (!store) return false;
-    updateEntry(store, draft.localId, { status: 'SYNCING', error: undefined });
-    reload();
-    const result = await syncOfflineSaleAction(draft);
-    if (result.ok) {
-      updateEntry(store, draft.localId, {
-        status: 'SYNCED',
-        serverSaleId: result.serverSaleId,
-        syncedAt: new Date().toISOString(),
-        error: undefined,
+  useEffect(() => {
+    void (async () => {
+      await reload();
+      await reloadConflicts();
+    })();
+    const onChanged = () => void reload();
+    window.addEventListener(QUEUE_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(QUEUE_CHANGED_EVENT, onChanged);
+  }, [reload, reloadConflicts]);
+
+  const summary = queueSummary(entries);
+  const escalation = queueAgeEscalation(entries);
+
+  async function handleEnrol(): Promise<void> {
+    setBusy('enrol');
+    setError(null);
+    try {
+      const result = await enrolDeviceAction({
+        deviceCode: deviceCode.trim(),
+        enrolmentCode: enrolmentCode.trim(),
       });
-      reload();
-      return true;
-    }
-    updateEntry(store, draft.localId, {
-      status: 'FAILED',
-      error: result.error ?? 'Sync failed.',
-    });
-    reload();
-    return false;
-  }
-
-  async function syncPending(): Promise<void> {
-    const store = storeRef.current;
-    if (!store || syncing) return;
-    setError(null);
-    setSyncing('all');
-    const pending = pendingEntries(store.load());
-    for (const draft of pending) {
-      const ok = await syncOne(draft);
-      if (!ok) {
-        setError('One or more queued sales could not sync — retry them below.');
-        break;
+      if (!result.ok) {
+        setError(result.error);
+        return;
       }
+      const enrolled: DeviceIdentity = {
+        deviceId: result.data.device.id,
+        deviceCode: result.data.device.deviceCode,
+        credential: result.data.deviceCredential,
+        storeId: result.data.device.storeId,
+        tillId: result.data.device.tillId,
+        deviceType: result.data.device.deviceType,
+        effectivePriceListId: result.data.device.effectivePriceListId,
+        enrolledAt: new Date().toISOString(),
+      };
+      await saveDeviceIdentity(enrolled);
+      setIdentity(enrolled);
+      setEnrolmentCode('');
+      setNote(
+        `This browser is enrolled as ${enrolled.deviceCode}. Sync the master pack next.`,
+      );
+      await syncPack(enrolled);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Enrolment failed.');
+    } finally {
+      setBusy(null);
     }
-    setSyncing(null);
-    void loadConflicts();
   }
 
-  async function handleSyncOne(draft: OfflineSaleDraft): Promise<void> {
-    if (syncing) return;
-    setError(null);
-    setSyncing(draft.localId);
-    await syncOne(draft);
-    setSyncing(null);
-    void loadConflicts();
+  async function syncPack(who: DeviceIdentity): Promise<void> {
+    const meta = await loadPackMeta();
+    if (!meta || meta.deviceId !== who.deviceId) {
+      const snapshot = await packSnapshotAction(who.deviceId, who.credential);
+      if (!snapshot.ok) {
+        setError(`Master pack download failed: ${snapshot.error}`);
+        return;
+      }
+      const next = await replacePackSnapshot(snapshot.data.entries, {
+        deviceId: who.deviceId,
+        storeId: snapshot.data.storeId,
+        effectivePriceListId: snapshot.data.effectivePriceListId,
+        version: snapshot.data.packVersion,
+        appliedAt: new Date().toISOString(),
+        hasForcedChanges: false,
+      });
+      await packAckAction(who.deviceId, who.credential, next.version);
+      setPackMeta(next);
+      setNote(`Master pack v${next.version} stored on this device.`);
+      return;
+    }
+    const delta = await packDeltaAction(who.deviceId, who.credential, meta.version);
+    if (!delta.ok) {
+      setError(`Master pack sync failed: ${delta.error}`);
+      return;
+    }
+    const next = await applyPackEntries(delta.data.entries, {
+      ...meta,
+      version: delta.data.packVersion,
+    });
+    // Ack only after the durable write above resolved.
+    await packAckAction(who.deviceId, who.credential, next.version);
+    setPackMeta(next);
+    setNote(
+      delta.data.entries.length
+        ? `Master pack updated to v${next.version} (${delta.data.entries.length} changes).`
+        : `Master pack already at v${next.version}.`,
+    );
   }
 
-  async function handleResolve(conflictId: string): Promise<void> {
+  async function handleSyncPack(): Promise<void> {
+    if (!identity) return;
+    setBusy('pack');
     setError(null);
-    const result = await resolveSyncConflictAction(conflictId);
+    try {
+      await syncPack(identity);
+      const policyResult = await offlinePolicyAction(
+        identity.deviceId,
+        identity.credential,
+      );
+      if (policyResult.ok) setPolicy(policyResult.data);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Pack sync failed.');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleSyncQueue(): Promise<void> {
+    if (!identity || syncingRef.current) return;
+    const due = dueEntries(entries);
+    if (due.length === 0) {
+      setNote('Nothing due to sync (backoff may be holding retries).');
+      return;
+    }
+    syncingRef.current = true;
+    setBusy('sync');
+    setError(null);
+    try {
+      for (const entry of due) {
+        await updateDraft(entry.localId, { status: 'SYNCING' });
+      }
+      setEntries(await loadQueue());
+      const result = await ingestBatchAction(
+        identity.deviceId,
+        identity.credential,
+        due.map(toIngestDocument),
+      );
+      if (!result.ok) {
+        for (const entry of due) {
+          const failed = applyTransportFailure(entry, result.error);
+          await updateDraft(entry.localId, failed);
+        }
+        setError(`Sync failed: ${result.error} Documents stay queued.`);
+      } else {
+        for (const ack of result.data.results) {
+          const entry = due.find((e) => e.localId === ack.clientDocumentId);
+          if (!entry) continue;
+          const applied = applyIngestResult(entry, ack);
+          await updateDraft(entry.localId, applied);
+        }
+        const accepted = result.data.results.filter(
+          (r) => r.outcome !== 'REJECTED',
+        ).length;
+        setNote(
+          `Server acknowledged ${accepted}/${result.data.results.length} documents.`,
+        );
+      }
+      const fresh = await loadQueue();
+      setEntries(fresh);
+      const freshSummary = queueSummary(fresh);
+      await heartbeatAction(identity.deviceId, identity.credential, {
+        queueDepth: freshSummary.queued + freshSummary.failed,
+        queueOldestAt: freshSummary.oldestPendingAt,
+        queueValue: freshSummary.pendingValue,
+      });
+      await reloadConflicts();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Sync failed.');
+    } finally {
+      syncingRef.current = false;
+      setBusy(null);
+    }
+  }
+
+  async function handleExport(): Promise<void> {
+    try {
+      const json = await exportQueue();
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `anaya-offline-queue-${new Date().toISOString()}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+      setEntries(await loadQueue());
+      setNote('Queue exported. Keep the file — it is the recovery copy.');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Export failed.');
+    }
+  }
+
+  async function handleRemove(entry: OfflineSaleDraft): Promise<void> {
+    setError(null);
+    try {
+      const next = await removeDraft(entry.localId, {
+        managerOverride:
+          managerName.trim() && managerReason.trim()
+            ? { approverName: managerName.trim(), reason: managerReason.trim() }
+            : null,
+      });
+      setEntries(next);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not clear the entry.');
+    }
+  }
+
+  async function handleCaptureDocument(): Promise<void> {
+    if (!identity) {
+      setError('Enrol this device first — offline documents bind to it.');
+      return;
+    }
+    const value = Number(docValue);
+    if (!docReference.trim() || !Number.isFinite(value) || value < 0) {
+      setError('Give a reference and a value (0 for a count).');
+      return;
+    }
+    if (docType === 'RETURN' && value > policy.offlineReturnCap) {
+      setError(
+        `Offline returns are capped at ${formatInr(policy.offlineReturnCap)} — this return needs a connection/manager.`,
+      );
+      return;
+    }
+    try {
+      const sequence = await allocateSequence();
+      const draft = newOfflineDraft({
+        documentType: docType,
+        deviceSequence: sequence,
+        deviceId: identity.deviceId,
+        invoiceNumber: '',
+        idempotencyKey: `offline-${docType.toLowerCase()}-${sequence}-${Date.now()}`,
+        storeId: storeId ?? identity.storeId,
+        tillId: tillId ?? identity.tillId ?? '',
+        daySessionId: daySessionId ?? null,
+        cashierId: currentUser,
+        packVersionUsed: packMeta?.version ?? null,
+        reference: docReference.trim(),
+        lines: [],
+        payments: [],
+        grandTotal: value,
+      });
+      setEntries(await enqueueDraft(draft));
+      setDocReference('');
+      setDocValue('');
+      setNote(`${docType} queued — it syncs once, with a server ack.`);
+    } catch (e) {
+      setError(
+        e instanceof Error
+          ? `NOT saved: ${e.message}`
+          : 'NOT saved: storage failed.',
+      );
+    }
+  }
+
+  async function handleResolve(
+    conflict: ServerConflict,
+    action: string,
+  ): Promise<void> {
+    setBusy(conflict.id);
+    setError(null);
+    const result = await resolveSyncConflictAction(
+      conflict.id,
+      action,
+      action === 'REPOST_TO_SESSION' ? (daySessionId ?? null) : null,
+    );
+    setBusy(null);
     if (!result.ok) {
       setError(result.error ?? 'Could not resolve the conflict.');
       return;
     }
-    setConflicts((prev) => prev.filter((c) => c.id !== conflictId));
-    void loadConflicts();
+    setNote(`Conflict resolved: ${action}.`);
+    await reloadConflicts();
   }
-
-  function handleClear(localId: string): void {
-    const store = storeRef.current;
-    if (!store) return;
-    removeEntry(store, localId);
-    reload();
-  }
-
-  // The outbox is browser state, not React state: load it on mount and
-  // subscribe for changes (the 'online' event, or the till queueing a
-  // sale). Conflict loading is a promise callback, not a synchronous
-  // setState in the effect body.
-  useEffect(() => {
-    reload();
-    let cancelled = false;
-    listSyncConflictsAction().then((result) => {
-      if (!cancelled && result.ok) setConflicts(result.items);
-    });
-    const onOnline = () => {
-      void syncPending();
-    };
-    const onQueueChanged = () => reload();
-    window.addEventListener('online', onOnline);
-    window.addEventListener('anaya-offline-queue-changed', onQueueChanged);
-    return () => {
-      cancelled = true;
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('anaya-offline-queue-changed', onQueueChanged);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const pending = pendingEntries(entries);
-  const hasAnything = entries.length > 0 || conflicts.length > 0;
 
   return (
-    <Dashlet
-      title="Offline queue"
-      pill={
-        pending.length > 0
-          ? { label: `${pending.length} waiting`, tone: 'amber' }
-          : { label: 'Up to date', tone: 'green' }
-      }
-    >
-      <p className="text-sm text-slate-300">
-        Sales queued while the connection was down. They sync when the
-        connection is back — a queued sale is not on the server yet.
-      </p>
-      {error ? (
-        <p role="alert" className="mt-3 rounded-lg border border-red-900 bg-red-950/60 px-3 py-2 text-sm text-red-200">
-          {error}
+    <div id="offline-queue">
+      <Dashlet
+        title="Offline queue & device sync"
+        pill={{
+          label: identity ? identity.deviceCode : 'NOT ENROLLED',
+          tone: identity ? 'green' : 'amber',
+        }}
+      >
+        {error ? (
+          <p role="alert" className="mb-3 rounded-lg border border-red-900 bg-red-950/60 px-3 py-2 text-sm text-red-200">
+            {error}
+          </p>
+        ) : null}
+        {note ? (
+          <p role="status" className="mb-3 rounded-lg border border-teal-500/50 bg-teal-500/10 px-3 py-2 text-sm text-teal-200">
+            {note}
+          </p>
+        ) : null}
+        {escalation !== 'none' ? (
+          <p role="alert" className="mb-3 rounded-lg border border-amber-500 bg-amber-500/10 px-3 py-2 text-sm font-semibold text-amber-200">
+            {escalation === 'escalate'
+              ? 'ESCALATION: offline documents have waited over 72 hours. Sync now or export the queue and call the manager.'
+              : 'Offline documents have waited over 24 hours — sync as soon as possible.'}
+          </p>
+        ) : null}
+
+        <p className="text-sm text-slate-300">
+          {summary.queued} queued · {summary.failed} failed ·{' '}
+          {summary.conflict} conflict · {summary.synced} synced · pending{' '}
+          {formatInr(summary.pendingValue)} · {packAgeLabel(packMeta)}
         </p>
-      ) : null}
-      {!hasAnything ? (
-        <p className="mt-3 text-sm text-slate-400">
-          Nothing queued. If the connection drops mid-sale, the sale is saved
-          here and syncs itself when you are back online.
+        <p className="mt-1 text-xs text-slate-400">
+          Works offline: selling from the master pack, capped returns,
+          counts. Needs connection: enrolment, pack sync, ingestion ack,
+          conflict resolution. A queued document is real but not on the
+          server until it shows SYNCED with a server id.
         </p>
-      ) : (
-        <>
-          {entries.length > 0 ? (
-            <ul className="mt-3 divide-y divide-slate-800 text-sm">
-              {entries.map((e) => (
-                <li key={e.localId} className="flex flex-wrap items-center gap-2 py-2">
-                  <span className="font-medium">{e.invoiceNumber}</span>
-                  <span className="text-slate-400">
-                    {e.lines.length} {e.lines.length === 1 ? 'line' : 'lines'} ·{' '}
-                    {formatInr(saleTotals(e.lines).grandTotal)}
+
+        {!identity ? (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <input
+              className={input}
+              placeholder="Device code (e.g. TILL-01)"
+              value={deviceCode}
+              onChange={(e) => setDeviceCode(e.target.value)}
+            />
+            <input
+              className={input}
+              placeholder="One-time enrolment code"
+              value={enrolmentCode}
+              onChange={(e) => setEnrolmentCode(e.target.value)}
+            />
+            <button
+              type="button"
+              className={btn}
+              disabled={busy !== null || !deviceCode.trim() || !enrolmentCode.trim()}
+              onClick={() => void handleEnrol()}
+            >
+              Enrol this device
+            </button>
+            <span className="text-xs text-slate-400">
+              Create the device on the Devices page to get the code.
+              Offline sales need an enrolled device.
+            </span>
+          </div>
+        ) : (
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" className={btn} disabled={busy !== null} onClick={() => void handleSyncQueue()}>
+              Sync queue now
+            </button>
+            <button type="button" className={btn} disabled={busy !== null} onClick={() => void handleSyncPack()}>
+              Sync master pack
+            </button>
+            <button type="button" className={btn} disabled={busy !== null} onClick={() => void handleExport()}>
+              Export queue
+            </button>
+          </div>
+        )}
+
+        {entries.length === 0 ? (
+          <p className="mt-3 text-sm text-slate-400">Queue is empty.</p>
+        ) : (
+          <ul className="mt-3 divide-y divide-slate-800">
+            {entries.map((entry) => (
+              <li key={entry.localId} className="flex flex-wrap items-center gap-2 py-2 text-sm">
+                <StatusPill tone={STATUS_TONE[entry.status]}>{entry.status}</StatusPill>
+                <span className="text-slate-200">
+                  #{entry.deviceSequence} {entry.documentType}{' '}
+                  {entry.invoiceNumber || entry.reference || ''} ·{' '}
+                  {formatInr(entry.grandTotal)}
+                </span>
+                <span className="text-xs text-slate-400">
+                  {new Date(entry.createdAt).toLocaleString('en-IN')}
+                  {entry.serverSaleId ? ` · server ${entry.serverSaleId.slice(0, 8)}` : ''}
+                  {entry.serverBusinessDate ? ` · business ${entry.serverBusinessDate}` : ''}
+                  {entry.attempts ? ` · attempts ${entry.attempts}` : ''}
+                </span>
+                {entry.error ? (
+                  <span className="w-full text-xs text-red-300">{entry.error}</span>
+                ) : null}
+                {entry.conflicts?.map((c) => (
+                  <span key={c.conflictType} className="w-full text-xs text-amber-300">
+                    {c.conflictType}: {c.detail}
                   </span>
-                  <StatusPill tone={STATUS_TONE[e.status]}>{e.status}</StatusPill>
-                  {e.status === 'FAILED' && e.error ? (
-                    <span className="text-red-300">{e.error}</span>
-                  ) : null}
-                  {e.status === 'SYNCED' ? (
-                    <span className="text-slate-400">
-                      on the server
-                      {e.serverSaleId ? ` · ${e.serverSaleId.slice(0, 8)}…` : ''}
-                    </span>
-                  ) : null}
-                  <span className="ml-auto flex gap-2">
-                    {(e.status === 'QUEUED' || e.status === 'FAILED') ? (
-                      <button
-                        type="button"
-                        className={btnSecondary}
-                        onClick={() => void handleSyncOne(e)}
-                        disabled={syncing !== null}
-                      >
-                        Sync now
-                      </button>
-                    ) : null}
-                    {e.status === 'SYNCED' ? (
-                      <button
-                        type="button"
-                        className={btnSecondary}
-                        onClick={() => handleClear(e.localId)}
-                      >
-                        Clear
-                      </button>
-                    ) : null}
+                ))}
+                {(entry.status === 'SYNCED'
+                  || entry.status === 'FAILED'
+                  || entry.status === 'CONFLICT') ? (
+                  <button type="button" className={btn} onClick={() => void handleRemove(entry)}>
+                    Clear
+                  </button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <input className={input} placeholder="Manager name (to clear failed)" value={managerName} onChange={(e) => setManagerName(e.target.value)} />
+          <input className={input} placeholder="Reason" value={managerReason} onChange={(e) => setManagerReason(e.target.value)} />
+          <span className="text-xs text-slate-400">
+            Failed/conflict entries clear only after export + manager override.
+          </span>
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-800 pt-3">
+          <select
+            className={input}
+            value={docType}
+            onChange={(e) => setDocType(e.target.value as 'RETURN' | 'COUNT')}
+            aria-label="Offline document type"
+          >
+            <option value="RETURN">Offline return (capped)</option>
+            <option value="COUNT">Stock count</option>
+          </select>
+          <input className={input} placeholder="Reference (bill / count id)" value={docReference} onChange={(e) => setDocReference(e.target.value)} />
+          <input className={input} placeholder="Value ₹" inputMode="decimal" value={docValue} onChange={(e) => setDocValue(e.target.value)} />
+          <button type="button" className={btn} onClick={() => void handleCaptureDocument()}>
+            Queue document
+          </button>
+        </div>
+
+        {conflicts.length > 0 ? (
+          <div className="mt-4 border-t border-slate-800 pt-3">
+            <p className="text-sm font-semibold text-slate-200">
+              Server conflicts needing a decision ({conflicts.length})
+            </p>
+            <p className="text-xs text-slate-400">
+              Server wins for masters; the charged price on a bill never
+              changes. Resolving executes the action — it is not a note.
+            </p>
+            <ul className="mt-2 divide-y divide-slate-800">
+              {conflicts.map((conflict) => (
+                <li key={conflict.id} className="py-2 text-sm">
+                  <span className="font-semibold text-amber-300">
+                    {conflict.conflictType ?? 'MANUAL'}
+                  </span>{' '}
+                  <span className="text-slate-300">{conflict.detail ?? ''}</span>
+                  <span className="mt-1 flex flex-wrap gap-2">
+                    <button type="button" className={btn} disabled={busy !== null} onClick={() => void handleResolve(conflict, 'ACCEPT_CHARGED_PRICE')}>
+                      Accept charged price
+                    </button>
+                    <button type="button" className={btn} disabled={busy !== null} onClick={() => void handleResolve(conflict, 'ACCEPT_AS_LATE')}>
+                      Accept as late
+                    </button>
+                    <button type="button" className={btn} disabled={busy !== null || !daySessionId} onClick={() => void handleResolve(conflict, 'REPOST_TO_SESSION')}>
+                      Repost to open day
+                    </button>
+                    <button type="button" className={btn} disabled={busy !== null} onClick={() => void handleResolve(conflict, 'ACKNOWLEDGE')}>
+                      Acknowledge
+                    </button>
                   </span>
                 </li>
               ))}
             </ul>
-          ) : null}
-          {pending.length > 0 ? (
-            <button
-              type="button"
-              className="mt-3 rounded-lg bg-teal-500 px-4 py-2 font-semibold text-[#0b1220] hover:bg-teal-400 disabled:cursor-not-allowed disabled:opacity-40"
-              onClick={() => void syncPending()}
-              disabled={syncing !== null}
-            >
-              Sync all ({pending.length})
-            </button>
-          ) : null}
-          {conflicts.length > 0 ? (
-            <div className="mt-4">
-              <h3 className="text-sm font-semibold text-white">Sync conflicts</h3>
-              <p className="mt-1 text-sm text-slate-400">
-                Server wins for masters — the price charged on a bill never
-                changes.
-              </p>
-              <ul className="mt-2 divide-y divide-slate-800 text-sm">
-                {conflicts.map((c) => (
-                  <li key={c.id} className="flex flex-wrap items-center gap-2 py-2">
-                    <span className="font-medium">
-                      {c.documentType ?? 'Document'} {c.documentId?.slice(0, 8) ?? c.id.slice(0, 8)}…
-                    </span>
-                    <StatusPill tone="red">{c.status}</StatusPill>
-                    <button
-                      type="button"
-                      className={`${btnSecondary} ml-auto`}
-                      onClick={() => void handleResolve(c.id)}
-                    >
-                      Resolve — server wins
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-        </>
-      )}
-      <p className="mt-3 text-xs text-slate-500">
-        Signed in as {currentUser.slice(0, 8)}… — resolutions are recorded
-        against your user id.
-      </p>
-    </Dashlet>
+          </div>
+        ) : null}
+      </Dashlet>
+    </div>
   );
 }

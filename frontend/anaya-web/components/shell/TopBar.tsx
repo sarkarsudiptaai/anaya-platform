@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import SyncBadge from "./SyncBadge";
 
 export type TopBarProps = {
   tenant: string;
@@ -136,6 +137,7 @@ export default function TopBar({
       </div>
 
       <div className="ml-auto flex flex-wrap items-center gap-2.5">
+        <SyncBadge />
         <Switcher label="TENANT" value={tenant} href="/app/dashboard/owner" />
         <Switcher
           label="COMPANY"

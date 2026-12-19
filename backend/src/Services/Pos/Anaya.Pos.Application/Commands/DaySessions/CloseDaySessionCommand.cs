@@ -43,11 +43,13 @@ public sealed class CloseDaySessionCommandHandler
     private readonly IOfflineSyncQueueRepository? _queue;
     private readonly ISyncConflictRepository? _conflicts;
     private readonly IPosAuditLogRepository? _audit;
+    private readonly IOfflineIngestionRepository? _ingestions;
 
     public CloseDaySessionCommandHandler(IDaySessionRepository sessions, ISaleRepository sales,
         ISalePaymentRepository payments, IUnitOfWork uow, IOutboxWriter outbox,
         ITenantProvider tenant, IOfflineSyncQueueRepository? queue = null,
-        ISyncConflictRepository? conflicts = null, IPosAuditLogRepository? audit = null)
+        ISyncConflictRepository? conflicts = null, IPosAuditLogRepository? audit = null,
+        IOfflineIngestionRepository? ingestions = null)
     {
         _sessions = sessions;
         _sales = sales;
@@ -58,6 +60,7 @@ public sealed class CloseDaySessionCommandHandler
         _queue = queue;
         _conflicts = conflicts;
         _audit = audit;
+        _ingestions = ingestions;
     }
 
     public async Task<Result<DaySessionResponse>> Handle(CloseDaySessionCommand cmd,
@@ -137,7 +140,9 @@ public sealed class CloseDaySessionCommandHandler
         var drafts = await _sales.CountDraftsAsync(sessionId, ct);
         var unsynced = _queue is null ? 0 : await _queue.CountUnsyncedForSessionAsync(sessionId, ct);
         var conflicts = _conflicts is null ? 0 : await _conflicts.CountOpenForSessionAsync(sessionId, ct);
-        return new Blockers(drafts, unsynced, conflicts);
+        var rejected = _ingestions is null ? 0
+            : await _ingestions.CountRejectedForSessionAsync(sessionId, ct);
+        return new Blockers(drafts, unsynced + rejected, conflicts);
     }
 
     private sealed record Blockers(int Drafts, int Unsynced, int Conflicts)

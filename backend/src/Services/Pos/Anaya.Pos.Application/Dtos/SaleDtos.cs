@@ -23,12 +23,15 @@ public sealed record SaleResponse(Guid Id, string InvoiceNumber, Guid StoreId, G
     Guid? DaySessionId, Guid? CustomerId, string Status, decimal Subtotal,
     decimal DiscountTotal, decimal TaxTotal, decimal GrandTotal, bool OfflineCreated,
     DateTimeOffset? SyncedAt, string IdempotencyKey, DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt, int Version)
+    DateTimeOffset UpdatedAt, int Version,
+    Guid? DeviceId = null, Guid? ClientDocumentId = null,
+    long? DeviceSequence = null, DateOnly? BusinessDate = null)
 {
     public static SaleResponse From(Sale e) => new(e.Id, e.InvoiceNumber, e.StoreId, e.TillId,
         e.DaySessionId, e.CustomerId, e.Status, e.Subtotal, e.DiscountTotal, e.TaxTotal,
         e.GrandTotal, e.OfflineCreated, e.SyncedAt, e.IdempotencyKey, e.CreatedAt,
-        e.UpdatedAt, e.Version);
+        e.UpdatedAt, e.Version, e.DeviceId, e.ClientDocumentId, e.DeviceSequence,
+        e.BusinessDate);
 }
 
 public sealed record SaleLineResponse(Guid Id, Guid SaleId, Guid SkuId, decimal Qty,

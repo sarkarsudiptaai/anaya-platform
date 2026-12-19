@@ -44,7 +44,8 @@ public sealed class ListDevicesQueryHandler
 /// <summary>Fleet health (S-E3.4): per device — online, sync lag + stale
 /// flag, queue depth/age/value (heartbeat-reported), acked price-book
 /// version vs latest, last closed day (Z) for tills, printer status.
-/// Queue figures are device-reported until Slice 5 ingestion owns them.</summary>
+/// Queue figures: ingestion state is the real depth/age/value (S-E4.6);
+/// device-reported heartbeat figures remain for not-yet-uploaded docs.</summary>
 public sealed record FleetHealthQuery(Guid? StoreId, PosActor? Actor = null)
     : IQuery<IReadOnlyList<DeviceHealthResponse>>;
 
@@ -55,16 +56,18 @@ public sealed class FleetHealthQueryHandler
     private readonly IMasterPackRepository _pack;
     private readonly IDaySessionRepository? _sessions;
     private readonly IStorePriceListAssignmentRepository? _assignments;
+    private readonly IOfflineIngestionRepository? _ingestions;
     private readonly DeviceSyncOptions _options;
     private readonly TimeProvider _clock;
 
     public FleetHealthQueryHandler(IDeviceRepository devices, IMasterPackRepository pack,
         IDaySessionRepository? sessions = null,
         IStorePriceListAssignmentRepository? assignments = null,
-        DeviceSyncOptions? options = null, TimeProvider? clock = null)
+        DeviceSyncOptions? options = null, TimeProvider? clock = null,
+        IOfflineIngestionRepository? ingestions = null)
     {
         _devices = devices; _pack = pack; _sessions = sessions;
-        _assignments = assignments;
+        _assignments = assignments; _ingestions = ingestions;
         _options = options ?? new DeviceSyncOptions(); _clock = clock ?? TimeProvider.System;
     }
 
@@ -92,6 +95,10 @@ public sealed class FleetHealthQueryHandler
             devices.AddRange(batch.Items);
             if (devices.Count >= batch.Total || batch.Items.Count == 0) break;
         }
+        var summaries = _ingestions is null
+            ? new Dictionary<Guid, IngestionDeviceSummary>()
+            : (await _ingestions.SummariesAsync(devices.Select(d => d.Id).ToList(), ct))
+                .ToDictionary(x => x.DeviceId);
         var latest = await _pack.LatestVersionAsync(ct);
         var now = _clock.GetUtcNow();
         var rows = new List<DeviceHealthResponse>();
@@ -107,12 +114,15 @@ public sealed class FleetHealthQueryHandler
             }
             var priceList = await DeviceCommandHelpers.EffectivePriceListAsync(
                 _assignments, device, ct);
+            summaries.TryGetValue(device.Id, out var summary);
             rows.Add(new DeviceHealthResponse(DeviceResponse.From(device),
                 device.LastSeenAt is { } seen
                     && seen > now.AddMinutes(-_options.OnlineMinutes),
                 latest, Math.Max(0, latest - device.AckedPackVersion),
                 DeviceCommandHelpers.IsStale(device, latest, _options, now),
-                lastZ, priceList));
+                lastZ, priceList,
+                summary?.RejectedCount ?? 0, summary?.OpenConflictCount ?? 0,
+                summary?.OldestPendingAt, summary?.PendingValue ?? 0m));
         }
         return Result<IReadOnlyList<DeviceHealthResponse>>.Success(rows);
     }

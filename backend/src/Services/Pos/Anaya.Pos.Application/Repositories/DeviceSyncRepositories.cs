@@ -32,4 +32,12 @@ public interface IMasterPackRepository
         IReadOnlyCollection<string> scopeKeys, long sinceVersion, int limit,
         CancellationToken ct = default);
     Task<MasterPackItem?> GetSkuItemAsync(Guid skuId, CancellationToken ct = default);
+    /// <summary>Current pack price for a SKU in a price-list scope
+    /// (ingestion revalidation, S-E4.2).</summary>
+    Task<MasterPackItem?> GetPriceItemAsync(Guid priceListId, Guid skuId,
+        CancellationToken ct = default);
+    /// <summary>All pack items of one entity type in a scope (HSN masters
+    /// for tax revalidation).</summary>
+    Task<IReadOnlyList<MasterPackItem>> ListItemsAsync(string scopeKey,
+        string entityType, CancellationToken ct = default);
 }

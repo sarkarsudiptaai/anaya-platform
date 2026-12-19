@@ -1324,3 +1324,50 @@ from Slice 3 (GitHub App lacks workflow permission — do not retry).
   Not verified live: Postgres DDL/identity sequence, RabbitMQ
   propagation, device enrolment against running stack, Gateway routing,
   browser fleet screen against live POS.
+
+## Slice 5 — offline-first PWA + ingestion (2026-12-19)
+
+- **Ingestion protocol (S-E4.2):** `offline_ingestions` ledger, one row
+  per (device, client document), payload + SHA-256 hash stored;
+  `POST /pos/api/devices/{id}/ingestion/batch` (device credential),
+  per-document atomic sale+lines+payments+ledger+conflicts+outbox,
+  ack/reject with reason codes, duplicate same-payload → original
+  outcome, different payload → DUPLICATE_MISMATCH + conflict, sequence
+  reuse refused without a second ledger row, sequence gap/clock skew/
+  late day → typed conflicts. Status/policy/admin-ledger endpoints.
+- **Conflict execution (S-E4.3):** typed `sync_conflicts` with executed
+  action/at; price/tax variance charged stands, blocked/unlisted/
+  unknown SKU + oversell risk conflict, late sale unattached on business
+  date (closed Z untouched); resolve executes ACCEPT_CHARGED_PRICE /
+  ACCEPT_AS_LATE / REPOST_TO_SESSION / REVERSE_SALE (approver step-up,
+  emits PosSaleVoided) / ACKNOWLEDGE. Exceptions' first consumer opens
+  a human case per typed conflict (inbox-idempotent). HSN masters now
+  propagate into the pack for offline tax. Close guard counts rejected
+  ingestions. Fleet carries real ingestion figures.
+- **Policy (S-E4.4, adopted defaults, config `Pos:Offline*`):** sale
+  ₹100k, queued ₹500k/500 docs, pack warn 24h block 168h, return cap
+  ₹5k, late window 72h, skew 15m. Permission `pos.offline.override`
+  (catalog 56).
+- **PWA/queue (S-E4.1/S-E4.5/S-E4.6):** manifest + hand-rolled service
+  worker (no experimental useOffline) + /offline; IndexedDB queue
+  (write-confirmed, quota alarms, legacy localStorage migrated once),
+  master pack on device (snapshot/delta, ack after durable write),
+  device identity bound documents, bounded-authority checks + override,
+  sync badge in shell, export + manager-guarded FAILED clear, backoff,
+  24h/72h escalation, offline RETURN (capped)/COUNT capture.
+- **Demo (S-E5.13):** demo only with `ANAYA_DEMO=1`; unreachable =
+  offline/error with queue visible; demo watermark + money-action
+  acknowledgement; gateway 401 refresh-once then re-login.
+- **DDL:** Slice 5 block appended to `sql/08_pos.sql`, both copies
+  diff-identical. Existing DBs run it once; re-seed permissions.
+- **Tests:** +10 POS facts (`Slice5IngestionTests`), +1 Exceptions
+  fact, Identity count 56; frontend queue/pack/policy/ack tests
+  (vitest 155). Verified here: full `Anaya.sln` Release 0/0; harness
+  Slice5 10/10 + Exceptions 1/1 + Slice4 5/5 + Slice3 9/9; frontend
+  tsc/lint clean, vitest green, `next build` green (manifest+offline).
+  Pre-existing harness failures named, untouched: POS 14 (6 API-fixture
+  ctor, 7 validator, 1 close expected-cash fake), Identity 7,
+  Exceptions 6 — `dotnet test` still cannot run in this VM.
+  Not verified live: Postgres DDL/EF translation, RabbitMQ HSN/conflict
+  propagation, browser enrolment/PWA offline cold start/IndexedDB
+  quota, gateway routing, Inventory oversell leg, demo/refresh live.

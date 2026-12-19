@@ -1,12 +1,14 @@
 // Tills & devices — fleet health (route /app/devices, Slice 4 S-E3.4).
 // Head office sees every enrolled till/handheld: online, price-book
 // version acked vs latest, stale flag, offline queue depth/age/value,
-// last closed day (Z), printer. Server-rendered; demo rows with a badge
-// only when the gateway is unreachable.
+// last closed day (Z), printer, and Slice 5 ingestion truth (rejected /
+// open conflicts from the server ledger; device-reported queue labelled
+// as such). Demo rows only on explicit opt-in (S-E5.13).
 import { Suspense } from 'react';
 import { io } from 'next/cache';
 
 import PageHeader from '@/components/ui/PageHeader';
+import { config } from '@/lib/config';
 import {
   getFleet,
   queueAgeLabel,
@@ -47,19 +49,20 @@ function Pill({ tone, children }: { tone: 'green' | 'amber' | 'red' | 'slate'; c
 async function FleetContent() {
   await io();
   const result = await getFleet();
-  const demo = result.kind === 'unreachable';
+  const demo = result.kind === 'unreachable' && config.demoOptIn;
   const rows = demo ? DEMO_FLEET : (result.data ?? []);
   return (
     <>
       {demo ? (
         <div role="status" className="mb-4 rounded-lg border border-amber-500 bg-amber-500/10 px-4 py-2 text-sm font-semibold text-amber-300">
-          Demo data — backend unreachable
+          DEMO DATA — explicit demo mode (ANAYA_DEMO=1)
         </div>
       ) : null}
       {!demo && !result.ok ? (
-        <p className="text-sm text-red-300">
-          Fleet could not be loaded (status {result.status}). Check the
-          pos.device.read permission and that POS is running.
+        <p role="alert" className="mb-4 rounded-lg border border-red-900 bg-red-950/60 px-4 py-3 text-sm text-red-200">
+          {result.kind === 'unreachable'
+            ? 'The server is unreachable — fleet state is unknown, not empty. No demo figures are shown.'
+            : `Fleet could not be loaded (status ${result.status}). Check the pos.device.read permission and that POS is running.`}
         </p>
       ) : null}
       <div className="overflow-x-auto">
@@ -69,7 +72,7 @@ async function FleetContent() {
               <th className="py-2 pr-3">Device</th>
               <th className="py-2 pr-3">State</th>
               <th className="py-2 pr-3">Master sync</th>
-              <th className="py-2 pr-3">Offline queue</th>
+              <th className="py-2 pr-3">Ingestion (server) · device queue</th>
               <th className="py-2 pr-3">Last seen</th>
               <th className="py-2 pr-3">Last Z</th>
               <th className="py-2">Printer</th>
@@ -104,9 +107,21 @@ async function FleetContent() {
                     </Pill>
                   </td>
                   <td className="py-2 pr-3">
-                    {row.device.queueDepth > 0
-                      ? `${row.device.queueDepth} docs · ₹${row.device.queuedValue.toLocaleString('en-IN')}${age ? ` · oldest ${age}` : ''}`
-                      : 'Empty'}
+                    <div>
+                      {(row.ingestionRejectedCount ?? 0) > 0
+                        || (row.openConflictCount ?? 0) > 0
+                        ? `${row.ingestionRejectedCount ?? 0} rejected · ${row.openConflictCount ?? 0} conflicts · ₹${(row.ingestionPendingValue ?? 0).toLocaleString('en-IN')}`
+                        : 'No rejected/conflict documents'}
+                    </div>
+                    <div className="text-xs text-slate-400">
+                      device reports:{' '}
+                      {row.device.queueDepth > 0
+                        ? `${row.device.queueDepth} docs · ₹${row.device.queuedValue.toLocaleString('en-IN')}${age ? ` · oldest ${age}` : ''}`
+                        : 'empty'}
+                      {row.device.lastIngestedSequence
+                        ? ` · ingested to #${row.device.lastIngestedSequence}`
+                        : ''}
+                    </div>
                   </td>
                   <td className="py-2 pr-3">
                     {row.device.lastSeenAt

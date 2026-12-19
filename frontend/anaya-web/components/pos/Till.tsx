@@ -19,14 +19,26 @@ import type { DaySession, Sale } from '@/lib/api';
 import { newInvoiceNumber } from '@/lib/invoice';
 import { type Batch, type SaleLine, type SalePayment } from '@/lib/pos-api';
 import {
-  LocalStorageOfflineQueueStore,
-  LocalStorageProductCacheStore,
-  cacheProduct,
-  enqueueSale,
+  allocateSequence,
+  enqueueDraft,
+  loadQueue,
+  migrateLegacyQueue,
   newOfflineDraft,
-  searchCachedProducts,
-  type CachedProduct,
 } from '@/lib/offline-queue';
+import {
+  loadPackEntries,
+  loadPackMeta,
+  packAgeLabel,
+  packProducts,
+  searchPackProducts,
+  type PackMeta,
+  type PackProduct,
+} from '@/lib/master-pack';
+import {
+  checkOfflinePolicy,
+  loadDeviceIdentity,
+  type DeviceIdentity,
+} from '@/lib/device-sync';
 import {
   addLine,
   addPayment,
@@ -125,15 +137,14 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
   const [offline, setOffline] = useState(false);
   const [offlineOffer, setOfflineOffer] = useState(false);
   const [queuedNote, setQueuedNote] = useState<string | null>(null);
-  const [cachedProducts, setCachedProducts] = useState<CachedProduct[]>([]);
-  const queueStore = useRef<LocalStorageOfflineQueueStore | null>(null);
-  const productCache = useRef<LocalStorageProductCacheStore | null>(null);
-  if (queueStore.current === null) {
-    queueStore.current = new LocalStorageOfflineQueueStore();
-  }
-  if (productCache.current === null) {
-    productCache.current = new LocalStorageProductCacheStore();
-  }
+  const [packCatalogue, setPackCatalogue] = useState<PackProduct[]>([]);
+  const [packMeta, setPackMeta] = useState<PackMeta | null>(null);
+  const [identity, setIdentity] = useState<DeviceIdentity | null>(null);
+  const [policyMessages, setPolicyMessages] = useState<string[]>([]);
+  const [overrideName, setOverrideName] = useState('');
+  const [overrideReason, setOverrideReason] = useState('');
+  const [demoAck, setDemoAck] = useState(false);
+  const [queueing, setQueueing] = useState(false);
 
   const paid = paidTotal(payments);
   const grandTotal = sale?.grandTotal ?? 0;
@@ -171,25 +182,33 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
     });
   }
 
-  // The products this till has seen, with the last price charged — the
-  // offline till's catalogue. Loaded once from the browser's storage.
+  // Offline catalogue = the master pack stored on this device (Slice 5),
+  // plus the enrolled device identity offline documents bind to.
   useEffect(() => {
-    setCachedProducts(productCache.current?.load() ?? []);
-  }, []);
-
-  function rememberProduct(hit: ProductHit, unitPrice: number, taxRate: number): void {
-    const cache = productCache.current;
-    if (!cache) return;
-    const next = cacheProduct(cache, {
-      skuId: hit.skuId,
-      skuCode: hit.skuCode,
-      name: hit.name,
-      barcode: hit.barcode,
-      lastPrice: unitPrice,
-      lastTaxRate: taxRate,
-    });
-    setCachedProducts(next);
-  }
+    void (async () => {
+      try {
+        await migrateLegacyQueue();
+        const [meta, device] = await Promise.all([
+          loadPackMeta(),
+          loadDeviceIdentity(),
+        ]);
+        setPackMeta(meta);
+        setIdentity(device);
+        if (meta) {
+          const entries = await loadPackEntries();
+          setPackCatalogue(
+            packProducts(entries, session.storeId, meta.effectivePriceListId),
+          );
+        }
+      } catch (e) {
+        setError(
+          e instanceof Error
+            ? `Offline storage error: ${e.message}`
+            : 'Offline storage error.',
+        );
+      }
+    })();
+  }, [session.storeId]);
 
   /** Re-derive an offline sale's totals from its lines (never typed). */
   function retotalOffline(nextLines: SaleLine[], base: Sale): Sale {
@@ -239,40 +258,91 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
     setQueuedNote(null);
   }
 
-  /** Save the sale in progress to the outbox when the connection is lost. */
-  function handleQueueCurrentSale(): void {
-    if (!sale || !sale.daySessionId || !queueStore.current) return;
-    const draft = newOfflineDraft({
-      invoiceNumber: sale.invoiceNumber,
-      idempotencyKey: sale.idempotencyKey,
-      storeId: sale.storeId,
-      tillId: sale.tillId,
-      daySessionId: sale.daySessionId,
-      lines: lines.map((l) => ({
-        skuId: l.skuId,
-        qty: l.qty,
-        unitPrice: l.unitPrice,
-        discount: l.discount,
-        taxRate: l.taxRate,
-        batchId: l.batchId ?? null,
-      })),
-      payments: payments.map((p) => ({
-        method: p.method,
-        amount: p.amount,
-        reference: p.reference,
-      })),
-    });
-    enqueueSale(queueStore.current, draft);
-    window.dispatchEvent(new Event('anaya-offline-queue-changed'));
-    setSale(null);
-    setLines([]);
-    setPayments([]);
-    setOffline(false);
-    setOfflineOffer(false);
+  /**
+   * Queue the current sale durably (S-E4.1/S-E4.4): bounded-authority
+   * policy first (manager override recorded when it blocks), then the
+   * IndexedDB write is CONFIRMED before the sale leaves the screen. A
+   * storage failure keeps the sale intact and alarms — never silent.
+   */
+  async function queueCurrentSale(): Promise<void> {
+    if (!sale || queueing) return;
+    if (mode === 'live' && !identity) {
+      setError(
+        'This browser is not an enrolled device — enrol it in the Offline queue panel before selling offline.',
+      );
+      return;
+    }
+    setQueueing(true);
     setError(null);
-    setQueuedNote(
-      `Sale ${draft.invoiceNumber} is queued — it is not on the server yet. It syncs itself when the connection is back.`,
-    );
+    try {
+      const entries = await loadQueue();
+      const verdict = checkOfflinePolicy({
+        saleValue: sale.grandTotal,
+        entries,
+        packMeta,
+      });
+      setPolicyMessages(verdict.level === 'ok' ? [] : verdict.messages);
+      const hasOverride =
+        overrideName.trim().length > 0 && overrideReason.trim().length > 0;
+      if (verdict.level === 'block' && !hasOverride) {
+        setError(
+          `Offline limit reached: ${verdict.messages.join(' ')} A manager override (name + reason below) is required.`,
+        );
+        return;
+      }
+      const sequence = await allocateSequence();
+      const draft = newOfflineDraft({
+        deviceSequence: sequence,
+        deviceId: identity?.deviceId ?? null,
+        invoiceNumber: sale.invoiceNumber,
+        idempotencyKey: sale.idempotencyKey,
+        storeId: sale.storeId,
+        tillId: sale.tillId,
+        daySessionId: sale.daySessionId,
+        cashierId: currentUser,
+        packVersionUsed: packMeta?.version ?? null,
+        lines: lines.map((l) => ({
+          skuId: l.skuId,
+          qty: l.qty,
+          unitPrice: l.unitPrice,
+          discount: l.discount,
+          taxRate: l.taxRate,
+          batchId: l.batchId ?? null,
+        })),
+        payments: payments.map((p) => ({
+          method: p.method,
+          amount: p.amount,
+          reference: p.reference,
+          status: p.status,
+        })),
+        override: hasOverride
+          ? { approverName: overrideName.trim(), reason: overrideReason.trim() }
+          : null,
+      });
+      await enqueueDraft(draft); // write-confirmed; throws on quota/denied
+      setSale(null);
+      setLines([]);
+      setPayments([]);
+      setOffline(false);
+      setOfflineOffer(false);
+      setOverrideName('');
+      setOverrideReason('');
+      setQueuedNote(
+        `Sale ${draft.invoiceNumber} is saved on this device (#${sequence}) — not on the server yet. It syncs with an acknowledgement when the connection is back.`,
+      );
+    } catch (e) {
+      setError(
+        e instanceof Error
+          ? `NOT saved — the sale is still on screen: ${e.message}`
+          : 'NOT saved — storage failed; the sale is still on screen.',
+      );
+    } finally {
+      setQueueing(false);
+    }
+  }
+
+  function handleQueueCurrentSale(): void {
+    void queueCurrentSale();
   }
 
   // Debounced product search. All state updates happen inside the timer
@@ -283,15 +353,17 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
     if (!q) return;
     searchTimer.current = setTimeout(async () => {
       if (offline) {
-        const hits = searchCachedProducts(cachedProducts, q).map((p) => ({
-          skuId: p.skuId,
-          skuCode: p.skuCode,
-          name: p.name,
-          hsnCode: null,
-          barcode: p.barcode,
-          price: p.lastPrice ?? 0,
-          taxRate: p.lastTaxRate,
-        }));
+        const hits = searchPackProducts(packCatalogue, q)
+          .filter((p) => p.sellable)
+          .map((p) => ({
+            skuId: p.skuId,
+            skuCode: p.skuCode,
+            name: p.name,
+            hsnCode: p.hsnCode,
+            barcode: p.barcode,
+            price: p.price ?? 0,
+            taxRate: p.taxRate,
+          }));
         setHits(hits);
         return;
       }
@@ -304,7 +376,7 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
     return () => {
       if (searchTimer.current) clearTimeout(searchTimer.current);
     };
-  }, [query, mode, offline, cachedProducts]);
+  }, [query, mode, offline, packCatalogue]);
 
   // Live batches for the products on this bill, for the batch picker.
   // Fetched once per SKU; a product with no batches simply has no picker.
@@ -381,10 +453,6 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
       (r) => {
         if (r.state) {
           applyState(r.state);
-          const added = r.state.lines
-            .filter((l) => l.skuId === hit.skuId)
-            .at(-1);
-          if (added) rememberProduct(hit, added.unitPrice, added.taxRate);
         }
       },
     );
@@ -397,21 +465,24 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
     if (!code) return;
     setScanCode('');
     if (offline) {
-      const hits = searchCachedProducts(cachedProducts, code).map((p) => ({
-        skuId: p.skuId,
-        skuCode: p.skuCode,
-        name: p.name,
-        hsnCode: null as string | null,
-        barcode: p.barcode,
-        price: p.lastPrice ?? 0,
-        taxRate: p.lastTaxRate,
-      }));
-      const hit = hits[0];
-      if (!hit) {
-        setError(`No goods match the scanned code “${code}” in what this till has seen.`);
+      const found = searchPackProducts(packCatalogue, code)[0];
+      if (!found) {
+        setError(`No goods match the scanned code “${code}” in the master pack on this device.`);
         return;
       }
-      handleAddProduct(hit);
+      if (!found.sellable) {
+        setError(`“${found.name}” cannot be sold offline: ${found.blockReason ?? 'blocked in the master pack.'}`);
+        return;
+      }
+      handleAddProduct({
+        skuId: found.skuId,
+        skuCode: found.skuCode,
+        name: found.name,
+        hsnCode: found.hsnCode,
+        barcode: found.barcode,
+        price: found.price ?? 0,
+        taxRate: found.taxRate,
+      });
       scanInput.current?.focus();
       return;
     }
@@ -600,45 +671,16 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
 
   function handleComplete(): void {
     if (!sale) return;
+    if (mode === 'demo' && !demoAck) {
+      setError('Demo mode: acknowledge the demo banner before money actions.');
+      return;
+    }
     if (offline) {
       if (lines.length === 0 || paid < grandTotal || grandTotal <= 0) {
         setError('The sale needs at least one line and payment covering the total.');
         return;
       }
-      const daySessionId = sale.daySessionId;
-      if (!daySessionId || !queueStore.current) {
-        setError('This sale has no day session — it cannot be queued.');
-        return;
-      }
-      const draft = newOfflineDraft({
-        invoiceNumber: sale.invoiceNumber,
-        idempotencyKey: sale.idempotencyKey,
-        storeId: sale.storeId,
-        tillId: sale.tillId,
-        daySessionId,
-        lines: lines.map((l) => ({
-          skuId: l.skuId,
-          qty: l.qty,
-          unitPrice: l.unitPrice,
-          discount: l.discount,
-          taxRate: l.taxRate,
-          batchId: l.batchId ?? null,
-        })),
-        payments: payments.map((p) => ({
-          method: p.method,
-          amount: p.amount,
-          reference: p.reference,
-        })),
-      });
-      enqueueSale(queueStore.current, draft);
-      window.dispatchEvent(new Event('anaya-offline-queue-changed'));
-      setSale(null);
-      setLines([]);
-      setPayments([]);
-      setOffline(false);
-      setQueuedNote(
-        `Sale ${draft.invoiceNumber} is queued — it is not on the server yet. It syncs itself when the connection is back.`,
-      );
+      void queueCurrentSale();
       return;
     }
     run(() => completeSaleAction(mode, sale.id), (r) => {
@@ -711,13 +753,48 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
         </p>
       ) : null}
 
+      {mode === 'demo' ? (
+        <div role="alert" className="mb-4 rounded-lg border border-fuchsia-500 bg-fuchsia-500/10 px-4 py-3 text-sm text-fuchsia-200">
+          <b>DEMO DATA</b> — figures are seeded samples, not your shop.
+          Money actions stay blocked until you acknowledge.
+          <label className="ml-3 inline-flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={demoAck}
+              onChange={(e) => setDemoAck(e.target.checked)}
+            />
+            I understand this is demo
+          </label>
+        </div>
+      ) : null}
+
       {offline ? (
-        <p role="status" className="mb-4 rounded-lg border border-amber-500 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
-          Offline — this sale is being built in the browser from the products
-          this till has seen. Prices are the last prices charged: check each
-          one against the shelf. The sale is queued, not posted, until the
-          connection is back.
-        </p>
+        <div role="status" className="mb-4 rounded-lg border border-amber-500 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+          <p>
+            Offline — selling from the master pack on this device (
+            {packAgeLabel(packMeta)}). Charged prices stand; the server
+            revalidates price/tax/stock at ingestion and raises conflicts
+            instead of repricing. The sale is queued durably, not posted,
+            until the server acknowledges it.
+          </p>
+          {policyMessages.map((message) => (
+            <p key={message} className="mt-1 font-semibold">{message}</p>
+          ))}
+          <div className="mt-2 flex flex-wrap gap-2">
+            <input
+              className="rounded-lg border border-amber-500/50 bg-[#0b1220] px-3 py-1.5 text-sm text-slate-100"
+              placeholder="Manager override name"
+              value={overrideName}
+              onChange={(e) => setOverrideName(e.target.value)}
+            />
+            <input
+              className="rounded-lg border border-amber-500/50 bg-[#0b1220] px-3 py-1.5 text-sm text-slate-100"
+              placeholder="Override reason"
+              value={overrideReason}
+              onChange={(e) => setOverrideReason(e.target.value)}
+            />
+          </div>
+        </div>
       ) : null}
 
       {offlineOffer && !offline && sale !== null ? (
@@ -741,7 +818,7 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
         >
           <style>{`@media print { body * { visibility: hidden !important; } #till-receipt, #till-receipt * { visibility: visible !important; } #till-receipt { position: absolute; left: 0; top: 0; width: 100%; background: #fff !important; color: #000 !important; } #till-receipt * { color: #000 !important; background: transparent !important; border-color: #bbb !important; } }`}</style>
           <div id="till-receipt">
-            <p className="text-sm font-semibold">Anaya Living — {storeLabel}</p>
+            <p className="text-sm font-semibold">Anaya Living — {storeLabel}{mode === 'demo' ? ' — DEMO, NOT A REAL BILL' : ''}</p>
             <p className="text-sm text-slate-400">
               {tillLabel} · {receipt.sale.invoiceNumber} ·{' '}
               {new Date(receipt.sale.updatedAt).toLocaleString('en-IN')}

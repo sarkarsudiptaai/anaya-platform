@@ -1,7 +1,7 @@
 // Server-only typed client for device provisioning + fleet health
 // (POS 5008 via Gateway, Slice 4 S-E3.1/S-E3.4). Shapes copied from
-// Anaya.Pos.Application DeviceSyncDtos. Demo fallback only when the
-// gateway is unreachable (S-E11.1 live/demo discrimination).
+// Anaya.Pos.Application DeviceSyncDtos. Demo only on explicit opt-in
+// (S-E5.13); unreachable is an honest offline/error state.
 import 'server-only';
 
 import { gatewayJson } from './gateway';
@@ -24,6 +24,8 @@ export type Device = {
   oldestQueuedAt: string | null;
   queuedValue: number;
   printerStatus: string | null;
+  lastIngestedSequence?: number;
+  lastIngestedAt?: string | null;
 };
 
 export type DeviceHealth = {
@@ -34,6 +36,12 @@ export type DeviceHealth = {
   isStale: boolean;
   lastClosedDayAt: string | null;
   effectivePriceListId: string | null;
+  // Slice 5: real ingestion state (server truth), distinct from the
+  // device-reported queue figures above.
+  ingestionRejectedCount?: number;
+  openConflictCount?: number;
+  ingestionOldestPendingAt?: string | null;
+  ingestionPendingValue?: number;
 };
 
 /** GET /pos/api/devices/fleet — head-office fleet health. */

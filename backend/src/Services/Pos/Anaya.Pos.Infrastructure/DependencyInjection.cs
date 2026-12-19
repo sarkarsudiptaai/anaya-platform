@@ -52,6 +52,16 @@ public static class DependencyInjection
         services.AddScoped<IStoreAssortmentRepository, StoreAssortmentRepository>();
         services.AddScoped<IStorePriceListAssignmentRepository, StorePriceListAssignmentRepository>();
         services.AddScoped<IMasterPackRepository, MasterPackRepository>();
+        services.AddScoped<IOfflineIngestionRepository, OfflineIngestionRepository>();
+        services.AddSingleton(new OfflinePolicyOptions(
+            decimal.TryParse(config["Pos:OfflineMaxSaleValue"], out var msv) ? msv : 100000m,
+            decimal.TryParse(config["Pos:OfflineMaxQueuedValue"], out var mqv) ? mqv : 500000m,
+            int.TryParse(config["Pos:OfflineMaxQueuedCount"], out var mqc) ? mqc : 500,
+            double.TryParse(config["Pos:OfflinePackWarnAgeHours"], out var pw) ? pw : 24,
+            double.TryParse(config["Pos:OfflinePackBlockAgeHours"], out var pb) ? pb : 168,
+            decimal.TryParse(config["Pos:OfflineReturnCap"], out var rc) ? rc : 5000m,
+            double.TryParse(config["Pos:OfflineLateAcceptHours"], out var la) ? la : 72,
+            double.TryParse(config["Pos:OfflineClockSkewMinutes"], out var cs) ? cs : 15));
         services.AddSingleton(new DeviceSyncOptions(
             double.TryParse(config["Pos:EnrolmentHours"], out var eh) ? eh : 72,
             double.TryParse(config["Pos:SyncStaleHours"], out var sh) ? sh : 24,

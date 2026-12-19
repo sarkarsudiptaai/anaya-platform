@@ -111,6 +111,19 @@ public sealed class MasterPropagationHandler
                         : null, ct);
             }, ct);
 
+    public Task<Result> HandleAsync(CatalogHsnMasterCreated evt, CancellationToken ct = default) =>
+        OnceAsync($"CatalogHsnMasterCreated:{evt.HsnMasterId}:{evt.OccurredAt:O}",
+            evt.TenantId, async () =>
+            {
+                var payload = JsonSerializer.Serialize(new
+                {
+                    hsnMasterId = evt.HsnMasterId, hsnCode = evt.HsnCode,
+                    description = evt.Description, gstRate = evt.GstRate,
+                });
+                await Writer.ApplyAsync("ALL", MasterPackItem.Hsn, evt.HsnMasterId,
+                    null, MasterChange.Upsert, payload, true, false, null, ct);
+            }, ct);
+
     public Task<Result> HandleAsync(PricingPriceChanged evt, CancellationToken ct = default) =>
         OnceAsync($"PricingPriceChanged:{evt.PriceListId}:{evt.SkuId}:{evt.OccurredAt:O}",
             evt.TenantId, async () =>

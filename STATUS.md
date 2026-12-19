@@ -178,3 +178,32 @@ solution Release 0/0, harness 9/9 new facts, frontend 156/156 + lint +
 build. Live proof owed on your machine (POS_EXIT_CHECK §9,
 CATALOG_EXIT_CHECK Slice 4). Next: Slice 5 offline-first POS + handheld
 after check-in approval.
+
+## Slice 5 — offline-first PWA + ingestion (built 2026-12-19, not checked in)
+
+Slice 4 checked in as commit `3d2521c9` (verified complete). Slice 5
+built in the template + frontend, not pushed: PWA shell (manifest,
+service worker, /offline), IndexedDB durable queue replacing the
+localStorage silent-loss queue (write-confirmed, quota alarms, legacy
+migration), master pack stored on device and used for offline selling
+(price + HSN tax + assortment tombstones), offline documents bound to
+enrolled device identity with per-device sequence, server ingestion
+protocol (atomic per document, ack/reject reasons, duplicate detection
+by payload hash), typed conflicts with executed resolution (charged
+price stands, late sale never rewrites closed Z, repost/reverse),
+Exceptions case per conflict, bounded offline authority with manager
+override, capped offline returns + counts, global sync badge, fleet
+ingestion truth, demo only on `ANAYA_DEMO=1` opt-in with watermark +
+money-action acknowledgement, gateway 401 refresh-once. Permissions
+catalog 56 (`pos.offline.override` — re-seed + re-login). DDL: Slice 5
+block in `08_pos.sql`, both copies diff-identical. Partial, stated
+plainly: non-sale downstream posting consumers (Returns/Inventory/
+Warehouse) not built — documents ingest exactly once + event emitted;
+reverse-sale approver UI follow-on (API complete); IndexedDB not
+app-encrypted (recorded decision). Verified here: solution Release
+0 warnings/0 errors; harness Slice5 10/10 + Exceptions 1/1 (Slice4
+5/5, Slice3 9/9 still green); frontend tsc + vitest 155/155 + lint +
+`next build` green. Pre-existing harness failures named in
+BUILD_NOTES, untouched. Live proof owed on your machine
+(POS_EXIT_CHECK §10). Next: Slice 6 POS money authority after check-in
+approval.

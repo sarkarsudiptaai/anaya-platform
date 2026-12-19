@@ -19,10 +19,12 @@ namespace Anaya.Pos.Api.Controllers;
 public sealed class SyncConflictsController : ApiControllerBase
 {
     private readonly ISender _sender;
+    private readonly ApproverTokenValidator _approver;
 
-    public SyncConflictsController(ISender sender)
+    public SyncConflictsController(ISender sender, ApproverTokenValidator approver)
     {
         _sender = sender;
+        _approver = approver;
     }
 
     [HttpGet]
@@ -64,8 +66,15 @@ public sealed class SyncConflictsController : ApiControllerBase
     public async Task<ActionResult<SyncConflictResponse>> Resolve(Guid id,
         [FromBody] ResolveSyncConflictRequest request, CancellationToken ct)
     {
+        // REVERSE_SALE needs the manager step-up token (S-E4.3), same as voids.
+        var approver = Approver(_approver);
+        if (approver.IsFailure)
+        {
+            return ToErrorResult(approver.Error!);
+        }
         var result = await _sender.Send(
-            new ResolveSyncConflictCommand(id, request, CurrentActor()), ct);
+            new ResolveSyncConflictCommand(id, request, CurrentActor(),
+                approver.Value), ct);
         return ToActionResult(result);
     }
 }

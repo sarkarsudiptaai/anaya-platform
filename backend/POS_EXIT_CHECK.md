@@ -363,3 +363,76 @@ reporting propagation consumers deferred (no search index exists);
 queue figures are heartbeat-reported until Slice 5 ingestion; device
 credential is a bearer secret (hash at rest) — mTLS/attestation not built;
 enrolment endpoint has no rate limiting yet (S-E12 hardening).
+
+## 10. Slice 5 — offline-first PWA + ingestion (S-E4.1–S-E4.6, S-E5.13)
+
+Prerequisites: run the Slice 5 block appended to `sql/08_pos.sql` once on
+an existing POS database (new `offline_ingestions` table; nullable
+ingestion columns on `sales`; typed/execution columns on
+`sync_conflicts`; `last_ingested_*` on `enrolled_devices`). Permission
+catalog is now 56 (`pos.offline.override` added): re-seed permissions /
+update roles and re-login so the new permission reaches tokens. PWA
+install + service worker need HTTPS or localhost.
+
+Live proof steps (Babi's machine, stack up):
+
+1. Enrol this browser: Devices page create TILL device → Sell page
+   Offline queue panel → enter device code + one-time enrolment code →
+   enrolled; master pack downloads to IndexedDB and acks. Reload: pack
+   version/age and device identity persist. DevTools → Application →
+   IndexedDB `anaya-pos` shows queue/pack/meta/device stores.
+2. Install prompt / manifest: browser offers install; `/offline` loads.
+   Stop the frontend server (or DevTools offline) and reload the sell
+   page: cached shell opens; queued documents still listed. (Full
+   cold-start navigation proof is this step — report what actually
+   opens.)
+3. Go offline (DevTools), start offline sale, scan/search a pack SKU,
+   pay, Complete & queue: sale clears only after the IndexedDB write;
+   queue shows QUEUED #sequence with value. Reload offline: still
+   queued. Fill storage / block IndexedDB: queueing alarms and the sale
+   stays on screen — never silent loss.
+4. Bounded authority: queue a sale over `Pos:OfflineMaxSaleValue`
+   (default ₹100,000) or with pack older than 168h → blocked; manager
+   name+reason override queues it and the override is audited server-side
+   at ingestion. Pack >24h warns with age shown.
+5. Reconnect → Sync queue now: `POST /pos/api/devices/{id}/ingestion/batch`
+   acks per document; entry becomes SYNCED with server sale id +
+   business date. Sync again: DUPLICATE ack, no second sale/payment in
+   DB, Inventory stock moved once (L1 leg).
+6. Conflicts: change pack price / recall SKU while a sale is queued,
+   then sync → ACCEPTED_WITH_CONFLICTS (PRICE_VARIANCE / BLOCKED_SKU_SOLD),
+   charged price stands on the bill, typed conflict listed, Exceptions
+   service opens a POS_SYNC_CONFLICT case (RabbitMQ up). Resolve
+   "Accept charged price" → conflict RESOLVED with executed_action +
+   executed_at set.
+7. Late sale: queue offline, close the day, sync → sale accepted
+   unattached on the closed business date, LATE_CLOSED_DAY conflict,
+   closed Z/expected cash unchanged. Resolve "Repost to open day" with
+   a new day open → sale attaches to the open session. Reverse-sale
+   resolution (API, approver step-up token, different person) voids the
+   sale and Inventory returns stock.
+8. Rejects: tamper a queued document total (export/edit/reimport is not
+   supported — use API directly) → REJECTED with reason code; entry
+   FAILED, clear blocked until queue export + manager name/reason.
+   Offline return over ₹5,000 cap is blocked in UI and rejected by API
+   (RETURN_OVER_CAP). Count document syncs once; replay is DUPLICATE.
+9. Fleet: `/app/devices` shows server ingestion rejected/conflict counts
+   and pending value; device-reported queue labelled separately;
+   last ingested sequence advances. Shell sync badge shows
+   queued/failed/conflict on every screen; >24h warns, >72h escalates.
+10. Demo discrimination: without `ANAYA_DEMO=1`, stop Gateway → sell page
+    shows honest offline state + queue panel, no demo figures; devices
+    page shows unreachable, not demo fleet. With `ANAYA_DEMO=1` demo is
+    watermarked and money actions need acknowledgement. Expired access
+    token refreshes once; refused refresh → login, never demo.
+
+Honest limits: non-sale documents (RETURN/COUNT/RECEIVE_DRAFT/
+PICK_CONFIRM) are ingested exactly once into the POS ledger and emitted
+as `PosOfflineDocumentIngested`; downstream posting consumers in
+Returns/Inventory/Warehouse are not built yet. Reverse-sale resolution
+is API-complete; the panel exposes accept/repost/acknowledge (approver
+step-up UI for reverse is a follow-on). IndexedDB is not app-encrypted
+(recorded decision: browser profile + OS lock + revocable device
+credential; export before wipe). Stock snapshot for oversell risk is
+device-reported; server ATP remains S-E8.9/S-E6.9. Handheld native
+scanning remains device-code layer work; this slice is the PWA.

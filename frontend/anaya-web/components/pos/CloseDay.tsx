@@ -10,13 +10,14 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import Dashlet from '@/components/ui/Dashlet';
 import StatusPill from '@/components/ui/StatusPill';
 import type { CloseMode, CloseResult, DaySummary } from '@/lib/pos-close-api';
 import type { DaySession } from '@/lib/api';
 import { formatInr } from './totals';
+import { loadQueue, queueSummary, type QueueSummary } from '@/lib/offline-queue';
 
 const METHOD_LABELS: Record<string, string> = {
   CASH: 'Cash',
@@ -96,6 +97,20 @@ export default function CloseDay({
   const [approverToken, setApproverToken] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [closed, setClosed] = useState<DaySession | null>(null);
+  const [queue, setQueue] = useState<QueueSummary | null>(null);
+
+  // Slice 5: pending offline documents on this device block a clean
+  // close server-side (drafts/queue/conflicts/rejected ingestions);
+  // show them before the cashier counts.
+  useEffect(() => {
+    void (async () => {
+      try {
+        setQueue(queueSummary(await loadQueue()));
+      } catch {
+        setQueue(null);
+      }
+    })();
+  }, []);
 
   const parsed =
     closingCash.trim() === '' ? NaN : Number(closingCash);
@@ -200,6 +215,14 @@ export default function CloseDay({
 
   return (
     <div>
+      {queue && queue.queued + queue.failed + queue.conflict > 0 ? (
+        <p role="alert" className="mb-3 rounded-lg border border-amber-500 bg-amber-500/10 px-4 py-3 text-sm font-semibold text-amber-200">
+          {queue.queued} queued · {queue.failed} failed · {queue.conflict}{' '}
+          conflict offline documents on this device ({formatInr(queue.pendingValue)}).
+          Sync them from the sell screen before closing — the server blocks
+          a clean close while they are open (manager force-close excepted).
+        </p>
+      ) : null}
       <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="rounded-[10px] border border-panel-border bg-panel px-4 py-3">
           <p className="m-0 text-[13px] text-muted">Bills today</p>

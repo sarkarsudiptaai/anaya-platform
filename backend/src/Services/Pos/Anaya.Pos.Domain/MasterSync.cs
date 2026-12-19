@@ -120,6 +120,9 @@ public sealed class MasterPackItem : IAuditable
     public const string Price = "PRICE";
     public const string Promotion = "PROMOTION";
     public const string Assortment = "ASSORTMENT";
+    /// <summary>HSN master (code + GST rate) so the offline till taxes from
+    /// the pack, not from a last-seen cache (Slice 5).</summary>
+    public const string Hsn = "HSN";
     // Reserved entity types: protocol supports them, producers land with
     // their modules (customer identity key / stock snapshot are not assumed).
     public const string Customer = "CUSTOMER";

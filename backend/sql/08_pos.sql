@@ -402,3 +402,72 @@ CREATE TABLE device_sync_acks (
 );
 COMMENT ON TABLE device_sync_acks IS 'Per-device pack acknowledgement history (till on price book vN acked at T).';
 CREATE INDEX idx_device_sync_acks_device_version ON device_sync_acks (device_id, pack_version);
+
+-- ----------------------------------------------------------------------------
+-- Slice 5 (2026-12-19): offline-first POS + ingestion (S-E4.1-S-E4.6).
+-- Existing databases: run this whole block once. New table
+-- offline_ingestions + nullable columns on sales / sync_conflicts /
+-- enrolled_devices. No existing row is rewritten.
+-- ----------------------------------------------------------------------------
+CREATE TABLE offline_ingestions (
+    id                    uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id             uuid NOT NULL,
+    device_id             uuid NOT NULL REFERENCES enrolled_devices (id),
+    store_id              uuid NOT NULL,
+    till_id               uuid,
+    document_type         text NOT NULL CHECK (document_type IN
+        ('SALE', 'RETURN', 'COUNT', 'RECEIVE_DRAFT', 'PICK_CONFIRM')),
+    client_document_id    uuid NOT NULL, -- device IndexedDB localId
+    device_sequence       bigint NOT NULL, -- per-device monotonic sequence
+    idempotency_key       text NOT NULL,
+    invoice_number        text,
+    payload_hash          text NOT NULL, -- SHA-256 of canonical payload
+    payload               jsonb NOT NULL, -- document exactly as received
+    status                text NOT NULL CHECK (status IN ('ACCEPTED', 'REJECTED')),
+    reason_code           text,
+    reason                text,
+    server_sale_id        uuid, -- server identity returned in the ack
+    claimed_day_session_id uuid,
+    business_date         date, -- server-assigned (S-E4.3)
+    client_created_at     timestamptz NOT NULL,
+    pack_version_used     bigint,
+    cashier_id            uuid,
+    grand_total           numeric(18,2) NOT NULL DEFAULT 0,
+    conflict_count        integer NOT NULL DEFAULT 0,
+    attempts              integer NOT NULL DEFAULT 1,
+    first_received_at     timestamptz NOT NULL DEFAULT now(),
+    last_received_at      timestamptz NOT NULL DEFAULT now(),
+    created_at            timestamptz NOT NULL DEFAULT now(),
+    updated_at            timestamptz NOT NULL DEFAULT now(),
+    created_by            uuid,
+    updated_by            uuid,
+    version               integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE offline_ingestions IS 'Server ingestion ledger for offline documents: one row per device document, ack/reject with reasons, duplicate detection by payload hash.';
+CREATE UNIQUE INDEX uq_offline_ingestions_device_document
+    ON offline_ingestions (tenant_id, device_id, client_document_id);
+CREATE UNIQUE INDEX uq_offline_ingestions_device_sequence
+    ON offline_ingestions (tenant_id, device_id, device_sequence);
+CREATE INDEX idx_offline_ingestions_device_status
+    ON offline_ingestions (device_id, status);
+CREATE INDEX idx_offline_ingestions_server_sale
+    ON offline_ingestions (server_sale_id);
+CREATE INDEX idx_offline_ingestions_tenant ON offline_ingestions (tenant_id);
+
+ALTER TABLE sales ADD COLUMN device_id uuid;
+ALTER TABLE sales ADD COLUMN client_document_id uuid;
+ALTER TABLE sales ADD COLUMN device_sequence bigint;
+ALTER TABLE sales ADD COLUMN business_date date;
+COMMENT ON COLUMN sales.business_date IS 'Server-assigned business date for ingested offline sales; null for online sales (session carries the date).';
+
+ALTER TABLE sync_conflicts ADD COLUMN conflict_type text NOT NULL DEFAULT 'MANUAL';
+ALTER TABLE sync_conflicts ADD COLUMN device_id uuid;
+ALTER TABLE sync_conflicts ADD COLUMN ingestion_id uuid;
+ALTER TABLE sync_conflicts ADD COLUMN detail text;
+ALTER TABLE sync_conflicts ADD COLUMN executed_action text;
+ALTER TABLE sync_conflicts ADD COLUMN executed_at timestamptz;
+CREATE INDEX idx_sync_conflicts_device_status
+    ON sync_conflicts (device_id, status);
+
+ALTER TABLE enrolled_devices ADD COLUMN last_ingested_sequence bigint NOT NULL DEFAULT 0;
+ALTER TABLE enrolled_devices ADD COLUMN last_ingested_at timestamptz;

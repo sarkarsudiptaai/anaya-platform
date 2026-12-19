@@ -79,11 +79,9 @@ builder.Services.AddSwaggerGen(options =>
     });
 });
 
-// Consumer workers are registered here only if the D+A track wrote any:
-// Exceptions's consumers (if any) live in Anaya.Exceptions.Infrastructure/Consumers and
-// are wired in Program.cs after the D+A surface lands. Until then only the
-// outbox relay runs. The tenant-override registration above stays in place
-// for the first consumer (§7).
+// Slice 5 (S-E4.3): first consumer - POS sync conflicts open exception cases.
+builder.Services.AddScoped<Anaya.Exceptions.Application.Consumers.PosSyncConflictHandler>();
+builder.Services.AddHostedService<PosSyncConflictConsumerWorker>();
 builder.Services.AddHostedService<OutboxRelayWorker>();
 builder.Services.AddHealthChecks().AddDbContextCheck<ExceptionsDbContext>("exceptions-db");
 

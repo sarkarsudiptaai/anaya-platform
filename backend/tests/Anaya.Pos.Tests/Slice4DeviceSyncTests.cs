@@ -29,13 +29,13 @@ public sealed class Slice4DeviceSyncTests
     private static PosActor Admin => PosActor.Unrestricted(AdminId,
         "pos.device.read", "pos.device.manage", "pos.day.open", "pos.sell");
 
-    private sealed class FakeDevices : InMemoryRepository<EnrolledDevice>, IDeviceRepository { }
-    private sealed class FakeAssortment : InMemoryRepository<StoreAssortment>,
+    internal sealed class FakeDevices : InMemoryRepository<EnrolledDevice>, IDeviceRepository { }
+    internal sealed class FakeAssortment : InMemoryRepository<StoreAssortment>,
         IStoreAssortmentRepository { }
-    private sealed class FakeAssignments : InMemoryRepository<StorePriceListAssignment>,
+    internal sealed class FakeAssignments : InMemoryRepository<StorePriceListAssignment>,
         IStorePriceListAssignmentRepository { }
 
-    private sealed class FakePack : IMasterPackRepository
+    internal sealed class FakePack : IMasterPackRepository
     {
         public List<MasterPackItem> Items { get; } = new();
         public List<MasterChange> Changes { get; } = new();
@@ -77,6 +77,18 @@ public sealed class Slice4DeviceSyncTests
         public Task<MasterPackItem?> GetSkuItemAsync(Guid skuId, CancellationToken ct = default) =>
             Task.FromResult(Items.FirstOrDefault(i => i.ScopeKey == "ALL"
                 && i.EntityType == MasterPackItem.Sku && i.EntityId == skuId));
+
+        public Task<MasterPackItem?> GetPriceItemAsync(Guid priceListId, Guid skuId,
+            CancellationToken ct = default) =>
+            Task.FromResult(Items.FirstOrDefault(
+                i => i.ScopeKey == MasterPackItem.PriceListScope(priceListId)
+                    && i.EntityType == MasterPackItem.Price && i.EntityId == skuId));
+
+        public Task<IReadOnlyList<MasterPackItem>> ListItemsAsync(string scopeKey,
+            string entityType, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<MasterPackItem>>(Items
+                .Where(i => i.ScopeKey == scopeKey && i.EntityType == entityType)
+                .ToList());
     }
 
     private sealed class World

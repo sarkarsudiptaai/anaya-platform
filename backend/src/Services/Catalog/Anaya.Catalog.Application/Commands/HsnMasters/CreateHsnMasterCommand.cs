@@ -1,5 +1,6 @@
 using Anaya.Catalog.Application.Cqrs;
 using Anaya.Catalog.Application.Repositories;
+using Anaya.Shared.Contracts;
 using Anaya.Shared.Kernel;
 using FluentValidation;
 using MediatR;
@@ -7,7 +8,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Anaya.Catalog.Application.Commands.HsnMasters;
 
-/// <summary>Creates an HSN master row. No outbox event (no HSN event exists).</summary>
+/// <summary>Creates an HSN master row and emits CatalogHsnMasterCreated
+/// (Slice 5) so the POS master pack carries HSN + GST rate to offline tills.</summary>
 public sealed record CreateHsnMasterCommand(CreateHsnMasterRequest Request) : ICommand<HsnMasterResponse>;
 
 public sealed class CreateHsnMasterCommandValidator : AbstractValidator<CreateHsnMasterCommand>
@@ -24,11 +26,16 @@ public sealed class CreateHsnMasterCommandHandler : IRequestHandler<CreateHsnMas
 {
     private readonly IHsnMasterRepository _hsnMasters;
     private readonly IUnitOfWork _uow;
+    private readonly IOutboxWriter? _outbox;
+    private readonly ITenantProvider? _tenant;
 
-    public CreateHsnMasterCommandHandler(IHsnMasterRepository hsnMasters, IUnitOfWork uow)
+    public CreateHsnMasterCommandHandler(IHsnMasterRepository hsnMasters, IUnitOfWork uow,
+        IOutboxWriter? outbox = null, ITenantProvider? tenant = null)
     {
         _hsnMasters = hsnMasters;
         _uow = uow;
+        _outbox = outbox;
+        _tenant = tenant;
     }
 
     public async Task<Result<HsnMasterResponse>> Handle(CreateHsnMasterCommand cmd, CancellationToken ct)
@@ -48,6 +55,14 @@ public sealed class CreateHsnMasterCommandHandler : IRequestHandler<CreateHsnMas
 
         var hsn = created.Value!;
         _hsnMasters.Add(hsn);
+        if (_outbox is not null && _tenant is not null)
+        {
+            await _outbox.AddAsync("HsnMaster", hsn.Id,
+                nameof(CatalogHsnMasterCreated),
+                new CatalogHsnMasterCreated(_tenant.TenantId, hsn.Id,
+                    hsn.HsnCode, hsn.Description, hsn.GstRate,
+                    DateTimeOffset.UtcNow), ct);
+        }
 
         try
         {

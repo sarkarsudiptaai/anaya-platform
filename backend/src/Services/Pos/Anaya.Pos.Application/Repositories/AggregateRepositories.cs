@@ -45,6 +45,23 @@ public interface ISyncConflictRepository : IRepository<SyncConflict>
     Task<int> CountOpenForSessionAsync(Guid daySessionId, CancellationToken ct = default);
 }
 
+/// <summary>Per-device ingestion queue summary (S-E4.6): real depth/age/
+/// value from ingestion state, replacing heartbeat-reported figures.</summary>
+public sealed record IngestionDeviceSummary(Guid DeviceId, int AcceptedCount,
+    int RejectedCount, int OpenConflictCount, DateTimeOffset? OldestPendingAt,
+    decimal PendingValue);
+
+/// <summary>Offline ingestion ledger (S-E4.2).</summary>
+public interface IOfflineIngestionRepository : IRepository<OfflineIngestion>
+{
+    Task<IReadOnlyList<IngestionDeviceSummary>> SummariesAsync(
+        IReadOnlyCollection<Guid> deviceIds, CancellationToken ct = default);
+
+    /// <summary>Rejected ingestions claiming a day session (close guard).</summary>
+    Task<int> CountRejectedForSessionAsync(Guid daySessionId,
+        CancellationToken ct = default);
+}
+
 /// <summary>Append-only audit log (S-E2.2): Add + read only, no update/delete.</summary>
 public interface IPosAuditLogRepository : IRepository<PosAuditLog>
 {

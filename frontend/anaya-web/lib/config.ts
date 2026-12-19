@@ -12,6 +12,9 @@ export const config = {
     process.env.NEXT_PUBLIC_KEYCLOAK_CLIENT_ID ?? 'anaya-web',
   // Public URL of this app — must match a Keycloak Valid Redirect URI.
   appUrl: process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000',
+  // Demo data is explicit opt-in only (S-E5.13): set ANAYA_DEMO=1 for a
+  // seeded demo build. An unreachable server is offline/error, never demo.
+  demoOptIn: process.env.ANAYA_DEMO === '1',
 };
 
 export const CALLBACK_PATH = '/auth/callback';

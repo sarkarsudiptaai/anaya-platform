@@ -146,10 +146,10 @@ public sealed class DomainTests
     }
 
     [Fact]
-    public void PermissionCatalog_Has55Codes_AllDistinct()
+    public void PermissionCatalog_Has56Codes_AllDistinct()
     {
-        PermissionCatalog.All.Should().HaveCount(55);
-        PermissionCatalog.All.Distinct().Should().HaveCount(55);
+        PermissionCatalog.All.Should().HaveCount(56);
+        PermissionCatalog.All.Distinct().Should().HaveCount(56);
     }
 
     [Fact]

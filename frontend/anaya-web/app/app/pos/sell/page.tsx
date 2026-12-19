@@ -4,8 +4,10 @@
 //
 // The till needs an OPEN day session: when none is open the page shows the
 // open-day form inline (no separate open-day page). Live mode reads the
-// session from POS; when the gateway is unreachable the page runs the
-// whole flow in memory with the demo figures and a visible badge.
+// session from POS. Demo figures appear ONLY on explicit opt-in
+// (ANAYA_DEMO=1, S-E5.13); an unreachable server is an honest offline
+// state — the durable queue/pack on the device still show — never
+// demo dressed as truth.
 // Stores and tills come from the store directory (config/stores.json).
 import { Suspense } from 'react';
 import { redirect } from 'next/navigation';
@@ -20,6 +22,7 @@ import { getCurrentUserId, getOpenSession } from '@/lib/pos-api';
 import { getStoreDirectory } from '@/lib/store-directory';
 import { getDemoSession } from '@/components/pos/demo-store';
 import { DEMO } from '@/lib/demo-data';
+import { config } from '@/lib/config';
 
 function DemoBadge() {
   return (
@@ -27,7 +30,7 @@ function DemoBadge() {
       role="status"
       className="mb-4 rounded-lg border border-amber-500 bg-amber-500/10 px-4 py-2 text-sm font-semibold text-amber-300"
     >
-      Demo data — backend unreachable
+      DEMO DATA — explicit demo mode (ANAYA_DEMO=1), not your shop
     </div>
   );
 }
@@ -60,9 +63,9 @@ async function SellContent() {
       .map((t) => ({ id: t.id, code: t.code, label: t.label })),
   }));
   const sessionResult = await getOpenSession(tills.map((t) => t.id));
-  // Live/demo discrimination (S-E11.1): demo only when unreachable.
-  // Expired sign-in goes to login; forbidden/server errors are honest
-  // states, never demo figures dressed as truth.
+  // Live/demo discrimination (S-E5.13): demo only on explicit opt-in.
+  // Expired sign-in goes to login (after one refresh attempt in the
+  // gateway client); forbidden/server errors are honest states.
   if (sessionResult.kind === 'unauthenticated') redirect('/login');
   if (!sessionResult.live && sessionResult.kind !== 'unreachable') {
     return (
@@ -80,6 +83,31 @@ async function SellContent() {
             ? 'You do not have permission to use the till. Ask an administrator.'
             : `The till service answered ${sessionResult.status}. Try again, or ask for help if it stays.`}
         </div>
+      </div>
+    );
+  }
+  if (!sessionResult.live && !config.demoOptIn) {
+    // Unreachable, no demo opt-in: honest offline state. The queue
+    // panel still renders from IndexedDB so queued documents, pack
+    // state and enrolment are visible; selling needs the open day
+    // session from the server or a previously loaded till.
+    return (
+      <div>
+        <PageHeader
+          eyebrow="Today"
+          title="Sell at the till"
+          subtitle="Scan or pick the goods, take the payment, hand over the bill."
+        />
+        <div
+          role="alert"
+          className="mb-4 rounded-lg border border-amber-500 bg-amber-500/10 px-4 py-3 text-sm text-amber-200"
+        >
+          The server is unreachable. This is not demo data and no figures
+          are shown. Queued offline documents on this device are safe
+          below and will sync with an acknowledgement when the connection
+          returns. Reconnect to open the day / load the till.
+        </div>
+        <OfflineQueuePanel currentUser="offline" />
       </div>
     );
   }
@@ -117,7 +145,12 @@ async function SellContent() {
       )}
       {mode === 'live' ? (
         <div className="mt-4">
-          <OfflineQueuePanel currentUser={currentUser} />
+          <OfflineQueuePanel
+            currentUser={currentUser}
+            storeId={session?.storeId}
+            tillId={session?.tillId}
+            daySessionId={session?.id ?? null}
+          />
         </div>
       ) : null}
     </div>

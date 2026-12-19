@@ -3,8 +3,8 @@
 // data to the client component.
 //
 // `mode` comes from the page (live when the gateway answered at render,
-// demo when it did not). Live failures surface as honest errors; they
-// never silently fall back to demo figures.
+// demo only on explicit opt-in — S-E5.13). Live failures surface as
+// honest errors; they never silently fall back to demo figures.
 'use server';
 
 import { revalidatePath } from 'next/cache';
@@ -16,7 +16,6 @@ import {
   capturePayment,
   completeSale,
   createSale,
-  enqueueOfflineSync,
   findAtpShortfall,
   getAtpForSku,
   getCurrentUserId,
@@ -24,7 +23,6 @@ import {
   getSku,
   listBatches,
   listSyncConflicts,
-  markOfflineSyncSynced,
   openDaySession,
   refreshSaleState,
   removeSaleLine,
@@ -39,7 +37,17 @@ import {
 import { getTaxRateSource } from '@/lib/tax-rates';
 import { getPaymentGateway } from '@/lib/payment-gateway';
 import { DEMO } from '@/lib/demo-data';
-import type { OfflineSaleDraft } from '@/lib/offline-queue';
+import type { IngestDocument } from '@/lib/device-sync';
+import {
+  ackPack,
+  enrolDevice,
+  fetchIngestionStatus,
+  fetchOfflinePolicy,
+  fetchPackDelta,
+  fetchPackSnapshot,
+  heartbeat,
+  ingestBatch,
+} from '@/lib/ingestion-api';
 import {
   getAllTodaySales,
   getSkus,
@@ -637,130 +645,85 @@ export async function openDayForm(
 }
 
 /**
- * Replay one offline-queued sale against the live POS API. The sale is
- * created with the draft's own invoice number + idempotency key and
- * offlineCreated: true, so a replay of a half-synced sale returns the
- * original (200) instead of a duplicate. Lines/payments already on the
- * server are matched and not re-added; a DRAFT sale is completed once
- * covered. The sale is then recorded in the POS offline-sync queue and
- * marked synced. A 409 on the queue record means the queue already holds
- * the document — the sale itself is confirmed, so the draft still counts
- * as synced.
+ * Slice 5 ingestion (S-E4.2): the whole document batch goes to the POS
+ * ingestion endpoint bound to the enrolled device credential; the
+ * server acks/rejects per document. No FE replay — sale+lines+payments
+ * post atomically server-side or not at all.
  */
-export async function syncOfflineSaleAction(
-  draft: OfflineSaleDraft,
-): Promise<{ ok: boolean; error?: string; serverSaleId?: string }> {
-  if (draft.lines.length === 0) {
-    return { ok: false, error: 'Nothing to sync — the queued sale has no lines.' };
-  }
-  const created = await createSale(
-    { id: draft.daySessionId, storeId: draft.storeId, tillId: draft.tillId },
-    {
-      offlineCreated: true,
-      invoiceNumber: draft.invoiceNumber,
-      idempotencyKey: draft.idempotencyKey,
-    },
-  );
-  if (!created.ok || !created.data) {
-    return {
-      ok: false,
-      error: created.error ?? 'Could not sync the sale.',
-    };
-  }
-  const sale = created.data;
-  const fresh = created.status === 201;
-  let state = await refreshSaleState(sale.id);
-  if (!state.ok || !state.state) {
-    return { ok: false, error: state.error ?? 'Could not read the sale.' };
-  }
-  if (fresh || state.state.sale.status === 'DRAFT') {
-    for (const line of draft.lines) {
-      const present = state.state.lines.some(
-        (l) =>
-          l.skuId === line.skuId &&
-          l.qty === line.qty &&
-          l.unitPrice === line.unitPrice &&
-          l.discount === line.discount &&
-          l.taxRate === line.taxRate &&
-          (l.batchId ?? null) === (line.batchId ?? null),
-      );
-      if (present) continue;
-      const added = await addSaleLine(sale.id, {
-        skuId: line.skuId,
-        qty: line.qty,
-        unitPrice: line.unitPrice,
-        discount: line.discount,
-        taxRate: line.taxRate,
-        batchId: line.batchId ?? null,
-      });
-      if (!added.ok) {
-        return { ok: false, error: added.error ?? 'Could not sync a line.' };
-      }
-    }
-    for (const payment of draft.payments) {
-      const present = state.state.payments.some(
-        (p) =>
-          p.method === payment.method &&
-          p.amount === payment.amount &&
-          (p.reference ?? null) === (payment.reference ?? null),
-      );
-      if (present) continue;
-      const added = await addSalePayment(sale.id, {
-        method: payment.method,
-        amount: payment.amount,
-        reference: payment.reference ?? null,
-      });
-      if (!added.ok) {
-        return { ok: false, error: added.error ?? 'Could not sync a payment.' };
-      }
-    }
-    state = await refreshSaleState(sale.id);
-    if (!state.ok || !state.state) {
-      return { ok: false, error: state.error ?? 'Could not read the sale.' };
-    }
-    if (state.state.sale.status === 'DRAFT') {
-      const completed = await completeSale(sale.id);
-      if (!completed.ok) {
-        return {
-          ok: false,
-          error: completed.error ?? 'Could not complete the synced sale.',
-        };
-      }
-    }
-  }
-  const payload = JSON.stringify({
-    invoiceNumber: draft.invoiceNumber,
-    total: draft.lines.reduce(
-      (sum, l) => sum + l.qty * l.unitPrice - l.discount,
-      0,
-    ),
+export async function ingestBatchAction(
+  deviceId: string,
+  credential: string,
+  documents: IngestDocument[],
+) {
+  const result = await ingestBatch(deviceId, credential, documents);
+  if (result.ok) revalidatePath('/app/pos/sell');
+  return result;
+}
+
+export async function enrolDeviceAction(input: {
+  deviceCode: string;
+  enrolmentCode: string;
+}) {
+  return enrolDevice({
+    ...input,
+    appVersion: 'anaya-web',
+    platform: 'web-pwa',
   });
-  const queued = await enqueueOfflineSync('SALE', sale.id, payload);
-  if (queued.ok && queued.data) {
-    const synced = await markOfflineSyncSynced(queued.data.id);
-    if (!synced.ok) {
-      return {
-        ok: false,
-        error: 'Sale is on the server but the sync record failed — retry.',
-        serverSaleId: sale.id,
-      };
-    }
-  } else if (!queued.ok && queued.status !== 409) {
-    return {
-      ok: false,
-      error: 'Sale is on the server but the sync record failed — retry.',
-      serverSaleId: sale.id,
-    };
-  }
-  revalidatePath('/app/pos/sell');
-  return { ok: true, serverSaleId: sale.id };
+}
+
+export async function packSnapshotAction(deviceId: string, credential: string) {
+  return fetchPackSnapshot(deviceId, credential);
+}
+
+export async function packDeltaAction(
+  deviceId: string,
+  credential: string,
+  sinceVersion: number,
+) {
+  return fetchPackDelta(deviceId, credential, sinceVersion);
+}
+
+export async function packAckAction(
+  deviceId: string,
+  credential: string,
+  packVersion: number,
+) {
+  return ackPack(deviceId, credential, packVersion);
+}
+
+export async function offlinePolicyAction(deviceId: string, credential: string) {
+  return fetchOfflinePolicy(deviceId, credential);
+}
+
+export async function ingestionStatusAction(deviceId: string, credential: string) {
+  return fetchIngestionStatus(deviceId, credential);
+}
+
+export async function heartbeatAction(
+  deviceId: string,
+  credential: string,
+  queue: { queueDepth: number; queueOldestAt: string | null; queueValue: number },
+) {
+  return heartbeat(deviceId, credential, {
+    appVersion: 'anaya-web',
+    platform: 'web-pwa',
+    ...queue,
+  });
 }
 
 /** The server's OPEN sync conflicts, for the queue panel (live only). */
 export async function listSyncConflictsAction(): Promise<{
   ok: boolean;
   error?: string;
-  items: { id: string; status: string; documentType?: string | null; documentId?: string | null }[];
+  items: {
+    id: string;
+    status: string;
+    documentType?: string | null;
+    documentId?: string | null;
+    conflictType?: string | null;
+    detail?: string | null;
+    deviceId?: string | null;
+  }[];
 }> {
   const result = await listSyncConflicts();
   if (!result.live || !result.data) {
@@ -775,23 +738,36 @@ export async function listSyncConflictsAction(): Promise<{
         status: c.status,
         documentType: c.documentType ?? null,
         documentId: c.documentId ?? null,
+        conflictType: c.conflictType ?? null,
+        detail: c.detail ?? null,
+        deviceId: c.deviceId ?? null,
       })),
   };
 }
 
 /**
- * Resolve a sync conflict with SERVER_WINS. Server wins for masters; the
- * charged price on a bill never changes — the panel says so next to the
- * button.
+ * Resolve a sync conflict by EXECUTING an action server-side (S-E4.3):
+ * accept charged price / accept as late / repost to an open session /
+ * reverse the sale (approver step-up token required). Server wins for
+ * masters; the charged price on a bill never changes.
  */
 export async function resolveSyncConflictAction(
   conflictId: string,
+  action?: string,
+  targetDaySessionId?: string | null,
+  approverToken?: string,
 ): Promise<{ ok: boolean; error?: string }> {
   const userId = await getCurrentUserId();
   if (!userId) {
     return { ok: false, error: 'Your sign-in has expired — log in again.' };
   }
-  const resolved = await resolveSyncConflict(conflictId, 'SERVER_WINS');
+  const resolved = await resolveSyncConflict(
+    conflictId,
+    action ?? 'SERVER_WINS',
+    action,
+    targetDaySessionId,
+    approverToken,
+  );
   if (!resolved.ok) {
     return { ok: false, error: resolved.error ?? 'Could not resolve the conflict.' };
   }

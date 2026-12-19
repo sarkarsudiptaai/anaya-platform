@@ -51,6 +51,7 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
     public DbSet<MasterPackItem> MasterPackItems => Set<MasterPackItem>();
     public DbSet<MasterChange> MasterChanges => Set<MasterChange>();
     public DbSet<DeviceSyncAck> DeviceSyncAcks => Set<DeviceSyncAck>();
+    public DbSet<OfflineIngestion> OfflineIngestions => Set<OfflineIngestion>();
     public DbSet<OutboxEvent> OutboxEvents => Set<OutboxEvent>();
     public DbSet<InboxEvent> InboxEvents => Set<InboxEvent>();
 
@@ -70,6 +71,7 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
         ConfigureMasterPackItem(modelBuilder.Entity<MasterPackItem>());
         ConfigureMasterChange(modelBuilder.Entity<MasterChange>());
         ConfigureDeviceSyncAck(modelBuilder.Entity<DeviceSyncAck>());
+        ConfigureOfflineIngestion(modelBuilder.Entity<OfflineIngestion>());
         ConfigureOutbox(modelBuilder.Entity<OutboxEvent>());
         ConfigureInbox(modelBuilder.Entity<InboxEvent>());
     }
@@ -188,6 +190,10 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
         e.Property(x => x.GrandTotal).HasColumnName("grand_total").HasColumnType("numeric(18,2)");
         e.Property(x => x.OfflineCreated).HasColumnName("offline_created");
         e.Property(x => x.SyncedAt).HasColumnName("synced_at");
+        e.Property(x => x.DeviceId).HasColumnName("device_id");
+        e.Property(x => x.ClientDocumentId).HasColumnName("client_document_id");
+        e.Property(x => x.DeviceSequence).HasColumnName("device_sequence");
+        e.Property(x => x.BusinessDate).HasColumnName("business_date");
         e.Property(x => x.IdempotencyKey).HasColumnName("idempotency_key");
         e.HasOne<DaySession>()
             .WithMany()
@@ -285,6 +291,12 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
         e.Property(x => x.Status).HasColumnName("status");
         e.Property(x => x.ResolvedBy).HasColumnName("resolved_by");
         e.Property(x => x.Resolution).HasColumnName("resolution");
+        e.Property(x => x.ConflictType).HasColumnName("conflict_type");
+        e.Property(x => x.DeviceId).HasColumnName("device_id");
+        e.Property(x => x.IngestionId).HasColumnName("ingestion_id");
+        e.Property(x => x.Detail).HasColumnName("detail");
+        e.Property(x => x.ExecutedAction).HasColumnName("executed_action");
+        e.Property(x => x.ExecutedAt).HasColumnName("executed_at");
         e.HasIndex(x => x.TenantId);
         e.HasIndex(x => x.Status);
         e.HasIndex(x => new { x.DocumentType, x.DocumentId });
@@ -341,6 +353,8 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
         e.Property(x => x.OldestQueuedAt).HasColumnName("oldest_queued_at");
         e.Property(x => x.QueuedValue).HasColumnName("queued_value").HasColumnType("numeric(18,2)");
         e.Property(x => x.PrinterStatus).HasColumnName("printer_status");
+        e.Property(x => x.LastIngestedSequence).HasColumnName("last_ingested_sequence");
+        e.Property(x => x.LastIngestedAt).HasColumnName("last_ingested_at");
         e.Property(x => x.RevokedAt).HasColumnName("revoked_at");
         e.Property(x => x.RevokeReason).HasColumnName("revoke_reason");
         e.HasIndex(x => new { x.TenantId, x.Code }).IsUnique();
@@ -423,6 +437,50 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
         e.Property(x => x.CreatedAt).HasColumnName("created_at");
         e.HasQueryFilter(x => x.TenantId == _tenantProvider.TenantId);
         e.HasIndex(x => new { x.DeviceId, x.PackVersion });
+        e.HasOne<EnrolledDevice>().WithMany().HasForeignKey(x => x.DeviceId)
+            .OnDelete(DeleteBehavior.Restrict);
+    }
+
+    // ---- Slice 5: offline ingestion ledger (S-E4.2) ----
+    private void ConfigureOfflineIngestion(EntityTypeBuilder<OfflineIngestion> e)
+    {
+        ConfigureAuditable(e, "offline_ingestions", tb =>
+        {
+            tb.HasCheckConstraint("CK_OfflineIngestions_Status",
+                "status IN ('ACCEPTED', 'REJECTED')");
+            tb.HasCheckConstraint("CK_OfflineIngestions_DocumentType",
+                "document_type IN ('SALE', 'RETURN', 'COUNT', 'RECEIVE_DRAFT', 'PICK_CONFIRM')");
+        });
+        e.Property(x => x.DeviceId).HasColumnName("device_id");
+        e.Property(x => x.StoreId).HasColumnName("store_id");
+        e.Property(x => x.TillId).HasColumnName("till_id");
+        e.Property(x => x.DocumentType).HasColumnName("document_type");
+        e.Property(x => x.ClientDocumentId).HasColumnName("client_document_id");
+        e.Property(x => x.DeviceSequence).HasColumnName("device_sequence");
+        e.Property(x => x.IdempotencyKey).HasColumnName("idempotency_key");
+        e.Property(x => x.InvoiceNumber).HasColumnName("invoice_number");
+        e.Property(x => x.PayloadHash).HasColumnName("payload_hash");
+        e.Property(x => x.Payload).HasColumnName("payload").HasColumnType("jsonb");
+        e.Property(x => x.Status).HasColumnName("status");
+        e.Property(x => x.ReasonCode).HasColumnName("reason_code");
+        e.Property(x => x.Reason).HasColumnName("reason");
+        e.Property(x => x.ServerSaleId).HasColumnName("server_sale_id");
+        e.Property(x => x.ClaimedDaySessionId).HasColumnName("claimed_day_session_id");
+        e.Property(x => x.BusinessDate).HasColumnName("business_date");
+        e.Property(x => x.ClientCreatedAt).HasColumnName("client_created_at");
+        e.Property(x => x.PackVersionUsed).HasColumnName("pack_version_used");
+        e.Property(x => x.CashierId).HasColumnName("cashier_id");
+        e.Property(x => x.GrandTotal).HasColumnName("grand_total").HasColumnType("numeric(18,2)");
+        e.Property(x => x.ConflictCount).HasColumnName("conflict_count");
+        e.Property(x => x.Attempts).HasColumnName("attempts");
+        e.Property(x => x.FirstReceivedAt).HasColumnName("first_received_at");
+        e.Property(x => x.LastReceivedAt).HasColumnName("last_received_at");
+        e.HasIndex(x => new { x.TenantId, x.DeviceId, x.ClientDocumentId }).IsUnique()
+            .HasDatabaseName("uq_offline_ingestions_device_document");
+        e.HasIndex(x => new { x.TenantId, x.DeviceId, x.DeviceSequence }).IsUnique()
+            .HasDatabaseName("uq_offline_ingestions_device_sequence");
+        e.HasIndex(x => new { x.DeviceId, x.Status });
+        e.HasIndex(x => x.ServerSaleId);
         e.HasOne<EnrolledDevice>().WithMany().HasForeignKey(x => x.DeviceId)
             .OnDelete(DeleteBehavior.Restrict);
     }

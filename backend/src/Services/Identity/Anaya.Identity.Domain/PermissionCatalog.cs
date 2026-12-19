@@ -64,6 +64,8 @@ public static class PermissionCatalog
     // Slice 4 device provisioning + fleet (S-E3.1/S-E3.4).
     public const string PosDeviceRead = "pos.device.read";
     public const string PosDeviceManage = "pos.device.manage";
+    // Slice 5 bounded offline authority override + FAILED queue clear/export.
+    public const string PosOfflineOverride = "pos.offline.override";
 
     // Orders.
     public const string OrdersRead = "orders.read";
@@ -114,7 +116,7 @@ public static class PermissionCatalog
         PosRead, PosWrite, PosSell, PosDayOpen, PosDayClose, PosDayCloseOverride,
         PosDayReopen, PosVoid, PosVoidApprove, PosDiscountOverride, PosRefund,
         PosDrawer, PosReprint, PosSyncWrite, PosSyncResolve, PosAuditRead,
-        PosStoreUnrestricted, PosDeviceRead, PosDeviceManage,
+        PosStoreUnrestricted, PosDeviceRead, PosDeviceManage, PosOfflineOverride,
         OrdersRead, OrdersWrite,
         ReturnsRead, ReturnsWrite,
         CustomerRead, CustomerWrite,

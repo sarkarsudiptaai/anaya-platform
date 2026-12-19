@@ -25,6 +25,11 @@ public sealed record CatalogUomCreated(Guid TenantId, Guid UomId, string Code, D
 public sealed record CatalogUomUpdated(Guid TenantId, Guid UomId, string Code, DateTimeOffset OccurredAt,
     string? Name = null);
 
+/// <summary>HSN master created (Slice 5): the POS pack carries HSN + GST
+/// rate so an offline till taxes from the pack, not a last-seen cache.</summary>
+public sealed record CatalogHsnMasterCreated(Guid TenantId, Guid HsnMasterId,
+    string HsnCode, string? Description, decimal? GstRate, DateTimeOffset OccurredAt);
+
 public sealed record CatalogTaxSlabCreated(Guid TenantId, Guid TaxSlabId, string Code,
     decimal? CgstRate, decimal? SgstRate, decimal? IgstRate,
     DateOnly? EffectiveFrom, DateOnly? EffectiveTo, DateTimeOffset OccurredAt);
@@ -229,8 +234,20 @@ public sealed record PosSaleVoided(Guid TenantId, Guid SaleId, string InvoiceNum
 public sealed record PosOfflineSyncCompleted(Guid TenantId, Guid QueueId, string DocumentType,
     Guid DocumentId, DateTimeOffset OccurredAt);
 
+/// <summary>Slice 5 (S-E4.3): trailing fields carry the typed conflict so
+/// the Exceptions service can open a human case without a follow-up read.
+/// Older payloads still deserialize (optional trailing fields).</summary>
 public sealed record PosSyncConflictRaised(Guid TenantId, Guid ConflictId, string DocumentType,
-    Guid DocumentId, DateTimeOffset OccurredAt);
+    Guid DocumentId, DateTimeOffset OccurredAt,
+    string? ConflictType = null, Guid? StoreId = null, Guid? TillId = null,
+    Guid? DeviceId = null, Guid? SaleId = null, string? Detail = null);
+
+/// <summary>An offline non-sale document (return/count/receive/pick)
+/// ingested exactly once (S-E4.5); the owning service posts it.</summary>
+public sealed record PosOfflineDocumentIngested(Guid TenantId, Guid IngestionId,
+    Guid DeviceId, Guid StoreId, string DocumentType, Guid ClientDocumentId,
+    long DeviceSequence, decimal GrandTotal, string? Reference,
+    DateTimeOffset OccurredAt);
 
 /// <summary>
 /// Event contracts published by the Orders service (port 5009).
@@ -586,12 +603,11 @@ public sealed record AssortmentDelisted(Guid TenantId, Guid AssortmentId,
 /// for starting an investigation (a working state, not a business event
 /// for other services) and none for audit rows — an audit event IS the
 /// record, and emitting an outbox event per audit row would be noise.
-/// Exceptions has no consumers: anomalies arrive through this API from
-/// whatever detector raises them, not by inbound events — a consumer on
-/// Inventory's InventoryStockAdjusted or Planning's ForecastEvaluated
-/// would need the detection rule itself (which rule fires on which event
-/// payload, and with what severity), and the DDL carries no rule
-/// definitions, so no consumer is invented here.
+/// Anomalies arrive through this API from whatever detector raises them.
+/// Slice 5 added Exceptions' first consumer (PosSyncConflictRaised ->
+/// exception case): POS already typed the conflict, so no detection rule
+/// is invented here. A consumer on Inventory/Planning events would still
+/// need the detection rule itself, so none is invented.
 /// </summary>
 public sealed record AnomalyDetected(Guid TenantId, Guid AnomalyEventId,
     string RuleCode, string EntityType, Guid EntityId, string Severity,

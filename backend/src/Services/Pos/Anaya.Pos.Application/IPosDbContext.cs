@@ -28,6 +28,7 @@ public interface IPosDbContext
     DbSet<MasterPackItem> MasterPackItems { get; }
     DbSet<MasterChange> MasterChanges { get; }
     DbSet<DeviceSyncAck> DeviceSyncAcks { get; }
+    DbSet<OfflineIngestion> OfflineIngestions { get; }
     DbSet<OutboxEvent> OutboxEvents { get; }
     DbSet<InboxEvent> InboxEvents { get; }
 

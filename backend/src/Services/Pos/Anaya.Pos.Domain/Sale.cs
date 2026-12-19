@@ -41,6 +41,13 @@ public sealed class Sale : IAuditable
     public decimal GrandTotal { get; private set; }
     public bool OfflineCreated { get; private set; }
     public DateTimeOffset? SyncedAt { get; private set; }
+    /// <summary>Enrolled device that captured the sale offline (S-E4.2).</summary>
+    public Guid? DeviceId { get; private set; }
+    public Guid? ClientDocumentId { get; private set; }
+    public long? DeviceSequence { get; private set; }
+    /// <summary>Server-assigned business date for an ingested offline sale
+    /// (S-E4.3); null for online sales (their session carries the date).</summary>
+    public DateOnly? BusinessDate { get; private set; }
     public string IdempotencyKey { get; private set; } = string.Empty;
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
@@ -171,6 +178,62 @@ public sealed class Sale : IAuditable
         }
 
         Status = Returned;
+        return Result.Success();
+    }
+
+    /// <summary>
+    /// Creates an ingested offline sale (S-E4.2/S-E4.3): already COMPLETED
+    /// by the cashier on the device, bound to the enrolled device identity,
+    /// with the server-assigned business date. DaySessionId may be null for
+    /// a late sale whose day already closed — it must never silently
+    /// rewrite the closed day/Z; a manager reposts it explicitly.
+    /// </summary>
+    public static Result<Sale> CreateIngested(string invoiceNumber, Guid storeId,
+        Guid tillId, Guid? daySessionId, Guid? customerId, string idempotencyKey,
+        Guid deviceId, Guid clientDocumentId, long deviceSequence,
+        DateOnly businessDate, DateTimeOffset ingestedAt)
+    {
+        if (string.IsNullOrWhiteSpace(invoiceNumber))
+            return Result<Sale>.Failure(Errors.Validation("InvoiceNumber is required."));
+        if (storeId == Guid.Empty || tillId == Guid.Empty || deviceId == Guid.Empty
+            || clientDocumentId == Guid.Empty)
+            return Result<Sale>.Failure(Errors.Validation(
+                "StoreId, TillId, DeviceId and ClientDocumentId are required."));
+        if (string.IsNullOrWhiteSpace(idempotencyKey))
+            return Result<Sale>.Failure(Errors.Validation("IdempotencyKey is required."));
+        return Result<Sale>.Success(new Sale(invoiceNumber.Trim(), storeId, tillId,
+            daySessionId ?? Guid.Empty, customerId, offlineCreated: true,
+            idempotencyKey.Trim())
+        {
+            DaySessionId = daySessionId,
+            DeviceId = deviceId,
+            ClientDocumentId = clientDocumentId,
+            DeviceSequence = deviceSequence,
+            BusinessDate = businessDate,
+            SyncedAt = ingestedAt,
+        });
+    }
+
+    /// <summary>Re-derives totals for an ingested sale before completion
+    /// (the DRAFT-only Recalculate guard does not apply mid-ingestion).</summary>
+    public void RecalculateIngested(IReadOnlyList<SaleLine> lines)
+    {
+        Subtotal = lines.Sum(l => l.Qty * l.UnitPrice);
+        DiscountTotal = lines.Sum(l => l.Discount);
+        TaxTotal = lines.Sum(l => l.TaxAmount);
+        GrandTotal = lines.Sum(l => l.LineTotal);
+    }
+
+    /// <summary>Manager repost of a late offline sale into an open session
+    /// (S-E4.3 executed resolution). Only an unattached sale can move.</summary>
+    public Result AttachToSession(Guid daySessionId)
+    {
+        if (DaySessionId.HasValue)
+            return Result.Failure(Errors.Validation(
+                "This sale already belongs to a day session and cannot be reposted."));
+        if (daySessionId == Guid.Empty)
+            return Result.Failure(Errors.Validation("DaySessionId is required."));
+        DaySessionId = daySessionId;
         return Result.Success();
     }
 

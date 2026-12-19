@@ -853,3 +853,26 @@ new backend facts; frontend tsc + vitest 156/156 + lint + build green.
 Live proof: POS_EXIT_CHECK §9 + CATALOG_EXIT_CHECK Slice 4 on Babi's
 machine. ci.yml still unpushed (workflow permission). Next: Slice 5
 (offline-first POS + handheld) after check-in approval.*
+
+*Slice 5 status update (2026-12-19): BUILT, not checked in. S-E4.1
+BUILT (PWA manifest/service worker/offline shell; IndexedDB durable
+queue write-confirmed with quota alarms + legacy migration; master
+pack on device; encrypted-at-rest decision recorded — browser/OS +
+revocable credential, no app encryption). S-E4.2 BUILT (atomic batch
+ingestion, per-device sequence, per-document ack/reject, payload-hash
+duplicate detection, price/tax/sellability revalidation, server
+identity in ack). S-E4.3 BUILT (typed conflicts, executed resolution
+accept/repost/reverse, late sale on business date without rewriting
+closed Z, clock-skew/sequence-gap conflicts, Exceptions case per
+conflict). S-E4.4 BUILT (value/count/pack-age limits, warnings,
+manager override recorded; adopted defaults in BUILD_NOTES). S-E4.5
+PARTIAL: RETURN capped + COUNT/RECEIVE_DRAFT/PICK_CONFIRM ingest
+exactly once with event; capture UI for RETURN/COUNT; downstream
+posting consumers in owning modules deferred. S-E4.6 BUILT (shell
+sync badge, backoff, 24h/72h escalation, export + manager-guarded
+FAILED clear, fleet ingestion truth). S-E5.13 BUILT (demo explicit
+opt-in ANAYA_DEMO=1, watermark + acknowledgement, unreachable =
+offline/error, 401 refresh-once, 403/404/5xx distinct). Verified:
+solution Release 0/0; harness 11/11 new backend facts; frontend tsc +
+vitest 155/155 + lint + next build green. Live proof POS_EXIT_CHECK
+§10 on Babi's machine. Next: Slice 6 after check-in approval.*

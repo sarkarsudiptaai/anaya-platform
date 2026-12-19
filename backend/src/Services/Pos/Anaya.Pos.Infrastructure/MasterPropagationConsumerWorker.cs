@@ -29,7 +29,7 @@ public sealed class MasterPropagationConsumerWorker : BackgroundService
         nameof(CatalogSkuCreated), nameof(CatalogSkuUpdated),
         nameof(CatalogCategoryCreated), nameof(CatalogCategoryUpdated),
         nameof(CatalogUomCreated), nameof(CatalogUomUpdated),
-        nameof(CatalogTaxSlabCreated),
+        nameof(CatalogTaxSlabCreated), nameof(CatalogHsnMasterCreated),
         nameof(PricingPriceChanged), nameof(PricingPromotionCreated),
     };
     private static readonly TimeSpan ReconnectDelay = TimeSpan.FromSeconds(30);
@@ -125,6 +125,9 @@ public sealed class MasterPropagationConsumerWorker : BackgroundService
                     body, e => e.TenantId, tenantOverride,
                     e => handler.HandleAsync(e, CancellationToken.None)),
                 nameof(CatalogTaxSlabCreated) => await DispatchAsync<CatalogTaxSlabCreated>(
+                    body, e => e.TenantId, tenantOverride,
+                    e => handler.HandleAsync(e, CancellationToken.None)),
+                nameof(CatalogHsnMasterCreated) => await DispatchAsync<CatalogHsnMasterCreated>(
                     body, e => e.TenantId, tenantOverride,
                     e => handler.HandleAsync(e, CancellationToken.None)),
                 nameof(PricingPriceChanged) => await DispatchAsync<PricingPriceChanged>(

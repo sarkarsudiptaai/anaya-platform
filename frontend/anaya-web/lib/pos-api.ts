@@ -532,6 +532,11 @@ export type SyncConflict = {
   localPayload?: string | null;
   serverPayload?: string | null;
   createdAt?: string | null;
+  conflictType?: string | null;
+  deviceId?: string | null;
+  detail?: string | null;
+  executedAction?: string | null;
+  executedAt?: string | null;
 };
 
 /** GET /pos/api/sync-conflicts — the server's OPEN conflicts. */
@@ -552,11 +557,26 @@ export async function listSyncConflicts(): Promise<
 export async function resolveSyncConflict(
   conflictId: string,
   resolution: string,
+  action?: string,
+  targetDaySessionId?: string | null,
+  approverToken?: string,
 ): Promise<MutationResult<SyncConflict>> {
   // ResolvedBy is the JWT actor server-side (Slice 3) — not sent.
+  // Slice 5: resolution EXECUTES an action (accept charged price /
+  // accept as late / repost to session / reverse sale with approver).
   return mutate<SyncConflict>(
     `/pos/api/sync-conflicts/${conflictId}/resolve`,
-    { method: 'POST', body: JSON.stringify({ resolution }) },
+    {
+      method: 'POST',
+      headers: approverToken
+        ? { 'X-Approver-Authorization': `Bearer ${approverToken}` }
+        : undefined,
+      body: JSON.stringify({
+        resolution,
+        action: action ?? null,
+        targetDaySessionId: targetDaySessionId ?? null,
+      }),
+    },
   );
 }
 

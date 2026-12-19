@@ -1,18 +1,19 @@
-// Browser offline outbox for the POS till (lib/offline-queue.ts).
+// Durable offline outbox for the POS till (Slice 5, S-E4.1/S-E4.6).
 //
-// Client-safe: pure TypeScript + localStorage only. No 'server-only', no
-// imports from ./gateway, ./api or any other server module, so a
-// 'use client' component can import this freely. The module stores only
-// what it is given — it invents no prices, totals or identifiers.
+// IndexedDB-backed (lib/idb.ts), write-confirmed: enqueue resolves only
+// after the transaction commits, and storage failure REJECTS so the till
+// alarms and keeps the sale on screen — a paid sale is never silently
+// lost the way the old best-effort localStorage queue could lose it.
+// Legacy localStorage entries are migrated once, and the legacy copy is
+// cleared only after the IndexedDB write is confirmed.
 //
-// A queued entry is a REAL sale that the gateway has not confirmed yet.
-// Until the server confirms it (status SYNCED with serverSaleId), the
-// till UI must label it queued-not-synced. Demo-mode sales never enter
-// this queue.
-//
-// localStorage keys:
-//   'anaya-offline-queue-v1'  — queued offline sales
-//   'anaya-product-cache-v1'  — last-known-price product cache
+// A queued entry is a REAL document the server has not confirmed yet.
+// Until ingestion acks it (SYNCED with serverSaleId), the UI labels it
+// queued-not-synced. Demo-mode sales never enter this queue.
+// FAILED/CONFLICT entries cannot be cleared without a queue export and
+// a manager override (S-E4.6).
+
+import { metaStore, queueStore, type KvStore } from './idb';
 
 export type OfflineQueueStatus =
   | 'QUEUED'
@@ -21,23 +22,295 @@ export type OfflineQueueStatus =
   | 'FAILED'
   | 'CONFLICT';
 
+export type OfflineDocumentType =
+  | 'SALE'
+  | 'RETURN'
+  | 'COUNT'
+  | 'RECEIVE_DRAFT'
+  | 'PICK_CONFIRM';
+
 export type OfflineLineDraft = {
   skuId: string;
   qty: number;
   unitPrice: number;
   discount: number;
   taxRate: number;
-  /** Picked batch, or null when the product has no batches. */
   batchId: string | null;
+  /** Stock snapshot on the device at capture (oversell check, S-E4.4). */
+  stockSnapshotQty?: number | null;
 };
 
 export type OfflinePaymentDraft = {
   method: string;
   amount: number;
   reference: string | null;
+  status?: string | null;
+};
+
+export type OfflineOverride = {
+  approverName: string;
+  approverId?: string | null;
+  reason: string;
 };
 
 export type OfflineSaleDraft = {
+  localId: string;
+  documentType: OfflineDocumentType;
+  /** Per-device monotonic sequence (allocated durably, gaps are reported). */
+  deviceSequence: number;
+  deviceId: string | null;
+  invoiceNumber: string;
+  idempotencyKey: string;
+  storeId: string;
+  tillId: string;
+  daySessionId: string | null;
+  customerId?: string | null;
+  cashierId?: string | null;
+  packVersionUsed?: number | null;
+  grandTotal: number;
+  reference?: string | null;
+  lines: OfflineLineDraft[];
+  payments: OfflinePaymentDraft[];
+  override?: OfflineOverride | null;
+  createdAt: string;
+  status: OfflineQueueStatus;
+  attempts: number;
+  lastAttemptAt?: string;
+  nextRetryAt?: string;
+  error?: string;
+  rejectReasonCode?: string;
+  conflicts?: { conflictType: string; detail: string }[];
+  serverSaleId?: string;
+  serverBusinessDate?: string;
+  syncedAt?: string;
+  exportedAt?: string;
+};
+
+export const QUEUE_CHANGED_EVENT = 'anaya-offline-queue-changed';
+
+export function notifyQueueChanged(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(QUEUE_CHANGED_EVENT));
+  }
+}
+
+function newLocalId(): string {
+  const cryptoRef = (globalThis as { crypto?: Crypto }).crypto;
+  if (cryptoRef && typeof cryptoRef.randomUUID === 'function') {
+    return cryptoRef.randomUUID();
+  }
+  return `offline-${Date.now().toString(36)}-${Math.random()
+    .toString(36)
+    .slice(2, 10)}`;
+}
+
+export function lineTotal(line: OfflineLineDraft): number {
+  const discounted = line.qty * line.unitPrice - line.discount;
+  const tax = Math.round(discounted * line.taxRate) / 100;
+  return Math.round((discounted + tax) * 100) / 100;
+}
+
+export function draftGrandTotal(lines: OfflineLineDraft[]): number {
+  return Math.round(lines.reduce((sum, l) => sum + lineTotal(l), 0) * 100) / 100;
+}
+
+export function newOfflineDraft(input: {
+  documentType?: OfflineDocumentType;
+  deviceSequence: number;
+  deviceId: string | null;
+  invoiceNumber: string;
+  idempotencyKey: string;
+  storeId: string;
+  tillId: string;
+  daySessionId: string | null;
+  customerId?: string | null;
+  cashierId?: string | null;
+  packVersionUsed?: number | null;
+  reference?: string | null;
+  lines: OfflineLineDraft[];
+  payments: OfflinePaymentDraft[];
+  override?: OfflineOverride | null;
+  grandTotal?: number;
+}): OfflineSaleDraft {
+  return {
+    localId: newLocalId(),
+    documentType: input.documentType ?? 'SALE',
+    deviceSequence: input.deviceSequence,
+    deviceId: input.deviceId,
+    invoiceNumber: input.invoiceNumber,
+    idempotencyKey: input.idempotencyKey,
+    storeId: input.storeId,
+    tillId: input.tillId,
+    daySessionId: input.daySessionId,
+    customerId: input.customerId ?? null,
+    cashierId: input.cashierId ?? null,
+    packVersionUsed: input.packVersionUsed ?? null,
+    grandTotal: input.grandTotal ?? draftGrandTotal(input.lines),
+    reference: input.reference ?? null,
+    lines: input.lines,
+    payments: input.payments,
+    override: input.override ?? null,
+    createdAt: new Date().toISOString(),
+    status: 'QUEUED',
+    attempts: 0,
+  };
+}
+
+// Durable queue operations. Every write is confirmed by the store; a
+// failure throws OfflineStorageError to the caller (never swallowed).
+
+export async function loadQueue(
+  store: KvStore = queueStore,
+): Promise<OfflineSaleDraft[]> {
+  const entries = await store.all<OfflineSaleDraft>();
+  return entries.sort((a, b) => a.deviceSequence - b.deviceSequence);
+}
+
+export async function enqueueDraft(
+  draft: OfflineSaleDraft,
+  store: KvStore = queueStore,
+): Promise<OfflineSaleDraft[]> {
+  await store.put(draft.localId, draft);
+  notifyQueueChanged();
+  return loadQueue(store);
+}
+
+export async function updateDraft(
+  localId: string,
+  patch: Partial<OfflineSaleDraft>,
+  store: KvStore = queueStore,
+): Promise<OfflineSaleDraft[]> {
+  const existing = await store.get<OfflineSaleDraft>(localId);
+  if (existing) {
+    await store.put(localId, { ...existing, ...patch, localId });
+    notifyQueueChanged();
+  }
+  return loadQueue(store);
+}
+
+/**
+ * Remove an entry. SYNCED entries clear freely. FAILED/CONFLICT entries
+ * need a prior export AND a manager override (S-E4.6) — a failed paid
+ * sale must not vanish by tapping Clear.
+ */
+export async function removeDraft(
+  localId: string,
+  options: { managerOverride?: OfflineOverride | null } = {},
+  store: KvStore = queueStore,
+): Promise<OfflineSaleDraft[]> {
+  const existing = await store.get<OfflineSaleDraft>(localId);
+  if (!existing) return loadQueue(store);
+  if (existing.status === 'FAILED' || existing.status === 'CONFLICT') {
+    if (!existing.exportedAt) {
+      throw new Error(
+        'Export the queue before clearing a failed/conflicted entry — it is the only copy of a real document.',
+      );
+    }
+    if (!options.managerOverride?.approverName?.trim()
+      || !options.managerOverride?.reason?.trim()) {
+      throw new Error(
+        'A manager override (name + reason) is required to clear a failed/conflicted entry.',
+      );
+    }
+  }
+  await store.delete(localId);
+  notifyQueueChanged();
+  return loadQueue(store);
+}
+
+/** Entries still needing a server ack, oldest sequence first. */
+export function pendingEntries(entries: OfflineSaleDraft[]): OfflineSaleDraft[] {
+  return entries
+    .filter((e) => e.status === 'QUEUED' || e.status === 'FAILED')
+    .sort((a, b) => a.deviceSequence - b.deviceSequence);
+}
+
+export type QueueSummary = {
+  queued: number;
+  failed: number;
+  conflict: number;
+  synced: number;
+  pendingValue: number;
+  oldestPendingAt: string | null;
+  lastSyncedAt: string | null;
+};
+
+export function queueSummary(entries: OfflineSaleDraft[]): QueueSummary {
+  const pending = entries.filter(
+    (e) => e.status === 'QUEUED' || e.status === 'FAILED' || e.status === 'CONFLICT',
+  );
+  const synced = entries.filter((e) => e.status === 'SYNCED');
+  return {
+    queued: entries.filter((e) => e.status === 'QUEUED').length,
+    failed: entries.filter((e) => e.status === 'FAILED').length,
+    conflict: entries.filter((e) => e.status === 'CONFLICT').length,
+    synced: synced.length,
+    pendingValue: pending.reduce((sum, e) => sum + (e.grandTotal ?? 0), 0),
+    oldestPendingAt: pending.length
+      ? pending.map((e) => e.createdAt).sort()[0]
+      : null,
+    lastSyncedAt: synced.length
+      ? synced.map((e) => e.syncedAt ?? '').sort().at(-1) || null
+      : null,
+  };
+}
+
+/** Age escalation (S-E4.6): warn after 24h, escalate after 72h. */
+export function queueAgeEscalation(
+  entries: OfflineSaleDraft[],
+  now: Date = new Date(),
+): 'none' | 'warn' | 'escalate' {
+  const summary = queueSummary(entries);
+  if (!summary.oldestPendingAt) return 'none';
+  const ageHours =
+    (now.getTime() - new Date(summary.oldestPendingAt).getTime()) / 3_600_000;
+  if (ageHours >= 72) return 'escalate';
+  if (ageHours >= 24) return 'warn';
+  return 'none';
+}
+
+/** Export the whole queue as JSON (recovery before device wipe, S-E4.6)
+ * and stamp entries exported so FAILED clears become possible. */
+export async function exportQueue(
+  store: KvStore = queueStore,
+): Promise<string> {
+  const entries = await loadQueue(store);
+  const exportedAt = new Date().toISOString();
+  for (const entry of entries) {
+    await store.put(entry.localId, { ...entry, exportedAt });
+  }
+  notifyQueueChanged();
+  return JSON.stringify({ exportedAt, app: 'anaya-pos', entries }, null, 2);
+}
+
+// Per-device sequence allocation (durable in meta store). A crash between
+// allocation and enqueue leaves a gap — the server reports gaps as
+// conflicts instead of losing documents, by design.
+
+const SEQUENCE_KEY = 'device-sequence';
+
+export async function allocateSequence(
+  meta: KvStore = metaStore,
+): Promise<number> {
+  const current = (await meta.get<number>(SEQUENCE_KEY)) ?? 0;
+  const next = current + 1;
+  await meta.put(SEQUENCE_KEY, next);
+  return next;
+}
+
+export async function currentSequence(
+  meta: KvStore = metaStore,
+): Promise<number> {
+  return (await meta.get<number>(SEQUENCE_KEY)) ?? 0;
+}
+
+// Legacy localStorage migration (pre-Slice-5 queue). Import once; clear
+// legacy only after IndexedDB confirms the write.
+
+const LEGACY_QUEUE_KEY = 'anaya-offline-queue-v1';
+const MIGRATED_KEY = 'legacy-queue-migrated';
+
+type LegacyDraft = {
   localId: string;
   invoiceNumber: string;
   idempotencyKey: string;
@@ -53,264 +326,53 @@ export type OfflineSaleDraft = {
   syncedAt?: string;
 };
 
-const OFFLINE_QUEUE_KEY = 'anaya-offline-queue-v1';
-const PRODUCT_CACHE_KEY = 'anaya-product-cache-v1';
-
-/** True only when browser localStorage can be touched at all. */
-function hasLocalStorage(): boolean {
-  return typeof localStorage !== 'undefined';
-}
-
-function readJsonArray<T>(key: string): T[] {
-  if (!hasLocalStorage()) {
-    return [];
-  }
+export async function migrateLegacyQueue(
+  store: KvStore = queueStore,
+  meta: KvStore = metaStore,
+  storage: Pick<Storage, 'getItem' | 'removeItem'> | undefined =
+    typeof localStorage !== 'undefined' ? localStorage : undefined,
+): Promise<number> {
+  if (!storage) return 0;
+  if (await meta.get<boolean>(MIGRATED_KEY)) return 0;
+  let legacy: LegacyDraft[] = [];
   try {
-    const raw = localStorage.getItem(key);
-    if (raw === null) {
-      return [];
-    }
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) {
-      return [];
-    }
-    // Keep only plain objects; a corrupt row must not break the queue.
-    return parsed.filter(
-      (row): row is T => typeof row === 'object' && row !== null,
-    );
+    const raw = storage.getItem(LEGACY_QUEUE_KEY);
+    legacy = raw ? (JSON.parse(raw) as LegacyDraft[]) : [];
   } catch {
-    // Corrupt JSON, denied access, or any other storage failure:
-    // the queue degrades to empty, it never throws.
-    return [];
+    legacy = [];
   }
-}
-
-function writeJsonArray<T>(key: string, entries: T[]): void {
-  if (!hasLocalStorage()) {
-    return;
+  let sequence = await currentSequence(meta);
+  let migrated = 0;
+  for (const old of legacy) {
+    if (!old || typeof old !== 'object' || !old.localId) continue;
+    if (await store.get(old.localId)) continue;
+    sequence += 1;
+    const draft: OfflineSaleDraft = {
+      localId: old.localId,
+      documentType: 'SALE',
+      deviceSequence: sequence,
+      deviceId: null,
+      invoiceNumber: old.invoiceNumber,
+      idempotencyKey: old.idempotencyKey,
+      storeId: old.storeId,
+      tillId: old.tillId,
+      daySessionId: old.daySessionId,
+      grandTotal: draftGrandTotal(old.lines ?? []),
+      lines: old.lines ?? [],
+      payments: old.payments ?? [],
+      createdAt: old.createdAt,
+      status: old.status === 'SYNCING' ? 'QUEUED' : old.status,
+      attempts: 0,
+      error: old.error,
+      serverSaleId: old.serverSaleId,
+      syncedAt: old.syncedAt,
+    };
+    await store.put(draft.localId, draft);
+    migrated += 1;
   }
-  try {
-    localStorage.setItem(key, JSON.stringify(entries));
-  } catch {
-    // Quota exceeded, denied access, or any other storage failure:
-    // persisting is best-effort, it never throws.
-    return;
-  }
-}
-
-export interface IOfflineQueueStore {
-  load(): OfflineSaleDraft[];
-  save(entries: OfflineSaleDraft[]): void;
-}
-
-export class LocalStorageOfflineQueueStore implements IOfflineQueueStore {
-  private readonly key: string;
-
-  constructor(key: string = OFFLINE_QUEUE_KEY) {
-    this.key = key;
-  }
-
-  load(): OfflineSaleDraft[] {
-    return readJsonArray<OfflineSaleDraft>(this.key);
-  }
-
-  save(entries: OfflineSaleDraft[]): void {
-    writeJsonArray(this.key, entries);
-  }
-}
-
-export class MemoryOfflineQueueStore implements IOfflineQueueStore {
-  private entries: OfflineSaleDraft[] = [];
-
-  load(): OfflineSaleDraft[] {
-    return [...this.entries];
-  }
-
-  save(entries: OfflineSaleDraft[]): void {
-    this.entries = [...entries];
-  }
-}
-
-/** Local id for a draft, unique per browser. Prefers crypto.randomUUID. */
-function newLocalId(): string {
-  const cryptoRef = (globalThis as { crypto?: Crypto }).crypto;
-  if (cryptoRef && typeof cryptoRef.randomUUID === 'function') {
-    return cryptoRef.randomUUID();
-  }
-  return `offline-${Date.now().toString(36)}-${Math.random()
-    .toString(36)
-    .slice(2, 10)}`;
-}
-
-export function newOfflineDraft(input: {
-  invoiceNumber: string;
-  idempotencyKey: string;
-  storeId: string;
-  tillId: string;
-  daySessionId: string;
-  lines: OfflineLineDraft[];
-  payments: OfflinePaymentDraft[];
-}): OfflineSaleDraft {
-  return {
-    localId: newLocalId(),
-    invoiceNumber: input.invoiceNumber,
-    // The idempotencyKey is what lets the server-side replay dedupe this
-    // sale if it is ever sent twice; the caller records the offline flag
-    // alongside it when it hands the draft to the replay action.
-    idempotencyKey: input.idempotencyKey,
-    storeId: input.storeId,
-    tillId: input.tillId,
-    daySessionId: input.daySessionId,
-    lines: input.lines,
-    payments: input.payments,
-    createdAt: new Date().toISOString(),
-    status: 'QUEUED',
-  };
-}
-
-export function enqueueSale(
-  store: IOfflineQueueStore,
-  draft: OfflineSaleDraft,
-): OfflineSaleDraft[] {
-  const entries = store.load();
-  const existing = entries.findIndex((entry) => entry.localId === draft.localId);
-  if (existing >= 0) {
-    // Same localId re-enqueued: replace, never duplicate the sale.
-    entries[existing] = draft;
-  } else {
-    entries.push(draft);
-  }
-  store.save(entries);
-  return store.load();
-}
-
-export function updateEntry(
-  store: IOfflineQueueStore,
-  localId: string,
-  patch: Partial<OfflineSaleDraft>,
-): OfflineSaleDraft[] {
-  const entries = store.load().map((entry) =>
-    entry.localId === localId ? { ...entry, ...patch, localId: entry.localId } : entry,
-  );
-  store.save(entries);
-  return store.load();
-}
-
-export function removeEntry(
-  store: IOfflineQueueStore,
-  localId: string,
-): OfflineSaleDraft[] {
-  const entries = store.load().filter((entry) => entry.localId !== localId);
-  store.save(entries);
-  return store.load();
-}
-
-/** Entries still needing a server confirmation, oldest first. */
-export function pendingEntries(entries: OfflineSaleDraft[]): OfflineSaleDraft[] {
-  return entries
-    .filter((entry) => entry.status === 'QUEUED' || entry.status === 'FAILED')
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-}
-
-// ---------------------------------------------------------------------------
-// Last-known-price product cache.
-//
-// The offline till sells cached products at the last price it saw. The
-// cashier confirms that price against the shelf; the cache never invents
-// a price — lastPrice is null until a live price has been observed.
-// ---------------------------------------------------------------------------
-
-export type CachedProduct = {
-  skuId: string;
-  skuCode: string;
-  name: string;
-  barcode: string | null;
-  lastPrice: number | null;
-  lastTaxRate: number;
-};
-
-export interface IProductCacheStore {
-  load(): CachedProduct[];
-  save(products: CachedProduct[]): void;
-}
-
-export class LocalStorageProductCacheStore implements IProductCacheStore {
-  private readonly key: string;
-
-  constructor(key: string = PRODUCT_CACHE_KEY) {
-    this.key = key;
-  }
-
-  load(): CachedProduct[] {
-    return readJsonArray<CachedProduct>(this.key);
-  }
-
-  save(products: CachedProduct[]): void {
-    writeJsonArray(this.key, products);
-  }
-}
-
-export class MemoryProductCacheStore implements IProductCacheStore {
-  private products: CachedProduct[] = [];
-
-  load(): CachedProduct[] {
-    return [...this.products];
-  }
-
-  save(products: CachedProduct[]): void {
-    this.products = [...products];
-  }
-}
-
-/** Insert or replace a product by skuId. */
-export function cacheProduct(
-  store: IProductCacheStore,
-  product: CachedProduct,
-): CachedProduct[] {
-  const products = store.load();
-  const existing = products.findIndex((p) => p.skuId === product.skuId);
-  if (existing >= 0) {
-    products[existing] = product;
-  } else {
-    products.push(product);
-  }
-  store.save(products);
-  return store.load();
-}
-
-/**
- * Search the cache, in priority order:
- *   1. barcode — exact, trimmed, case-insensitive
- *   2. skuCode — exact, case-insensitive
- *   3. name — contains, case-insensitive
- * Matches keep their priority grouping; an empty query matches nothing.
- */
-export function searchCachedProducts(
-  products: CachedProduct[],
-  code: string,
-): CachedProduct[] {
-  const query = code.trim();
-  if (query === '') {
-    return [];
-  }
-  const lowered = query.toLowerCase();
-  const byBarcode = products.filter(
-    (p) =>
-      p.barcode !== null && p.barcode.trim().toLowerCase() === lowered,
-  );
-  const bySkuCode = products.filter(
-    (p) => p.skuCode.trim().toLowerCase() === lowered,
-  );
-  const byName = products.filter((p) =>
-    p.name.toLowerCase().includes(lowered),
-  );
-  const seen = new Set<string>();
-  const ordered: CachedProduct[] = [];
-  for (const product of [...byBarcode, ...bySkuCode, ...byName]) {
-    if (!seen.has(product.skuId)) {
-      seen.add(product.skuId);
-      ordered.push(product);
-    }
-  }
-  return ordered;
+  await meta.put(SEQUENCE_KEY, sequence);
+  await meta.put(MIGRATED_KEY, true);
+  storage.removeItem(LEGACY_QUEUE_KEY);
+  if (migrated > 0) notifyQueueChanged();
+  return migrated;
 }

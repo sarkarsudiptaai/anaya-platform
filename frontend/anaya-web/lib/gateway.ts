@@ -22,11 +22,11 @@ export async function getRefreshToken(): Promise<string | undefined> {
   return jar.get(REFRESH_TOKEN_COOKIE)?.value;
 }
 
-export async function gatewayFetch(
+async function fetchWithToken(
   path: string,
-  init?: RequestInit,
+  init: RequestInit | undefined,
+  token: string | undefined,
 ): Promise<Response> {
-  const token = await getAccessToken();
   const headers = new Headers(init?.headers);
   if (token) headers.set('Authorization', `Bearer ${token}`);
   if (init?.body && !headers.has('Content-Type')) {
@@ -39,11 +39,71 @@ export async function gatewayFetch(
   });
 }
 
+/**
+ * One refresh attempt on 401 (S-E5.13): an expired access token rotates
+ * via the refresh cookie and the call retries once; only a refused
+ * refresh surfaces as unauthenticated (re-login), never as demo data.
+ * Cookie writes can fail in RSC render — the retry still uses the new
+ * token for this request.
+ */
+async function tryRefresh(): Promise<string | null> {
+  const refreshToken = await getRefreshToken();
+  if (!refreshToken) return null;
+  try {
+    const res = await fetch(`${config.gatewayUrl}/identity/api/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken }),
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const tokens = (await res.json()) as {
+      accessToken?: string;
+      refreshToken?: string;
+    };
+    if (!tokens.accessToken) return null;
+    try {
+      const jar = await cookies();
+      jar.set(ACCESS_TOKEN_COOKIE, tokens.accessToken, {
+        httpOnly: true,
+        sameSite: 'lax',
+        path: '/',
+      });
+      if (tokens.refreshToken) {
+        jar.set(REFRESH_TOKEN_COOKIE, tokens.refreshToken, {
+          httpOnly: true,
+          sameSite: 'lax',
+          path: '/',
+        });
+      }
+    } catch {
+      // RSC render cannot set cookies; the in-request retry still works.
+    }
+    return tokens.accessToken;
+  } catch {
+    return null;
+  }
+}
+
+export async function gatewayFetch(
+  path: string,
+  init?: RequestInit,
+): Promise<Response> {
+  const token = await getAccessToken();
+  const res = await fetchWithToken(path, init, token);
+  if (res.status !== 401 || path.startsWith('/identity/api/auth/')) {
+    return res;
+  }
+  const refreshed = await tryRefresh();
+  if (!refreshed) return res;
+  return fetchWithToken(path, init, refreshed);
+}
+
 export type GatewayResult<T> = {
   ok: boolean;
   status: number;
   /** live / unreachable / unauthenticated / forbidden / not-found / error.
-   * Demo fallback is allowed only for unreachable (S-E11.1). */
+   * Demo is explicit opt-in only (S-E5.13); unreachable is offline, not demo. */
   kind: GatewayKind;
   data: T | null;
 };

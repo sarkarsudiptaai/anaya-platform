@@ -5,15 +5,39 @@ namespace Anaya.Pos.Domain;
 /// <summary>
 /// Where local and server copies disagree, a person decides — the conflict
 /// stays OPEN until resolved. Server wins for masters; the charged price on
-/// a bill never changes. Resolution is recorded as free text (e.g.
-/// "SERVER_WINS" or "LOCAL_WINS" with the reason) plus who decided it.
-/// Payloads are JSON text, stored as strings like the kernel's OutboxEvent,
-/// so the Domain stays free of JSON types.
+/// a bill never changes. Slice 5 (S-E4.3): ingestion conflicts are typed
+/// (ConflictType) and resolution EXECUTES an action — accept the charged
+/// price, accept a late business date, repost to an open session, or
+/// reverse the sale (void + PosSaleVoided) — it is not free text that
+/// changes nothing. ExecutedAction/ExecutedAt record what the system
+/// actually did. Payloads are JSON text, stored as strings like the
+/// kernel's OutboxEvent, so the Domain stays free of JSON types.
 /// </summary>
 public sealed class SyncConflict : IAuditable
 {
     public const string Open = "OPEN";
     public const string Resolved = "RESOLVED";
+
+    // Ingestion conflict types (S-E4.3). MANUAL = raised through the old
+    // manual API without a type.
+    public const string Manual = "MANUAL";
+    public const string PriceVariance = "PRICE_VARIANCE";
+    public const string TaxVariance = "TAX_VARIANCE";
+    public const string BlockedSkuSold = "BLOCKED_SKU_SOLD";
+    public const string UnlistedSkuSold = "UNLISTED_SKU_SOLD";
+    public const string UnknownSkuSold = "UNKNOWN_SKU_SOLD";
+    public const string OversellRisk = "OVERSELL_RISK";
+    public const string LateClosedDay = "LATE_CLOSED_DAY";
+    public const string ClockSkew = "CLOCK_SKEW";
+    public const string SequenceGap = "SEQUENCE_GAP";
+    public const string DuplicateMismatch = "DUPLICATE_MISMATCH";
+
+    // Executed resolution actions (S-E4.3).
+    public const string AcceptChargedPrice = "ACCEPT_CHARGED_PRICE";
+    public const string AcceptAsLate = "ACCEPT_AS_LATE";
+    public const string RepostToSession = "REPOST_TO_SESSION";
+    public const string ReverseSale = "REVERSE_SALE";
+    public const string Acknowledge = "ACKNOWLEDGE";
 
     public Guid Id { get; private set; }
     public Guid TenantId { get; set; }
@@ -24,6 +48,12 @@ public sealed class SyncConflict : IAuditable
     public string Status { get; private set; } = Open;
     public Guid? ResolvedBy { get; private set; }
     public string? Resolution { get; private set; }
+    public string ConflictType { get; private set; } = Manual;
+    public Guid? DeviceId { get; private set; }
+    public Guid? IngestionId { get; private set; }
+    public string? Detail { get; private set; }
+    public string? ExecutedAction { get; private set; }
+    public DateTimeOffset? ExecutedAt { get; private set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }
@@ -46,7 +76,9 @@ public sealed class SyncConflict : IAuditable
     }
 
     public static Result<SyncConflict> Create(string documentType, Guid documentId,
-        string? localPayload, string? serverPayload)
+        string? localPayload, string? serverPayload,
+        string? conflictType = null, Guid? deviceId = null,
+        Guid? ingestionId = null, string? detail = null)
     {
         if (string.IsNullOrWhiteSpace(documentType))
         {
@@ -60,9 +92,17 @@ public sealed class SyncConflict : IAuditable
                 "DocumentId is required."));
         }
 
-        return Result<SyncConflict>.Success(new SyncConflict(documentType.Trim(), documentId,
+        var created = new SyncConflict(documentType.Trim(), documentId,
             string.IsNullOrWhiteSpace(localPayload) ? null : localPayload,
-            string.IsNullOrWhiteSpace(serverPayload) ? null : serverPayload));
+            string.IsNullOrWhiteSpace(serverPayload) ? null : serverPayload)
+        {
+            ConflictType = string.IsNullOrWhiteSpace(conflictType)
+                ? Manual : conflictType.Trim().ToUpperInvariant(),
+            DeviceId = deviceId,
+            IngestionId = ingestionId,
+            Detail = string.IsNullOrWhiteSpace(detail) ? null : detail.Trim(),
+        };
+        return Result<SyncConflict>.Success(created);
     }
 
     public Result Resolve(Guid resolvedBy, string resolution)
@@ -86,6 +126,19 @@ public sealed class SyncConflict : IAuditable
         ResolvedBy = resolvedBy;
         Resolution = resolution.Trim();
         Status = Resolved;
+        return Result.Success();
+    }
+
+    /// <summary>Resolves AND records the action the system executed
+    /// (S-E4.3): the handler performs the effect (repost/reverse/accept)
+    /// in the same transaction as this state change.</summary>
+    public Result ResolveWithExecution(Guid resolvedBy, string resolution,
+        string executedAction, DateTimeOffset now)
+    {
+        var resolved = Resolve(resolvedBy, resolution);
+        if (resolved.IsFailure) return resolved;
+        ExecutedAction = executedAction.Trim().ToUpperInvariant();
+        ExecutedAt = now;
         return Result.Success();
     }
 }
