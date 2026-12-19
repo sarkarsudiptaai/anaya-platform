@@ -17,6 +17,24 @@ public sealed class PosAuditLog : IHasTenant, IHasCreatedAt
     public const string DayCloseOverride = "DAY_CLOSE_OVERRIDE";
     public const string SaleVoided = "SALE_VOIDED";
     public const string SyncConflictResolved = "SYNC_CONFLICT_RESOLVED";
+    // Slice 6 money/lifecycle actions.
+    public const string PriceOverride = "PRICE_OVERRIDE";
+    public const string TaxOverride = "TAX_OVERRIDE";
+    public const string DiscountOverride = "DISCOUNT_OVERRIDE";
+    public const string BillDiscount = "BILL_DISCOUNT";
+    public const string PromotionApplied = "PROMOTION_APPLIED";
+    public const string LineVoided = "LINE_VOIDED";
+    public const string TenderRemoved = "TENDER_REMOVED";
+    public const string SaleHeld = "SALE_HELD";
+    public const string SaleRecalled = "SALE_RECALLED";
+    public const string HoldExpired = "HOLD_EXPIRED";
+    public const string ShiftOpened = "SHIFT_OPENED";
+    public const string ShiftClosed = "SHIFT_CLOSED";
+    public const string CashMovementRecorded = "CASH_MOVEMENT";
+    public const string NoSaleDrawerOpen = "NO_SALE_DRAWER_OPEN";
+    public const string ReceiptReprinted = "RECEIPT_REPRINTED";
+    public const string ZReprinted = "Z_REPRINTED";
+    public const string TrainingSaleCompleted = "TRAINING_SALE_COMPLETED";
 
     public Guid Id { get; private set; }
     public Guid TenantId { get; set; }

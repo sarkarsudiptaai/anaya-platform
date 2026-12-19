@@ -14,10 +14,13 @@ public sealed class SaleRepository : EfRepository<Sale>, ISaleRepository
     public async Task<decimal> GetExpectedCashAsync(DaySession session,
         CancellationToken ct = default)
     {
-        // One aggregate query: per COMPLETED sale, cash taken capped at the
-        // grand total (overpayment is change), summed server-side.
+        // One aggregate query: per COMPLETED/RETURNED sale (training
+        // excluded, S-E5.11), cash taken capped at the grand total
+        // (overpayment is change), summed server-side. Drawer movements
+        // (refunds/payouts/drops, S-E5.6) are added by the close handler.
         var cash = await Db.Sales
-            .Where(s => s.DaySessionId == session.Id && s.Status == Sale.Completed)
+            .Where(s => s.DaySessionId == session.Id && !s.IsTraining
+                && (s.Status == Sale.Completed || s.Status == Sale.Returned))
             .Select(s => new
             {
                 s.GrandTotal,

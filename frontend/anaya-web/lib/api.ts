@@ -77,6 +77,8 @@ export type DaySession = {
   createdAt: string;
   updatedAt: string;
   version: number;
+  zNumber?: number | null;
+  varianceReason?: string | null;
 };
 
 export type Sale = {
@@ -94,6 +96,13 @@ export type Sale = {
   offlineCreated: boolean;
   syncedAt: string | null;
   idempotencyKey: string;
+  cashierId?: string | null;
+  shiftId?: string | null;
+  isTraining?: boolean;
+  recallCode?: string | null;
+  invoiceSeries?: string | null;
+  invoiceSerial?: number | null;
+  drawerKick?: boolean;
   createdAt: string;
   updatedAt: string;
   version: number;

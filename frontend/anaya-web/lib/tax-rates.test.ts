@@ -30,16 +30,16 @@ describe('findGstRate', () => {
     expect(findGstRate('0901', MASTERS)).toBe(5);
   });
 
-  it('null rate returns 0', () => {
-    expect(findGstRate('3304', MASTERS)).toBe(0);
+  it('null rate returns null (fail closed, never silent 0%)', () => {
+    expect(findGstRate('3304', MASTERS)).toBeNull();
   });
 
-  it('missing code returns 0', () => {
-    expect(findGstRate('9999', MASTERS)).toBe(0);
+  it('missing code returns null', () => {
+    expect(findGstRate('9999', MASTERS)).toBeNull();
   });
 
-  it('null hsnCode returns 0', () => {
-    expect(findGstRate(null, MASTERS)).toBe(0);
+  it('null hsnCode returns null', () => {
+    expect(findGstRate(null, MASTERS)).toBeNull();
   });
 });
 
@@ -79,18 +79,16 @@ describe('CatalogHsnTaxRateSource.getTaxRate', () => {
     );
   });
 
-  it('returns 0 when the gateway fails — never throws', async () => {
+  it('returns null when the gateway fails — never throws', async () => {
     mockedGatewayJson.mockResolvedValue({ ok: false, status: 502, kind: 'unreachable', data: null });
     const source = new CatalogHsnTaxRateSource();
-    expect(await source.getTaxRate({ id: 'sku-1', hsnCode: '3306' })).toBe(
-      0,
-    );
+    expect(await source.getTaxRate({ id: 'sku-1', hsnCode: '3306' })).toBeNull();
   });
 
-  it('returns 0 for a SKU with no HSN code without calling the gateway', async () => {
+  it('returns null for a SKU with no HSN code without calling the gateway', async () => {
     mockedGatewayJson.mockClear();
     const source = new CatalogHsnTaxRateSource();
-    expect(await source.getTaxRate({ id: 'sku-1', hsnCode: null })).toBe(0);
+    expect(await source.getTaxRate({ id: 'sku-1', hsnCode: null })).toBeNull();
     expect(mockedGatewayJson).not.toHaveBeenCalled();
   });
 });

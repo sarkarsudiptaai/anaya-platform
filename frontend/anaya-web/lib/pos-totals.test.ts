@@ -20,24 +20,24 @@ describe('lineTaxPaise', () => {
     ).toBe(0);
   });
 
-  it('rounds half away from zero (₹10.10 at 5% → 51 paise, not 50)', () => {
+  it('extracts tax from the inclusive price (₹105 at 5% → ₹5 tax)', () => {
     expect(
-      lineTaxPaise({ qty: 1, unitPrice: 10.1, discount: 0, taxRate: 5 }),
-    ).toBe(51);
+      lineTaxPaise({ qty: 1, unitPrice: 105, discount: 0, taxRate: 5 }),
+    ).toBe(500);
   });
 
-  it('taxes the value after discount', () => {
+  it('extracts tax after discount (₹180 inclusive at 5% → 857 paise)', () => {
     expect(
       lineTaxPaise({ qty: 2, unitPrice: 99, discount: 18, taxRate: 5 }),
-    ).toBe(900);
+    ).toBe(18000 - Math.round((18000 * 100) / 105));
   });
 });
 
 describe('lineTotalPaise', () => {
-  it('is value minus discount plus tax', () => {
+  it('is the inclusive value minus discount (tax already inside)', () => {
     expect(
       lineTotalPaise({ qty: 2, unitPrice: 99, discount: 18, taxRate: 5 }),
-    ).toBe(19800 - 1800 + 900);
+    ).toBe(19800 - 1800);
   });
 });
 

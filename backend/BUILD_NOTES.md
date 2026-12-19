@@ -1371,3 +1371,68 @@ from Slice 3 (GitHub App lacks workflow permission — do not retry).
   Not verified live: Postgres DDL/EF translation, RabbitMQ HSN/conflict
   propagation, browser enrolment/PWA offline cold start/IndexedDB
   quota, gateway routing, Inventory oversell leg, demo/refresh live.
+
+## Slice 6 — POS money authority + lifecycle/cash (built 2026-12-19, not checked in)
+
+- **Price authority (S-E2.3):** online line-add resolves price from the
+  store's effective price list in the master pack (version + explain
+  snapshot on the line: `price_source/price_list_id/pack_version`,
+  client claim recorded); ₹0.01 client price bills at master or the
+  line fails loudly when no price/assignment exists. Manager override
+  (`pos.price.override`, approver token + reason, audited) is the only
+  way past. Offline ingestion unchanged in spirit: charged price
+  stands, variance → conflict (Slice 5 rule intact).
+- **Tax authority (S-E2.4):** GST from SKU HSN → HSN master in pack,
+  fail-closed (no silent 0% anywhere: backend resolver, FE tax-rates,
+  master-pack, offline add all block on unknown HSN). Tax-inclusive
+  back-calculation (adopted default `Pos:PriceIncludesTax=true`),
+  CGST/SGST vs IGST by place-of-supply config, cess, split stored per
+  line. `pos.tax.override` manager path audited.
+- **Discount/promo (S-E2.5/S-E2.6):** reason code required, cashier cap
+  10% (config), manager override; bill discount prorated exactly;
+  basket promotion from pack rule fields (percent/threshold/BOGO),
+  code recorded per line, no stacking until S-E9.7 engine.
+- **Invoice series (S-E2.7):** server serial per store+FY at completion
+  (`INV/2026-27/000001`), draft placeholder burns nothing, uniqueness
+  tenant+store+series+serial, gap report, offline block allocation.
+- **Tender (S-E2.8/S-E2.9):** change cash-only (non-cash capped),
+  electronic reference required + unique (spends once), capture-before-
+  complete for electronic tenders, cash captures at completion,
+  tender removal audited, CREDIT needs customer + due date. Voucher
+  balance/credit-limit ledgers remain Customer/Finance (partial).
+- **Void (S-E2.10):** line removal retained in `sale_line_voids` +
+  audit; whole void refunds tenders + VOID_CASH_BACK drawer movement;
+  post-close void blocked → return path.
+- **Lifecycle (S-E5.3–S-E5.12):** cashier shift sign-on/off + blind
+  handover + attribution (other cashier's open shift blocks selling);
+  hold/recall with code, cross-till, expiry sweep, held list/value;
+  drawer ledger (paid-in/out, petty, supplier, drop/pickup/safe, cash
+  refund, exchange difference) with payout approval threshold;
+  expected cash includes movements; blind denomination close, variance
+  threshold + reason + manager; X live / Z sequential immutable
+  snapshot + duplicate-marked reprint; structured receipt + reprint
+  control; no-sale drawer open permission+audit, drawer-kick flag on
+  cash completion; training mode excluded from stock/serial/X/Z;
+  till F2 hold, split-tender guidance, lifecycle panel (shift/held/
+  drawer), blind close screen (no expected prefill/preview).
+- **Line handling (S-E2.14):** sell-UoM/pack multiplier (stock leg
+  deducts base qty), serial capture, expiry block.
+- **Permissions:** catalog 56 → 60 (`pos.price.override`,
+  `pos.tax.override`, `pos.hold`, `pos.training`; cashier +hold/drawer).
+  Re-seed + re-login.
+- **DDL:** Slice 6 block appended to `sql/08_pos.sql`, both copies
+  diff-identical. Existing DBs run it once.
+- **Tests:** +9 POS facts (`Slice6MoneyTests`), Identity count 60,
+  Slice 4 assortment test updated for money authority, close/domain
+  tests updated for capture-at-complete + payout-negative expected.
+  Verified here: full `Anaya.sln` Release 0 warnings/0 errors; harness
+  Slice6 9/9, Slice5 10/10, Slice4 5/5, Slice3 9/9; full POS harness
+  222 pass / 14 fail = exactly the pre-existing set (6 API-fixture
+  ctor, 7 validator, 1 close expected-cash fake); frontend tsc clean,
+  vitest 156/156, eslint clean, `next build` green. `dotnet test`
+  still cannot run in this VM.
+  Not verified live: Postgres DDL/EF translation (partial uniques,
+  jsonb denominations/Z snapshot), pack propagation of price/HSN into
+  a real till, gateway routing for lifecycle endpoints, printer/
+  drawer hardware, multi-till invoice serial race (DB unique index is
+  the backstop; handler retry not built).

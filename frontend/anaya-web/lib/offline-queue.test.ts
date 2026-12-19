@@ -35,7 +35,7 @@ describe('durable offline queue (S-E4.1)', () => {
     await enqueueDraft(draft(1), store);
     const reloaded = await loadQueue(store);
     expect(reloaded).toHaveLength(1);
-    expect(reloaded[0].grandTotal).toBe(105);
+    expect(reloaded[0].grandTotal).toBe(100); // tax-inclusive charged price
     expect(reloaded[0].status).toBe('QUEUED');
   });
 
@@ -84,7 +84,7 @@ describe('durable offline queue (S-E4.1)', () => {
     const entries = await loadQueue(store);
     const summary = queueSummary(entries);
     expect(summary.queued).toBe(2);
-    expect(summary.pendingValue).toBe(210);
+    expect(summary.pendingValue).toBe(200); // 2 x ₹100 inclusive
     expect(queueAgeEscalation(entries)).toBe('escalate');
     expect(pendingEntries(entries).map((e) => e.deviceSequence)).toEqual([1, 2]);
   });
@@ -112,9 +112,9 @@ describe('durable offline queue (S-E4.1)', () => {
     expect(await migrateLegacyQueue(store, meta, storage)).toBe(0);
   });
 
-  it('draft total derives from lines with tax', () => {
+  it('draft total is the tax-inclusive charged value (Slice 6)', () => {
     expect(draftGrandTotal([
       { skuId: 'a', qty: 2, unitPrice: 100, discount: 10, taxRate: 5, batchId: null },
-    ])).toBe(199.5);
+    ])).toBe(190);
   });
 });

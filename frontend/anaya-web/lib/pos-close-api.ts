@@ -181,7 +181,12 @@ export async function getDaySummary(
 export async function closeDaySession(
   sessionId: string,
   closingCash: number,
-  override?: { forceCloseReason: string; approverToken: string },
+  override?: {
+    forceCloseReason: string;
+    approverToken: string;
+    denominations?: string | null;
+    varianceReason?: string | null;
+  },
 ): Promise<CloseResult> {
   if (!Number.isFinite(closingCash) || closingCash < 0) {
     return {
@@ -200,7 +205,9 @@ export async function closeDaySession(
         : undefined,
       body: JSON.stringify({
         closingCash,
-        forceCloseReason: override?.forceCloseReason ?? null,
+        forceCloseReason: override?.forceCloseReason || null,
+        denominations: override?.denominations ?? null,
+        varianceReason: override?.varianceReason ?? null,
       }),
     });
   } catch {

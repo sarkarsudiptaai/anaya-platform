@@ -7,10 +7,12 @@ using MediatR;
 namespace Anaya.Pos.Application.Commands.Sales;
 
 /// <summary>
-/// Removes a line from a DRAFT sale and re-derives the sale totals. Lines
-/// are never edited — they are removed and re-added.
+/// Removes a line from a DRAFT sale and re-derives the sale totals.
+/// Slice 6 (S-E2.10): the removed line is retained as line-void evidence
+/// (item/qty/value/reason/actor) + audit — deletion never erases it.
 /// </summary>
-public sealed record RemoveSaleLineCommand(Guid SaleId, Guid SaleLineId) : ICommand;
+public sealed record RemoveSaleLineCommand(Guid SaleId, Guid SaleLineId,
+    PosActor? Actor = null, string? Reason = null) : ICommand;
 
 public sealed class RemoveSaleLineCommandValidator : AbstractValidator<RemoveSaleLineCommand>
 {
@@ -27,13 +29,18 @@ public sealed class RemoveSaleLineCommandHandler
     private readonly ISaleRepository _sales;
     private readonly ISaleLineRepository _lines;
     private readonly IUnitOfWork _uow;
+    private readonly ISaleLineVoidRepository? _lineVoids;
+    private readonly IPosAuditLogRepository? _audit;
 
     public RemoveSaleLineCommandHandler(ISaleRepository sales, ISaleLineRepository lines,
-        IUnitOfWork uow)
+        IUnitOfWork uow, ISaleLineVoidRepository? lineVoids = null,
+        IPosAuditLogRepository? audit = null)
     {
         _sales = sales;
         _lines = lines;
         _uow = uow;
+        _lineVoids = lineVoids;
+        _audit = audit;
     }
 
     public async Task<Result> Handle(RemoveSaleLineCommand cmd, CancellationToken ct)
@@ -56,6 +63,15 @@ public sealed class RemoveSaleLineCommandHandler
             return Result.Failure(Errors.NotFound("SaleLine"));
         }
 
+        if (cmd.Actor is { UserId: var actorId } && actorId != Guid.Empty)
+        {
+            _lineVoids?.Add(Domain.SaleLineVoid.Create(line,
+                cmd.Reason ?? "LINE_REMOVED", actorId, null));
+            _audit?.Add(Domain.PosAuditLog.Create(sale.StoreId, sale.TillId,
+                actorId, null, Domain.PosAuditLog.LineVoided, "Sale", sale.Id,
+                cmd.Reason,
+                $"sku={line.SkuId} qty={line.Qty} value={line.LineTotal}").Value!);
+        }
         _lines.Remove(line);
 
         var remaining = await ListLinesAsync(cmd.SaleId, ct);

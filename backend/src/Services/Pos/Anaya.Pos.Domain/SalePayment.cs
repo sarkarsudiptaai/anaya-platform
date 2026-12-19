@@ -32,6 +32,9 @@ public sealed class SalePayment : IAuditable
     public decimal Amount { get; private set; }
     public string? Reference { get; private set; }
     public string Status { get; private set; } = Authorised;
+    /// <summary>CREDIT due date (S-E2.9); null for other tenders.</summary>
+    public DateOnly? DueDate { get; private set; }
+    public DateTimeOffset? AuthorisedAt { get; private set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }
@@ -85,12 +88,21 @@ public sealed class SalePayment : IAuditable
 
         return Result<SalePayment>.Success(new SalePayment(saleId,
             method.Trim().ToUpperInvariant(), amount,
-            string.IsNullOrWhiteSpace(reference) ? null : reference.Trim(), resolvedStatus));
+            string.IsNullOrWhiteSpace(reference) ? null : reference.Trim(), resolvedStatus)
+        { AuthorisedAt = DateTimeOffset.UtcNow });
     }
 
     /// <summary>Whether this payment counts toward covering the sale total.</summary>
     public static bool CountsTowardTotal(string status) =>
         status is Authorised or Captured;
+
+    public void SetDueDate(DateOnly? dueDate) => DueDate = dueDate;
+
+    /// <summary>Electronic tenders must be captured before completion
+    /// (S-E2.8); cash AUTHORISED is the till's own money and captures at
+    /// completion.</summary>
+    public bool NeedsCaptureBeforeComplete =>
+        Method != Cash && Status == Authorised;
 
     public Result ChangeStatus(string newStatus)
     {

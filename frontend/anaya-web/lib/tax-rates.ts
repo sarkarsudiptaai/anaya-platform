@@ -3,7 +3,9 @@
 // The rate comes from the HSN master (Catalog 5002, hsn_masters.gst_rate),
 // NOT from tax_slabs — the tax_slabs table has no link to SKUs. The link is
 // SKU.hsnCode -> hsn_masters.gst_rate, matched exactly on the HSN code.
-// A null or unknown rate is 0, never invented. When the GST rates are frozen
+// Slice 6 (S-E2.4): a null or unknown rate is NULL — fail closed, never
+// silent 0%. The server resolves GST from the HSN master in the pack;
+// this client lookup only previews/blocks early. When the GST rates are frozen
 // as master data (M01), the masters carry the real rates and this code does
 // not change.
 //
@@ -31,30 +33,31 @@ export type HsnMaster = {
 };
 
 export interface ITaxRateSource {
-  getTaxRate(sku: SkuTaxInput): Promise<number>;
+  /** Null = unknown HSN/slab: the line must not bill at silent 0%. */
+  getTaxRate(sku: SkuTaxInput): Promise<number | null>;
 }
 
-/** Pure matching logic: exact HSN code match, null/missing rate is 0. */
+/** Pure matching logic: exact HSN code match, null/missing rate is null. */
 export function findGstRate(
   hsnCode: string | null,
   masters: { hsnCode: string; gstRate: number | null }[],
-): number {
-  if (hsnCode === null) return 0;
+): number | null {
+  if (hsnCode === null) return null;
   const master = masters.find((m) => m.hsnCode === hsnCode);
-  return master?.gstRate ?? 0;
+  return master?.gstRate ?? null;
 }
 
 export class CatalogHsnTaxRateSource implements ITaxRateSource {
-  async getTaxRate(sku: SkuTaxInput): Promise<number> {
-    if (sku.hsnCode === null) return 0;
+  async getTaxRate(sku: SkuTaxInput): Promise<number | null> {
+    if (sku.hsnCode === null) return null;
     try {
       const result = await gatewayJson<Paged<HsnMaster>>(
         '/catalog/api/hsn?page=1&pageSize=100',
       );
-      if (!result.ok || result.data === null) return 0;
+      if (!result.ok || result.data === null) return null;
       return findGstRate(sku.hsnCode, result.data.items);
     } catch {
-      return 0;
+      return null;
     }
   }
 }

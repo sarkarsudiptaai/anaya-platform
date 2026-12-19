@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Anaya.Shared.Contracts;
 using Anaya.Shared.Kernel;
 using Anaya.Pos.Application.Cqrs;
@@ -44,12 +45,20 @@ public sealed class CloseDaySessionCommandHandler
     private readonly ISyncConflictRepository? _conflicts;
     private readonly IPosAuditLogRepository? _audit;
     private readonly IOfflineIngestionRepository? _ingestions;
+    private readonly ICashMovementRepository? _movements;
+    private readonly IDayCloseReportRepository? _reports;
+    private readonly ISaleLineRepository? _lines;
+    private readonly MoneyAuthorityOptions _options;
 
     public CloseDaySessionCommandHandler(IDaySessionRepository sessions, ISaleRepository sales,
         ISalePaymentRepository payments, IUnitOfWork uow, IOutboxWriter outbox,
         ITenantProvider tenant, IOfflineSyncQueueRepository? queue = null,
         ISyncConflictRepository? conflicts = null, IPosAuditLogRepository? audit = null,
-        IOfflineIngestionRepository? ingestions = null)
+        IOfflineIngestionRepository? ingestions = null,
+        ICashMovementRepository? movements = null,
+        IDayCloseReportRepository? reports = null,
+        ISaleLineRepository? lines = null,
+        MoneyAuthorityOptions? options = null)
     {
         _sessions = sessions;
         _sales = sales;
@@ -61,6 +70,10 @@ public sealed class CloseDaySessionCommandHandler
         _conflicts = conflicts;
         _audit = audit;
         _ingestions = ingestions;
+        _movements = movements;
+        _reports = reports;
+        _lines = lines;
+        _options = options ?? new MoneyAuthorityOptions();
     }
 
     public async Task<Result<DaySessionResponse>> Handle(CloseDaySessionCommand cmd,
@@ -111,7 +124,57 @@ public sealed class CloseDaySessionCommandHandler
             approver = approverResult.Value!;
         }
 
+        // Blind count verification (S-E5.6): denominations, when given,
+        // must sum to the declared closing cash.
+        if (!string.IsNullOrWhiteSpace(cmd.Request.Denominations))
+        {
+            var counted = DenominationCounter.Sum(cmd.Request.Denominations);
+            if (counted is null)
+                return Result<DaySessionResponse>.Failure(Errors.Validation(
+                    "Denominations must be a JSON map of denomination to count."));
+            if (counted.Value != cmd.Request.ClosingCash)
+                return Result<DaySessionResponse>.Failure(Errors.Validation(
+                    $"Denomination count sums to {counted.Value}, not the " +
+                    $"declared closing cash {cmd.Request.ClosingCash}. Recount."));
+        }
+
+        // Expected cash (S-E5.6): opening + capped cash sales + drawer
+        // movements (paid-in/out, petty, supplier, drops/pickups, cash
+        // refunds, void cash-back). Refund/payout days no longer show a
+        // false shortage.
         var expectedCash = await _sales.GetExpectedCashAsync(session, ct);
+        var movementRows = new List<Domain.CashMovement>();
+        if (_movements is not null)
+        {
+            var page = 1;
+            while (true)
+            {
+                var batch = await _movements.ListAsync(
+                    m => m.DaySessionId == session.Id,
+                    new PaginationParams(page, 100), ct);
+                movementRows.AddRange(batch.Items);
+                if (batch.Items.Count < 100) break;
+                page++;
+            }
+            expectedCash += movementRows.Sum(m => m.SignedAmount);
+        }
+
+        // Variance governance: beyond threshold, reason + manager sign-off.
+        var variance = cmd.Request.ClosingCash - expectedCash;
+        PosActor? varianceApprover = null;
+        if (Math.Abs(variance) > _options.VarianceApprovalThreshold)
+        {
+            if (string.IsNullOrWhiteSpace(cmd.Request.VarianceReason))
+                return Result<DaySessionResponse>.Failure(Errors.Validation(
+                    $"Cash variance {variance:0.00} exceeds the " +
+                    $"{_options.VarianceApprovalThreshold:0.00} threshold — " +
+                    "a variance reason and manager sign-off are required."));
+            var approverResult = PosActor.RequireApprover(actor, cmd.Approver,
+                "pos.day.close.override", session.StoreId);
+            if (approverResult.IsFailure)
+                return Result<DaySessionResponse>.Failure(approverResult.Error!);
+            varianceApprover = approverResult.Value!;
+        }
 
         var closed = session.Close(cmd.Request.ClosingCash, expectedCash, actor.UserId,
             approver is null ? null : cmd.Request.ForceCloseReason, approver?.UserId);
@@ -119,6 +182,38 @@ public sealed class CloseDaySessionCommandHandler
         {
             return Result<DaySessionResponse>.Failure(closed.Error!);
         }
+
+        // Immutable Z snapshot (S-E5.7), sequential per till.
+        long? zNumber = null;
+        if (_reports is not null)
+        {
+            var prior = await _reports.ListAsync(
+                r => r.TillId == session.TillId, new PaginationParams(1, 1), ct);
+            // Max Z via full scan page loop (till reports are one per day).
+            long maxZ = 0;
+            var page = 1;
+            while (true)
+            {
+                var batch = await _reports.ListAsync(
+                    r => r.TillId == session.TillId,
+                    new PaginationParams(page, 100), ct);
+                if (batch.Items.Count > 0)
+                    maxZ = Math.Max(maxZ, batch.Items.Max(r => r.ZNumber));
+                if (batch.Items.Count < 100) break;
+                page++;
+            }
+            _ = prior;
+            zNumber = maxZ + 1;
+            var snapshot = await DayReportBuilder.BuildAsync(_sales, _lines,
+                _payments, movementRows, session, expectedCash,
+                cmd.Request.ClosingCash, ct);
+            _reports.Add(Domain.DayCloseReport.Create(session.Id,
+                session.StoreId, session.TillId, session.BusinessDate,
+                zNumber.Value, snapshot, expectedCash,
+                cmd.Request.ClosingCash, actor.UserId));
+        }
+        session.StampBlindClose(cmd.Request.Denominations,
+            cmd.Request.VarianceReason, varianceApprover?.UserId, zNumber);
 
         _audit?.Add(Domain.PosAuditLog.Create(session.StoreId, session.TillId, actor.UserId,
             approver?.UserId,

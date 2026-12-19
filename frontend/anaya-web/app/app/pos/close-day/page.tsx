@@ -47,7 +47,12 @@ async function closeDayAction(
   sessionId: string,
   closingCash: number,
   expectedCash: number,
-  override?: { forceCloseReason: string; approverToken: string },
+  override?: {
+    forceCloseReason: string;
+    approverToken: string;
+    denominations?: string | null;
+    varianceReason?: string | null;
+  },
 ): Promise<CloseResult> {
   'use server';
   if (mode === 'demo') {

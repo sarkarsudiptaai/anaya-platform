@@ -53,6 +53,21 @@ public static class DependencyInjection
         services.AddScoped<IStorePriceListAssignmentRepository, StorePriceListAssignmentRepository>();
         services.AddScoped<IMasterPackRepository, MasterPackRepository>();
         services.AddScoped<IOfflineIngestionRepository, OfflineIngestionRepository>();
+        services.AddScoped<IShiftSessionRepository, ShiftSessionRepository>();
+        services.AddScoped<ICashMovementRepository, CashMovementRepository>();
+        services.AddScoped<IDayCloseReportRepository, DayCloseReportRepository>();
+        services.AddScoped<IInvoiceSeriesRepository, InvoiceSeriesRepository>();
+        services.AddScoped<ISaleLineVoidRepository, SaleLineVoidRepository>();
+        // Slice 6 money authority policy (config Pos:*).
+        services.AddSingleton(new MoneyAuthorityOptions(
+            !bool.TryParse(config["Pos:PriceIncludesTax"], out var pit) || pit,
+            decimal.TryParse(config["Pos:CashierDiscountCapPercent"], out var cap) ? cap : 10m,
+            decimal.TryParse(config["Pos:PayoutApprovalThreshold"], out var pat) ? pat : 5000m,
+            decimal.TryParse(config["Pos:VarianceApprovalThreshold"], out var vat) ? vat : 100m,
+            double.TryParse(config["Pos:HoldExpiryHours"], out var heh) ? heh : 4,
+            decimal.TryParse(config["Pos:DrawerLimit"], out var dl) ? dl : 50000m,
+            config["Pos:StoreStateCode"],
+            config["Pos:InvoiceSeriesCode"] ?? "INV"));
         services.AddSingleton(new OfflinePolicyOptions(
             decimal.TryParse(config["Pos:OfflineMaxSaleValue"], out var msv) ? msv : 100000m,
             decimal.TryParse(config["Pos:OfflineMaxQueuedValue"], out var mqv) ? mqv : 500000m,

@@ -66,6 +66,11 @@ public static class PermissionCatalog
     public const string PosDeviceManage = "pos.device.manage";
     // Slice 5 bounded offline authority override + FAILED queue clear/export.
     public const string PosOfflineOverride = "pos.offline.override";
+    // Slice 6 money authority + lifecycle.
+    public const string PosPriceOverride = "pos.price.override";
+    public const string PosTaxOverride = "pos.tax.override";
+    public const string PosHold = "pos.hold";
+    public const string PosTraining = "pos.training";
 
     // Orders.
     public const string OrdersRead = "orders.read";
@@ -117,6 +122,7 @@ public static class PermissionCatalog
         PosDayReopen, PosVoid, PosVoidApprove, PosDiscountOverride, PosRefund,
         PosDrawer, PosReprint, PosSyncWrite, PosSyncResolve, PosAuditRead,
         PosStoreUnrestricted, PosDeviceRead, PosDeviceManage, PosOfflineOverride,
+        PosPriceOverride, PosTaxOverride, PosHold, PosTraining,
         OrdersRead, OrdersWrite,
         ReturnsRead, ReturnsWrite,
         CustomerRead, CustomerWrite,
@@ -151,7 +157,8 @@ public static class PermissionCatalog
     /// override, resolve sync conflicts or read the audit log (S-E2.2).</summary>
     public static readonly IReadOnlyList<string> CashierPermissions = new[]
     {
-        PosRead, PosSell, PosDayOpen, PosSyncWrite, OrdersRead, ReturnsRead, ReturnsWrite,
+        PosRead, PosSell, PosDayOpen, PosSyncWrite, PosHold, PosDrawer,
+        OrdersRead, ReturnsRead, ReturnsWrite,
         CustomerRead, InventoryRead, CatalogRead,
     };
 

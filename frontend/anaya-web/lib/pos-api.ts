@@ -39,6 +39,16 @@ export type SaleLine = {
   createdAt: string;
   updatedAt: string;
   version: number;
+  // Slice 6 money-authority snapshot.
+  hsnCode?: string | null;
+  taxableValue?: number;
+  cgstAmount?: number;
+  sgstAmount?: number;
+  igstAmount?: number;
+  cessAmount?: number;
+  taxInclusive?: boolean;
+  priceSource?: string;
+  promotionCode?: string | null;
 };
 
 export type SalePayment = {
@@ -323,7 +333,8 @@ export async function createSale(
     const result = await mutate<Sale>('/pos/api/sales', {
       method: 'POST',
       body: JSON.stringify({
-        invoiceNumber: options?.invoiceNumber ?? newInvoiceNumber(),
+        // Slice 6: server allocates the invoice serial at completion.
+        invoiceNumber: options?.invoiceNumber ?? 'AUTO',
         storeId: session.storeId,
         tillId: session.tillId,
         daySessionId: session.id,
@@ -395,11 +406,9 @@ export async function refreshSaleState(saleId: string): Promise<{
 }
 
 /**
- * POST /pos/api/sales/{id}/lines — add one line. The price is already the
- * charged price (from Pricing at sale time); the API derives the totals.
- * Discount must not exceed the line value; taxRate is 0 in v1 (no rate
- * lookup in scope — GST wiring is a later step). `batchId` is the picked
- * batch, or null when the product has no batches.
+ * POST /pos/api/sales/{id}/lines — add one line. Slice 6: unitPrice and
+ * taxRate are client claims only; the server resolves price from the
+ * store price list and GST from the HSN master (fail-closed).
  */
 export async function addSaleLine(
   saleId: string,
@@ -410,6 +419,7 @@ export async function addSaleLine(
     discount: number;
     taxRate: number;
     batchId?: string | null;
+    discountReasonCode?: string | null;
   },
 ): Promise<MutationResult<SaleLine>> {
   return mutate<SaleLine>(`/pos/api/sales/${saleId}/lines`, {
@@ -421,6 +431,8 @@ export async function addSaleLine(
       discount: input.discount,
       taxRate: input.taxRate,
       batchId: input.batchId ?? null,
+      discountReasonCode:
+        input.discount > 0 ? (input.discountReasonCode ?? 'TILL_DISCOUNT') : null,
     }),
   });
 }

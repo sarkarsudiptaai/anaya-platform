@@ -20,7 +20,7 @@ public sealed class CreateSaleCommandValidator : AbstractValidator<CreateSaleCom
 {
     public CreateSaleCommandValidator()
     {
-        RuleFor(x => x.Request.InvoiceNumber).NotEmpty().MaximumLength(64);
+        RuleFor(x => x.Request.InvoiceNumber).MaximumLength(64);
         RuleFor(x => x.Request.StoreId).NotEmpty();
         RuleFor(x => x.Request.TillId).NotEmpty();
         RuleFor(x => x.Request.DaySessionId).NotEmpty();
@@ -36,14 +36,17 @@ public sealed class CreateSaleCommandHandler
     private readonly IDaySessionRepository _sessions;
     private readonly IUnitOfWork _uow;
     private readonly IDeviceRepository? _devices;
+    private readonly IShiftSessionRepository? _shifts;
 
     public CreateSaleCommandHandler(ISaleRepository sales, IDaySessionRepository sessions,
-        IUnitOfWork uow, IDeviceRepository? devices = null)
+        IUnitOfWork uow, IDeviceRepository? devices = null,
+        IShiftSessionRepository? shifts = null)
     {
         _sales = sales;
         _sessions = sessions;
         _uow = uow;
         _devices = devices;
+        _shifts = shifts;
     }
 
     public async Task<Result<SaleResponse>> Handle(CreateSaleCommand cmd, CancellationToken ct)
@@ -55,6 +58,11 @@ public sealed class CreateSaleCommandHandler
         }
 
         var request = cmd.Request;
+        if (request.IsTraining && !actorResult.Value!.Has("pos.training"))
+        {
+            return Result<SaleResponse>.Failure(Errors.Forbidden(
+                "Training mode needs the pos.training permission."));
+        }
 
         var session = await _sessions.GetByIdAsync(request.DaySessionId, ct);
         if (session is null)
@@ -91,10 +99,22 @@ public sealed class CreateSaleCommandHandler
             return Result<SaleResponse>.Failure(scope.Error!);
         }
 
-        if (await _sales.ExistsAsync(s => s.InvoiceNumber == request.InvoiceNumber, ct))
+        // S-E2.7: empty/"AUTO" = server allocates at completion; the
+        // draft carries a placeholder that burns no serial. An explicit
+        // number (offline/legacy) is still honoured and uniqueness-checked
+        // within the store.
+        var autoInvoice = string.IsNullOrWhiteSpace(request.InvoiceNumber)
+            || string.Equals(request.InvoiceNumber.Trim(), "AUTO",
+                StringComparison.OrdinalIgnoreCase);
+        var invoiceNumber = autoInvoice
+            ? $"DRAFT-{Guid.NewGuid():N}"[..14]
+            : request.InvoiceNumber.Trim();
+        if (!autoInvoice && await _sales.ExistsAsync(
+                s => s.StoreId == request.StoreId
+                    && s.InvoiceNumber == invoiceNumber, ct))
         {
             return Result<SaleResponse>.Failure(Errors.Conflict(
-                $"Invoice {request.InvoiceNumber} already exists."));
+                $"Invoice {invoiceNumber} already exists at this store."));
         }
 
         var existing = await _sales.ListAsync(s => s.IdempotencyKey == request.IdempotencyKey,
@@ -104,7 +124,7 @@ public sealed class CreateSaleCommandHandler
             return Result<SaleResponse>.SuccessReplay(SaleResponse.From(existing.Items[0]));
         }
 
-        var created = Domain.Sale.Create(request.InvoiceNumber, request.StoreId,
+        var created = Domain.Sale.Create(invoiceNumber, request.StoreId,
             request.TillId, request.DaySessionId, request.CustomerId, request.OfflineCreated,
             request.IdempotencyKey);
         if (created.IsFailure)
@@ -113,6 +133,28 @@ public sealed class CreateSaleCommandHandler
         }
 
         var sale = created.Value!;
+        // S-E5.3: cashier id on every sale; shift stamped when the actor
+        // has an open shift on this till (another cashier's open shift
+        // blocks selling until handover).
+        Guid? shiftId = null;
+        if (_shifts is not null)
+        {
+            var openShift = (await _shifts.ListAsync(
+                sh => sh.TillId == session.TillId
+                    && sh.Status == Domain.ShiftSession.Open,
+                new PaginationParams(1, 1), ct)).Items.FirstOrDefault();
+            if (openShift is not null)
+            {
+                if (openShift.CashierId != actorResult.Value!.UserId)
+                {
+                    return Result<SaleResponse>.Failure(Errors.Conflict(
+                        "Another cashier's shift is open on this till. " +
+                        "They must sign off (blind handover) before you sell."));
+                }
+                shiftId = openShift.Id;
+            }
+        }
+        sale.StampCashier(actorResult.Value!.UserId, shiftId, request.IsTraining);
         _sales.Add(sale);
 
         try
@@ -122,7 +164,7 @@ public sealed class CreateSaleCommandHandler
         catch (DbUpdateException ex) when (PostgresExceptionHelper.IsUniqueViolation(ex))
         {
             return Result<SaleResponse>.Failure(Errors.Conflict(
-                $"Sale {request.InvoiceNumber} already exists."));
+                $"Sale {invoiceNumber} already exists."));
         }
 
         return Result<SaleResponse>.Success(SaleResponse.From(sale));

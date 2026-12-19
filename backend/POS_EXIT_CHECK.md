@@ -436,3 +436,77 @@ step-up UI for reverse is a follow-on). IndexedDB is not app-encrypted
 credential; export before wipe). Stock snapshot for oversell risk is
 device-reported; server ATP remains S-E8.9/S-E6.9. Handheld native
 scanning remains device-code layer work; this slice is the PWA.
+
+## 11. Slice 6 — POS money authority + lifecycle/cash (S-E2.3–S-E2.10, S-E2.14, S-E5.3–S-E5.12)
+
+Prerequisites: run the Slice 6 block appended to `sql/08_pos.sql` once on
+an existing POS database (new `shift_sessions`, `cash_movements`,
+`day_close_reports`, `invoice_series`, `sale_line_voids`; money snapshot
+columns on `sale_lines`; HELD/cashier/shift/training/invoice-series
+columns on `sales`; blind-close columns on `day_sessions`; tender
+reference unique index; invoice uniqueness rescoped tenant+store).
+Permission catalog is now 60 (`pos.price.override`, `pos.tax.override`,
+`pos.hold`, `pos.training` added; cashier also gains `pos.hold` +
+`pos.drawer`): re-seed permissions / update roles and re-login.
+Seed data needed for live proof: store price-list assignment
+(`PUT /pos/api/devices/store-price-lists` or existing Slice 4 route),
+SKU + HSN master + price published so the master pack carries
+SKU/HSN/PRICE rows (check via device snapshot), then sell online.
+Policy config (`Pos:*`, adopted defaults): `PriceIncludesTax=true`,
+`CashierDiscountCapPercent=10`, `PayoutApprovalThreshold=5000`,
+`VarianceApprovalThreshold=100`, `HoldExpiryHours=4`,
+`DrawerLimit=50000`, `StoreStateCode` (unset = intra-state CGST+SGST),
+`InvoiceSeriesCode=INV`.
+
+Live proof steps (Babi's machine, stack up):
+
+1. Price authority: API-post a line with `unitPrice: 0.01, taxRate: 0`
+   → billed at the pack selling price with HSN GST, `priceSource:
+   SERVER_PACK`, CGST/SGST split stored, client claim recorded.
+   Change the Pricing price, re-add → new price; the first line's
+   snapshot does not move. Remove the HSN master / price → line-add
+   fails loudly (never silent 0%); manager override with approver
+   token + reason succeeds and is in the audit log.
+2. Discount: >10% line discount as cashier → blocked; with manager
+   approver token → succeeds, audited. Bill discount prorates to
+   lines (shares sum exactly); promotion code with pack rule fields
+   (percentOff/threshold/BOGO) records `promotionCode` per line.
+3. Tender: UPI overpay → rejected (change is cash-only); duplicate
+   UPI reference → 409; complete with AUTHORISED UPI → blocked until
+   captured; split cash+UPI completes; remove-tender pre-completion
+   is audited. CREDIT without customer/due date → rejected.
+4. Invoice series: draft shows `DRAFT-…` placeholder; completion
+   allocates `INV/<FY>/000001` per store; second store starts its own
+   series; abandoned draft burns no number; `GET
+   /pos/api/lifecycle/invoice-gaps?storeId=` lists missing serials;
+   offline block allocation reserves a range.
+5. Shift + hold: sign on shift (sell page), sell → sale carries
+   cashier+shift; second cashier cannot sell on the till until
+   sign-off. Hold a sale (F2), recall it from the held list (cross-till
+   with target session), complete it.
+6. Drawer + blind close: record PAID_OUT/PETTY/REFUND_CASH movements;
+   X-report shows tender/tax/movement breakdown live. Close day:
+   expected cash is NOT shown or pre-filled; count denominations;
+   variance beyond ₹100 without reason+manager → blocked; close
+   succeeds with expected including refunds/payouts (no false
+   shortage), Z number sequential, Z snapshot frozen — a late offline
+   sync afterwards does not change it; Z reprint marked DUPLICATE.
+7. Void/line-void: remove a draft line → `sale_line_voids` evidence +
+   audit. Void a completed sale in the open day → tenders REFUNDED,
+   VOID_CASH_BACK movement, stock returns (L2). Void after close →
+   rejected with return-path guidance.
+8. Training: manager with `pos.training` completes a training sale →
+   no invoice serial, no stock movement, excluded from X/Z/expected.
+9. Offline regression (Slice 5 intact): queue an offline sale, change
+   pack price, sync → charged price stands, PRICE_VARIANCE conflict,
+   sale accepted; tax-inclusive offline total matches the device bill.
+
+Honest limits: promotion rules apply only when the Pricing pack payload
+carries rule fields (full pricing engine S-E9.7, Slice 11); voucher/
+gift-card balance ledger and credit-limit check live in
+Customer/Finance (S-E2.9 remainder — reference uniqueness + customer/
+due-date enforced here); receipt is a structured document + reprint
+control (thermal rendering/printer queue is the peripheral layer,
+S-E5.9/S-E5.10 remainder); PIN quick-switch and customer display not
+built; serial-required enforcement depends on pack payload flag
+(S-E2.14 remainder: UoM/pack multiplier/expiry block built).

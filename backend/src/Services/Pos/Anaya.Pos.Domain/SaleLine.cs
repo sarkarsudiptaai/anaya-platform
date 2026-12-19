@@ -26,6 +26,29 @@ public sealed class SaleLine : IAuditable
     public decimal TaxRate { get; private set; }
     public decimal TaxAmount { get; private set; }
     public decimal LineTotal { get; private set; }
+    // Slice 6 money authority snapshot (S-E2.3/S-E2.4): what the server
+    // resolved, from where, and the client claim it replaced.
+    public string? HsnCode { get; private set; }
+    public decimal TaxableValue { get; private set; }
+    public decimal CgstAmount { get; private set; }
+    public decimal SgstAmount { get; private set; }
+    public decimal IgstAmount { get; private set; }
+    public decimal CessAmount { get; private set; }
+    public decimal CessRate { get; private set; }
+    public bool TaxInclusive { get; private set; }
+    public string PriceSource { get; private set; } = "CLIENT";
+    public Guid? PriceListId { get; private set; }
+    public long? PackVersion { get; private set; }
+    public decimal? ClientUnitPrice { get; private set; }
+    public string? DiscountReasonCode { get; private set; }
+    public string? PromotionCode { get; private set; }
+    // S-E2.14 line handling: sell UoM / pack multiplier / serial / expiry.
+    public Guid? SellUomId { get; private set; }
+    public decimal PackMultiplier { get; private set; } = 1m;
+    public string? SerialNumber { get; private set; }
+    public DateOnly? ExpiryDate { get; private set; }
+    /// <summary>Quantity in base units (pack barcode deducts eaches).</summary>
+    public decimal BaseQty => Qty * PackMultiplier;
     /// <summary>References inventory.batches; no FK across services. Null = not batch-tracked.</summary>
     public Guid? BatchId { get; private set; }
     public DateTimeOffset CreatedAt { get; set; }
@@ -107,8 +130,124 @@ public sealed class SaleLine : IAuditable
         var discounted = qty * unitPrice - discount;
         var taxAmount = Math.Round(discounted * taxRate / 100m, 2, MidpointRounding.AwayFromZero);
         var lineTotal = discounted + taxAmount;
-        return Result<SaleLine>.Success(new SaleLine(saleId, skuId, qty, unitPrice, discount,
-            taxRate, taxAmount, lineTotal, batchId));
+        var line = new SaleLine(saleId, skuId, qty, unitPrice, discount,
+            taxRate, taxAmount, lineTotal, batchId)
+        { TaxableValue = discounted };
+        line.SplitTax(interState: false);
+        return Result<SaleLine>.Success(line);
+    }
+
+    /// <summary>Server-authoritative line (Slice 6): price + GST rate were
+    /// resolved server-side from the effective price list / HSN master in
+    /// the master pack. Tax-inclusive prices (Indian MRP retail, the
+    /// adopted default) back-calculate the taxable value; exclusive prices
+    /// add tax on top. Split: intra-state CGST+SGST halves, inter-state
+    /// IGST, cess on taxable value either way. Rounding: total tax first,
+    /// CGST is the rounded half, SGST takes the remainder so the split
+    /// always sums to TaxAmount.</summary>
+    public static Result<SaleLine> CreateAuthoritative(Guid saleId, Guid skuId,
+        decimal qty, decimal unitPrice, decimal discount, decimal taxRate,
+        Guid? batchId, string? hsnCode, bool taxInclusive, bool interState,
+        decimal cessRate, string priceSource, Guid? priceListId,
+        long? packVersion, decimal? clientUnitPrice, string? discountReasonCode,
+        Guid? sellUomId = null, decimal packMultiplier = 1m,
+        string? serialNumber = null, DateOnly? expiryDate = null)
+    {
+        var created = Create(saleId, skuId, qty, unitPrice, discount, taxRate, batchId);
+        if (created.IsFailure) return created;
+        if (packMultiplier <= 0)
+            return Result<SaleLine>.Failure(Errors.Validation(
+                "PackMultiplier must be greater than zero."));
+        if (cessRate < 0)
+            return Result<SaleLine>.Failure(Errors.Validation(
+                "Cess rate cannot be negative."));
+        var line = created.Value!;
+        var discounted = qty * unitPrice - discount;
+        if (taxInclusive)
+        {
+            line.TaxableValue = taxRate == 0 ? discounted
+                : Math.Round(discounted * 100m / (100m + taxRate), 2,
+                    MidpointRounding.AwayFromZero);
+            line.TaxAmount = discounted - line.TaxableValue;
+            line.LineTotal = discounted;
+        }
+        line.TaxInclusive = taxInclusive;
+        line.HsnCode = string.IsNullOrWhiteSpace(hsnCode) ? null : hsnCode.Trim();
+        line.PriceSource = string.IsNullOrWhiteSpace(priceSource)
+            ? "SERVER_PACK" : priceSource.Trim().ToUpperInvariant();
+        line.PriceListId = priceListId;
+        line.PackVersion = packVersion;
+        line.ClientUnitPrice = clientUnitPrice;
+        line.DiscountReasonCode = string.IsNullOrWhiteSpace(discountReasonCode)
+            ? null : discountReasonCode.Trim().ToUpperInvariant();
+        line.SellUomId = sellUomId;
+        line.PackMultiplier = packMultiplier;
+        line.SerialNumber = string.IsNullOrWhiteSpace(serialNumber)
+            ? null : serialNumber.Trim();
+        line.ExpiryDate = expiryDate;
+        line.CessRate = cessRate;
+        line.CessAmount = Math.Round(line.TaxableValue * cessRate / 100m, 2,
+            MidpointRounding.AwayFromZero);
+        if (line.CessAmount > 0)
+        {
+            // Cess is charged over and above the inclusive price (it is not
+            // part of the MRP back-calculation adopted here).
+            line.LineTotal += line.CessAmount;
+        }
+        line.SplitTax(interState);
+        return Result<SaleLine>.Success(line);
+    }
+
+    private void SplitTax(bool interState)
+    {
+        if (interState)
+        {
+            IgstAmount = TaxAmount; CgstAmount = 0; SgstAmount = 0;
+        }
+        else
+        {
+            CgstAmount = Math.Round(TaxAmount / 2m, 2, MidpointRounding.AwayFromZero);
+            SgstAmount = TaxAmount - CgstAmount;
+            IgstAmount = 0;
+        }
+    }
+
+    /// <summary>Adds a prorated bill-discount / promotion share to this
+    /// line and re-derives tax + total under the line's own tax mode
+    /// (S-E2.5/S-E2.6). The share can never exceed the remaining value.</summary>
+    public Result ApplyAdditionalDiscount(decimal share, string? promotionCode)
+    {
+        if (share < 0)
+            return Result.Failure(Errors.Validation("Discount share cannot be negative."));
+        if (Discount + share > Qty * UnitPrice)
+            return Result.Failure(Errors.Validation(
+                "Discount cannot exceed the line value."));
+        Discount += share;
+        // Cess follows the new taxable value (recomputed below).
+        if (!string.IsNullOrWhiteSpace(promotionCode))
+            PromotionCode = promotionCode.Trim().ToUpperInvariant();
+        var discounted = Qty * UnitPrice - Discount;
+        if (TaxInclusive)
+        {
+            TaxableValue = TaxRate == 0 ? discounted
+                : Math.Round(discounted * 100m / (100m + TaxRate), 2,
+                    MidpointRounding.AwayFromZero);
+            TaxAmount = discounted - TaxableValue;
+            LineTotal = discounted + CessAmount;
+        }
+        else
+        {
+            TaxableValue = discounted;
+            TaxAmount = Math.Round(discounted * TaxRate / 100m, 2,
+                MidpointRounding.AwayFromZero);
+            LineTotal = discounted + TaxAmount + CessAmount;
+        }
+        var cessBefore = CessAmount;
+        CessAmount = Math.Round(TaxableValue * CessRate / 100m, 2,
+            MidpointRounding.AwayFromZero);
+        LineTotal += CessAmount - cessBefore;
+        SplitTax(IgstAmount > 0);
+        return Result.Success();
     }
 
     /// <summary>Quantity still returnable against this line.</summary>

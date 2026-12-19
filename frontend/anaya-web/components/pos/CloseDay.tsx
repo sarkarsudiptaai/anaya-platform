@@ -2,11 +2,10 @@
 // Wording follows day/close-day.html: "Count the cash, check it against
 // the day's bills, and close the till."
 //
-// The till's own expected cash (opening + cash taken) is shown before
-// closing; the service's figure, returned by the close call, is the one
-// that counts. If the count and the bills don't agree, the cashier writes
-// down the difference and tells the manager — a bill is never changed to
-// make it agree.
+// Slice 6 blind close (S-E5.6): expected cash is NEVER shown or
+// pre-filled before the count. The cashier counts denominations, the
+// service computes expected (incl. refunds/payouts/drops) and variance,
+// and only then is the difference revealed.
 'use client';
 
 import Link from 'next/link';
@@ -82,11 +81,18 @@ export default function CloseDay({
     sessionId: string,
     closingCash: number,
     expectedCash: number,
-    override?: { forceCloseReason: string; approverToken: string },
+    override?: {
+      forceCloseReason: string;
+      approverToken: string;
+      denominations?: string | null;
+      varianceReason?: string | null;
+    },
   ) => Promise<CloseResult>;
 }) {
   const { session, expectedCash } = summary;
-  const [closingCash, setClosingCash] = useState(String(expectedCash));
+  const [closingCash, setClosingCash] = useState('');
+  const [denominations, setDenominations] = useState<Record<string, string>>({});
+  const [varianceReason, setVarianceReason] = useState('');
   const [checklist, setChecklist] = useState<Checklist>({
     counted: false,
     agreed: false,
@@ -112,22 +118,33 @@ export default function CloseDay({
     })();
   }, []);
 
-  const parsed =
-    closingCash.trim() === '' ? NaN : Number(closingCash);
+  const denominationCounts = Object.fromEntries(
+    Object.entries(denominations)
+      .map(([d, c]) => [d, Number(c) || 0])
+      .filter(([, c]) => (c as number) > 0),
+  ) as Record<string, number>;
+  const denominationSum = Object.entries(denominationCounts).reduce(
+    (sum, [d, c]) => sum + Number(d) * c, 0);
+  const parsed = denominationSum > 0
+    ? denominationSum
+    : closingCash.trim() === '' ? NaN : Number(closingCash);
   const amountValid = Number.isFinite(parsed) && parsed >= 0;
-  const variance = amountValid ? parsed - expectedCash : null;
-  const varianceView = variance === null ? null : varianceWords(variance);
+  // Blind: no variance preview before the server reveals it at close.
+
   const allChecked = CHECKLIST_ITEMS.every((item) => checklist[item.key]);
   const canClose = allChecked && amountValid && !closing && closed === null;
 
   async function handleClose() {
-    if (!canClose || variance === null) return;
+    if (!canClose) return;
     setClosing(true);
     setError(null);
-    const result = await closeDay(mode, session.id, parsed, expectedCash,
-      forceReason.trim() && approverToken.trim()
-        ? { forceCloseReason: forceReason.trim(), approverToken: approverToken.trim() }
-        : undefined);
+    const result = await closeDay(mode, session.id, parsed, expectedCash, {
+      forceCloseReason: forceReason.trim(),
+      approverToken: approverToken.trim(),
+      denominations: denominationSum > 0
+        ? JSON.stringify(denominationCounts) : null,
+      varianceReason: varianceReason.trim() || null,
+    });
     setClosing(false);
     if (result.ok && result.session !== null) {
       setClosed(result.session);
@@ -254,12 +271,12 @@ export default function CloseDay({
           </p>
         </div>
         <div className="rounded-[10px] border border-panel-border bg-panel px-4 py-3">
-          <p className="m-0 text-[13px] text-muted">Expected cash</p>
+          <p className="m-0 text-[13px] text-muted">Blind count</p>
           <p className="m-0 text-[28px] font-bold leading-tight text-ink-strong">
-            {formatInr(expectedCash)}
+            Count first
           </p>
           <p className="m-0 text-[13px] text-muted">
-            The service&apos;s figure, on close, is the one that counts
+            Expected cash is revealed by the service only after you close
           </p>
         </div>
       </div>
@@ -325,20 +342,34 @@ export default function CloseDay({
           onChange={(e) => setClosingCash(e.target.value)}
           className="mt-1 w-full max-w-[420px] rounded-md border border-panel-border bg-panel px-3 py-2 text-[15px]"
         />
-        {varianceView !== null ? (
-          <p className="mb-0 mt-2">
-            <StatusPill tone={varianceView.tone}>
-              {variance === 0
-                ? 'Even'
-                : `${variance !== null && variance > 0 ? '+' : '−'}${formatInr(Math.abs(variance ?? 0))}`}
-            </StatusPill>{' '}
-            <span className="text-sm text-muted">{varianceView.text}</span>
-          </p>
-        ) : (
+        <div className="mt-3 grid max-w-[560px] grid-cols-3 gap-2 sm:grid-cols-5">
+          {['500', '200', '100', '50', '20', '10', '5', '2', '1'].map((d) => (
+            <label key={d} className="text-sm">
+              ₹{d} ×
+              <input type="number" min={0} inputMode="numeric"
+                aria-label={`Count of ${d} rupee notes`}
+                value={denominations[d] ?? ''}
+                onChange={(e) => setDenominations((prev) => ({ ...prev, [d]: e.target.value }))}
+                className="mt-1 w-full rounded-md border border-panel-border bg-panel px-2 py-1.5" />
+            </label>
+          ))}
+        </div>
+        {denominationSum > 0 ? (
           <p className="mb-0 mt-2 text-sm text-muted">
-            Type the counted cash to see the difference against the bills.
+            Denomination total {formatInr(denominationSum)} — this is your counted cash.
           </p>
-        )}
+        ) : null}
+        <label htmlFor="variance-reason" className="mt-3 block text-sm font-semibold">
+          Variance reason (if the count may differ)
+        </label>
+        <input id="variance-reason" type="text" value={varianceReason}
+          onChange={(e) => setVarianceReason(e.target.value)}
+          placeholder="Required when variance is beyond the threshold"
+          className="mt-1 w-full max-w-[420px] rounded-md border border-panel-border bg-panel px-3 py-2 text-[15px]"
+          autoComplete="off" />
+        <p className="mb-0 mt-2 text-sm text-muted">
+          Count the cash blind — the difference is revealed after closing.
+        </p>
         <fieldset className="mt-3 border-0 p-0">
           <legend className="text-sm font-semibold">
             Before you close

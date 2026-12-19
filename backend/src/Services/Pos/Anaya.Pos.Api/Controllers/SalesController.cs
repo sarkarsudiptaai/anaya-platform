@@ -1,4 +1,5 @@
 using Anaya.Pos.Application;
+using Anaya.Pos.Application.Commands.Lifecycle;
 using Anaya.Pos.Application.Commands.Sales;
 using Anaya.Pos.Application.Queries.Sales;
 using Anaya.Shared.Kernel;
@@ -99,15 +100,20 @@ public sealed class SalesController : ApiControllerBase
     public async Task<ActionResult<SaleLineResponse>> AddLine(Guid id,
         [FromBody] AddSaleLineRequest request, CancellationToken ct)
     {
-        var result = await _sender.Send(new AddSaleLineCommand(id, request), ct);
+        var approver = Approver(_approver);
+        if (approver.IsFailure) return ToErrorResult(approver.Error!);
+        var result = await _sender.Send(new AddSaleLineCommand(id, request,
+            CurrentActor(), approver.Value), ct);
         return ToActionResult(result);
     }
 
     [HttpDelete("{id:guid}/lines/{lineId:guid}")]
     [RequirePermission("pos.sell")]
-    public async Task<ActionResult> RemoveLine(Guid id, Guid lineId, CancellationToken ct)
+    public async Task<ActionResult> RemoveLine(Guid id, Guid lineId,
+        [FromQuery] string? reason, CancellationToken ct)
     {
-        var result = await _sender.Send(new RemoveSaleLineCommand(id, lineId), ct);
+        var result = await _sender.Send(new RemoveSaleLineCommand(id, lineId,
+            CurrentActor(), reason), ct);
         return ToActionResult(result);
     }
 
@@ -116,9 +122,66 @@ public sealed class SalesController : ApiControllerBase
     public async Task<ActionResult<SalePaymentResponse>> AddPayment(Guid id,
         [FromBody] AddSalePaymentRequest request, CancellationToken ct)
     {
-        var result = await _sender.Send(new AddSalePaymentCommand(id, request), ct);
+        var result = await _sender.Send(new AddSalePaymentCommand(id, request,
+            CurrentActor()), ct);
         return ToActionResult(result);
     }
+
+    [HttpDelete("{id:guid}/payments/{paymentId:guid}")]
+    [RequirePermission("pos.sell")]
+    public async Task<ActionResult> RemovePayment(Guid id, Guid paymentId,
+        [FromQuery] string? reason, CancellationToken ct)
+    {
+        var result = await _sender.Send(new RemoveSalePaymentCommand(id,
+            paymentId, CurrentActor(), reason), ct);
+        return ToActionResult(result);
+    }
+
+    [HttpPost("{id:guid}/hold")]
+    [RequirePermission("pos.hold")]
+    public async Task<ActionResult<SaleResponse>> Hold(Guid id,
+        [FromBody] HoldSaleRequest request, CancellationToken ct) =>
+        ToActionResult(await _sender.Send(
+            new HoldSaleCommand(id, request, CurrentActor()), ct));
+
+    [HttpPost("{id:guid}/recall")]
+    [RequirePermission("pos.hold")]
+    public async Task<ActionResult<SaleResponse>> Recall(Guid id,
+        [FromBody] RecallSaleRequest request, CancellationToken ct) =>
+        ToActionResult(await _sender.Send(
+            new RecallSaleCommand(id, request, CurrentActor()), ct));
+
+    [HttpPost("{id:guid}/bill-discount")]
+    [RequirePermission("pos.sell")]
+    public async Task<ActionResult<SaleResponse>> BillDiscount(Guid id,
+        [FromBody] BillDiscountRequest request, CancellationToken ct)
+    {
+        var approver = Approver(_approver);
+        if (approver.IsFailure) return ToErrorResult(approver.Error!);
+        return ToActionResult(await _sender.Send(new BillDiscountCommand(id,
+            request, CurrentActor(), approver.Value), ct));
+    }
+
+    [HttpPost("{id:guid}/promotion")]
+    [RequirePermission("pos.sell")]
+    public async Task<ActionResult<SaleResponse>> Promotion(Guid id,
+        [FromBody] ApplyPromotionRequest request, CancellationToken ct) =>
+        ToActionResult(await _sender.Send(
+            new ApplyPromotionCommand(id, request, CurrentActor()), ct));
+
+    [HttpGet("{id:guid}/receipt")]
+    [RequirePermission("pos.read")]
+    public async Task<ActionResult<ReceiptResponse>> Receipt(Guid id,
+        CancellationToken ct) =>
+        ToActionResult(await _sender.Send(
+            new GetReceiptQuery(id, false, CurrentActor()), ct));
+
+    [HttpPost("{id:guid}/receipt/reprint")]
+    [RequirePermission("pos.reprint")]
+    public async Task<ActionResult<ReceiptResponse>> ReprintReceipt(Guid id,
+        CancellationToken ct) =>
+        ToActionResult(await _sender.Send(
+            new GetReceiptQuery(id, true, CurrentActor()), ct));
 
     [HttpPost("{id:guid}/complete")]
     [RequirePermission("pos.sell")]

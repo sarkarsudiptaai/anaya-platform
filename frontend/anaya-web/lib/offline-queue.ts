@@ -36,6 +36,9 @@ export type OfflineLineDraft = {
   discount: number;
   taxRate: number;
   batchId: string | null;
+  /** Prices are tax-inclusive (Slice 6); ingestion extracts the tax. */
+  taxInclusive?: boolean;
+  hsnCode?: string | null;
   /** Stock snapshot on the device at capture (oversell check, S-E4.4). */
   stockSnapshotQty?: number | null;
 };
@@ -105,9 +108,10 @@ function newLocalId(): string {
 }
 
 export function lineTotal(line: OfflineLineDraft): number {
+  // Tax-inclusive charged price stands (Slice 5/6): total is the
+  // discounted inclusive value; tax is extracted server-side.
   const discounted = line.qty * line.unitPrice - line.discount;
-  const tax = Math.round(discounted * line.taxRate) / 100;
-  return Math.round((discounted + tax) * 100) / 100;
+  return Math.round(discounted * 100) / 100;
 }
 
 export function draftGrandTotal(lines: OfflineLineDraft[]): number {

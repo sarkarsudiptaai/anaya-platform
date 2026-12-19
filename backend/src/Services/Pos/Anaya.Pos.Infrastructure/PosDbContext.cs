@@ -52,6 +52,11 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
     public DbSet<MasterChange> MasterChanges => Set<MasterChange>();
     public DbSet<DeviceSyncAck> DeviceSyncAcks => Set<DeviceSyncAck>();
     public DbSet<OfflineIngestion> OfflineIngestions => Set<OfflineIngestion>();
+    public DbSet<ShiftSession> ShiftSessions => Set<ShiftSession>();
+    public DbSet<CashMovement> CashMovements => Set<CashMovement>();
+    public DbSet<DayCloseReport> DayCloseReports => Set<DayCloseReport>();
+    public DbSet<InvoiceSeries> InvoiceSeries => Set<InvoiceSeries>();
+    public DbSet<SaleLineVoid> SaleLineVoids => Set<SaleLineVoid>();
     public DbSet<OutboxEvent> OutboxEvents => Set<OutboxEvent>();
     public DbSet<InboxEvent> InboxEvents => Set<InboxEvent>();
 
@@ -72,6 +77,11 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
         ConfigureMasterChange(modelBuilder.Entity<MasterChange>());
         ConfigureDeviceSyncAck(modelBuilder.Entity<DeviceSyncAck>());
         ConfigureOfflineIngestion(modelBuilder.Entity<OfflineIngestion>());
+        ConfigureShiftSession(modelBuilder.Entity<ShiftSession>());
+        ConfigureCashMovement(modelBuilder.Entity<CashMovement>());
+        ConfigureDayCloseReport(modelBuilder.Entity<DayCloseReport>());
+        ConfigureInvoiceSeries(modelBuilder.Entity<InvoiceSeries>());
+        ConfigureSaleLineVoid(modelBuilder.Entity<SaleLineVoid>());
         ConfigureOutbox(modelBuilder.Entity<OutboxEvent>());
         ConfigureInbox(modelBuilder.Entity<InboxEvent>());
     }
@@ -169,6 +179,11 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
         e.Property(x => x.ClosingCash).HasColumnName("closing_cash").HasColumnType("numeric(18,2)");
         e.Property(x => x.ExpectedCash).HasColumnName("expected_cash").HasColumnType("numeric(18,2)");
         e.Property(x => x.Variance).HasColumnName("variance").HasColumnType("numeric(18,2)");
+        e.Property(x => x.DenominationCount).HasColumnName("denomination_count").HasColumnType("jsonb");
+        e.Property(x => x.VarianceReason).HasColumnName("variance_reason");
+        e.Property(x => x.VarianceApprovedBy).HasColumnName("variance_approved_by");
+        e.Property(x => x.ZNumber).HasColumnName("z_number");
+        e.Property(x => x.ZPrintCount).HasColumnName("z_print_count");
         e.HasIndex(x => x.TenantId);
         e.HasIndex(x => x.StoreId);
         e.HasIndex(x => x.TillId);
@@ -177,7 +192,7 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
 
     private void ConfigureSale(EntityTypeBuilder<Sale> e)
     {
-        ConfigureAuditable(e, "sales", tb => tb.HasCheckConstraint("CK_Sales_Status", "status IN ('DRAFT', 'COMPLETED', 'VOIDED', 'RETURNED')"));
+        ConfigureAuditable(e, "sales", tb => tb.HasCheckConstraint("CK_Sales_Status", "status IN ('DRAFT', 'HELD', 'COMPLETED', 'VOIDED', 'RETURNED')"));
         e.Property(x => x.InvoiceNumber).HasColumnName("invoice_number");
         e.Property(x => x.StoreId).HasColumnName("store_id");
         e.Property(x => x.TillId).HasColumnName("till_id");
@@ -195,11 +210,28 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
         e.Property(x => x.DeviceSequence).HasColumnName("device_sequence");
         e.Property(x => x.BusinessDate).HasColumnName("business_date");
         e.Property(x => x.IdempotencyKey).HasColumnName("idempotency_key");
+        e.Property(x => x.CashierId).HasColumnName("cashier_id");
+        e.Property(x => x.ShiftId).HasColumnName("shift_id");
+        e.Property(x => x.IsTraining).HasColumnName("is_training");
+        e.Property(x => x.HoldReason).HasColumnName("hold_reason");
+        e.Property(x => x.RecallCode).HasColumnName("recall_code");
+        e.Property(x => x.HeldAt).HasColumnName("held_at");
+        e.Property(x => x.HeldBy).HasColumnName("held_by");
+        e.Property(x => x.HoldExpiresAt).HasColumnName("hold_expires_at");
+        e.Property(x => x.InvoiceSeries).HasColumnName("invoice_series");
+        e.Property(x => x.InvoiceSerial).HasColumnName("invoice_serial");
+        e.Property(x => x.ReceiptPrintCount).HasColumnName("receipt_print_count");
         e.HasOne<DaySession>()
             .WithMany()
             .HasForeignKey(x => x.DaySessionId)
             .OnDelete(DeleteBehavior.Restrict);
-        e.HasIndex(x => x.InvoiceNumber).IsUnique();
+        // Invoice uniqueness scoped tenant+store (S-E2.7): two stores may
+        // bill the same serial in their own series.
+        e.HasIndex(x => new { x.TenantId, x.StoreId, x.InvoiceNumber }).IsUnique()
+            .HasDatabaseName("uq_sales_tenant_store_invoice");
+        e.HasIndex(x => new { x.TenantId, x.StoreId, x.InvoiceSeries, x.InvoiceSerial })
+            .IsUnique().HasFilter("invoice_serial IS NOT NULL")
+            .HasDatabaseName("uq_sales_invoice_serial");
         e.HasIndex(x => x.IdempotencyKey).IsUnique();
         e.HasIndex(x => x.TenantId);
         e.HasIndex(x => x.StoreId);
@@ -222,6 +254,24 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
         e.Property(x => x.TaxAmount).HasColumnName("tax_amount").HasColumnType("numeric(18,2)");
         e.Property(x => x.LineTotal).HasColumnName("line_total").HasColumnType("numeric(18,2)");
         e.Property(x => x.BatchId).HasColumnName("batch_id");
+        e.Property(x => x.HsnCode).HasColumnName("hsn_code");
+        e.Property(x => x.TaxableValue).HasColumnName("taxable_value").HasColumnType("numeric(18,2)");
+        e.Property(x => x.CgstAmount).HasColumnName("cgst_amount").HasColumnType("numeric(18,2)");
+        e.Property(x => x.SgstAmount).HasColumnName("sgst_amount").HasColumnType("numeric(18,2)");
+        e.Property(x => x.IgstAmount).HasColumnName("igst_amount").HasColumnType("numeric(18,2)");
+        e.Property(x => x.CessAmount).HasColumnName("cess_amount").HasColumnType("numeric(18,2)");
+        e.Property(x => x.CessRate).HasColumnName("cess_rate").HasColumnType("numeric(5,2)");
+        e.Property(x => x.TaxInclusive).HasColumnName("tax_inclusive");
+        e.Property(x => x.PriceSource).HasColumnName("price_source");
+        e.Property(x => x.PriceListId).HasColumnName("price_list_id");
+        e.Property(x => x.PackVersion).HasColumnName("pack_version");
+        e.Property(x => x.ClientUnitPrice).HasColumnName("client_unit_price").HasColumnType("numeric(18,2)");
+        e.Property(x => x.DiscountReasonCode).HasColumnName("discount_reason_code");
+        e.Property(x => x.PromotionCode).HasColumnName("promotion_code");
+        e.Property(x => x.SellUomId).HasColumnName("sell_uom_id");
+        e.Property(x => x.PackMultiplier).HasColumnName("pack_multiplier").HasColumnType("numeric(18,4)");
+        e.Property(x => x.SerialNumber).HasColumnName("serial_number");
+        e.Property(x => x.ExpiryDate).HasColumnName("expiry_date");
         e.HasOne<Sale>()
             .WithMany()
             .HasForeignKey(x => x.SaleId)
@@ -243,12 +293,18 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
         e.Property(x => x.Amount).HasColumnName("amount").HasColumnType("numeric(18,2)");
         e.Property(x => x.Reference).HasColumnName("reference");
         e.Property(x => x.Status).HasColumnName("status");
+        e.Property(x => x.DueDate).HasColumnName("due_date");
+        e.Property(x => x.AuthorisedAt).HasColumnName("authorised_at");
         e.HasOne<Sale>()
             .WithMany()
             .HasForeignKey(x => x.SaleId)
             .OnDelete(DeleteBehavior.Restrict);
         e.HasIndex(x => x.TenantId);
         e.HasIndex(x => x.SaleId);
+        // Electronic tender reference spends once (S-E2.8/S-E2.9).
+        e.HasIndex(x => new { x.TenantId, x.Method, x.Reference }).IsUnique()
+            .HasFilter("reference IS NOT NULL AND method <> 'CASH' AND status <> 'FAILED'")
+            .HasDatabaseName("uq_sale_payments_tender_reference");
     }
 
     private void ConfigureVoid(EntityTypeBuilder<Domain.Void> e)
@@ -482,6 +538,101 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
         e.HasIndex(x => new { x.DeviceId, x.Status });
         e.HasIndex(x => x.ServerSaleId);
         e.HasOne<EnrolledDevice>().WithMany().HasForeignKey(x => x.DeviceId)
+            .OnDelete(DeleteBehavior.Restrict);
+    }
+
+    // ---- Slice 6: shift / drawer / Z / invoice series / line voids ----
+    private void ConfigureShiftSession(EntityTypeBuilder<ShiftSession> e)
+    {
+        ConfigureAuditable(e, "shift_sessions", tb => tb.HasCheckConstraint(
+            "CK_ShiftSessions_Status", "status IN ('OPEN', 'CLOSED')"));
+        e.Property(x => x.DaySessionId).HasColumnName("day_session_id");
+        e.Property(x => x.StoreId).HasColumnName("store_id");
+        e.Property(x => x.TillId).HasColumnName("till_id");
+        e.Property(x => x.CashierId).HasColumnName("cashier_id");
+        e.Property(x => x.Status).HasColumnName("status");
+        e.Property(x => x.OpenedAt).HasColumnName("opened_at");
+        e.Property(x => x.OpeningFloat).HasColumnName("opening_float").HasColumnType("numeric(18,2)");
+        e.Property(x => x.ClosedAt).HasColumnName("closed_at");
+        e.Property(x => x.ClosedBy).HasColumnName("closed_by");
+        e.Property(x => x.HandoverCount).HasColumnName("handover_count").HasColumnType("numeric(18,2)");
+        e.Property(x => x.HandoverNote).HasColumnName("handover_note");
+        e.HasIndex(x => new { x.TenantId, x.TillId }).IsUnique()
+            .HasFilter("status = 'OPEN'")
+            .HasDatabaseName("uq_shift_sessions_one_open_per_till");
+        e.HasIndex(x => new { x.DaySessionId, x.CashierId });
+        e.HasOne<DaySession>().WithMany().HasForeignKey(x => x.DaySessionId)
+            .OnDelete(DeleteBehavior.Restrict);
+    }
+
+    private void ConfigureCashMovement(EntityTypeBuilder<CashMovement> e)
+    {
+        ConfigureAuditable(e, "cash_movements", tb => tb.HasCheckConstraint(
+            "CK_CashMovements_Type",
+            "movement_type IN ('PAID_IN','PAID_OUT','PETTY','SUPPLIER_PAYMENT','DROP','PICKUP','SAFE_DROP','REFUND_CASH','VOID_CASH_BACK','EXCHANGE_DIFFERENCE')"));
+        e.Property(x => x.DaySessionId).HasColumnName("day_session_id");
+        e.Property(x => x.StoreId).HasColumnName("store_id");
+        e.Property(x => x.TillId).HasColumnName("till_id");
+        e.Property(x => x.ShiftId).HasColumnName("shift_id");
+        e.Property(x => x.MovementType).HasColumnName("movement_type");
+        e.Property(x => x.Amount).HasColumnName("amount").HasColumnType("numeric(18,2)");
+        e.Property(x => x.SignedAmount).HasColumnName("signed_amount").HasColumnType("numeric(18,2)");
+        e.Property(x => x.Reason).HasColumnName("reason");
+        e.Property(x => x.Reference).HasColumnName("reference");
+        e.Property(x => x.RecordedBy).HasColumnName("recorded_by");
+        e.Property(x => x.ApprovedBy).HasColumnName("approved_by");
+        e.Property(x => x.DenominationCount).HasColumnName("denomination_count").HasColumnType("jsonb");
+        e.HasIndex(x => new { x.DaySessionId, x.MovementType });
+        e.HasOne<DaySession>().WithMany().HasForeignKey(x => x.DaySessionId)
+            .OnDelete(DeleteBehavior.Restrict);
+    }
+
+    private void ConfigureDayCloseReport(EntityTypeBuilder<DayCloseReport> e)
+    {
+        ConfigureAuditable(e, "day_close_reports");
+        e.Property(x => x.DaySessionId).HasColumnName("day_session_id");
+        e.Property(x => x.StoreId).HasColumnName("store_id");
+        e.Property(x => x.TillId).HasColumnName("till_id");
+        e.Property(x => x.BusinessDate).HasColumnName("business_date");
+        e.Property(x => x.ZNumber).HasColumnName("z_number");
+        e.Property(x => x.Snapshot).HasColumnName("snapshot").HasColumnType("jsonb");
+        e.Property(x => x.ExpectedCash).HasColumnName("expected_cash").HasColumnType("numeric(18,2)");
+        e.Property(x => x.ClosingCash).HasColumnName("closing_cash").HasColumnType("numeric(18,2)");
+        e.Property(x => x.Variance).HasColumnName("variance").HasColumnType("numeric(18,2)");
+        e.Property(x => x.ClosedBy).HasColumnName("closed_by");
+        e.Property(x => x.PrintCount).HasColumnName("print_count");
+        e.HasIndex(x => x.DaySessionId).IsUnique();
+        e.HasIndex(x => new { x.TenantId, x.TillId, x.ZNumber }).IsUnique()
+            .HasDatabaseName("uq_day_close_reports_z");
+        e.HasOne<DaySession>().WithMany().HasForeignKey(x => x.DaySessionId)
+            .OnDelete(DeleteBehavior.Restrict);
+    }
+
+    private void ConfigureInvoiceSeries(EntityTypeBuilder<InvoiceSeries> e)
+    {
+        ConfigureAuditable(e, "invoice_series");
+        e.Property(x => x.StoreId).HasColumnName("store_id");
+        e.Property(x => x.FinancialYear).HasColumnName("financial_year");
+        e.Property(x => x.SeriesCode).HasColumnName("series_code");
+        e.Property(x => x.NextSerial).HasColumnName("next_serial");
+        e.HasIndex(x => new { x.TenantId, x.StoreId, x.FinancialYear, x.SeriesCode })
+            .IsUnique().HasDatabaseName("uq_invoice_series_store_fy");
+    }
+
+    private void ConfigureSaleLineVoid(EntityTypeBuilder<SaleLineVoid> e)
+    {
+        ConfigureAuditable(e, "sale_line_voids");
+        e.Property(x => x.SaleId).HasColumnName("sale_id");
+        e.Property(x => x.SaleLineId).HasColumnName("sale_line_id");
+        e.Property(x => x.SkuId).HasColumnName("sku_id");
+        e.Property(x => x.Qty).HasColumnName("qty").HasColumnType("numeric(18,4)");
+        e.Property(x => x.UnitPrice).HasColumnName("unit_price").HasColumnType("numeric(18,2)");
+        e.Property(x => x.LineTotal).HasColumnName("line_total").HasColumnType("numeric(18,2)");
+        e.Property(x => x.Reason).HasColumnName("reason");
+        e.Property(x => x.VoidedBy).HasColumnName("voided_by");
+        e.Property(x => x.ApprovedBy).HasColumnName("approved_by");
+        e.HasIndex(x => x.SaleId);
+        e.HasOne<Sale>().WithMany().HasForeignKey(x => x.SaleId)
             .OnDelete(DeleteBehavior.Restrict);
     }
 

@@ -43,6 +43,12 @@ import {
   addLine,
   addPayment,
   capturePaymentAction,
+  cashMovementAction,
+  closeShiftAction,
+  holdSaleAction,
+  listHeldSalesAction,
+  openShiftAction,
+  recallSaleAction,
   completeSaleAction,
   listBatchesAction,
   removeLine,
@@ -145,6 +151,14 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
   const [overrideReason, setOverrideReason] = useState('');
   const [demoAck, setDemoAck] = useState(false);
   const [queueing, setQueueing] = useState(false);
+  // Slice 6 lifecycle: shift, hold/recall, drawer movements.
+  const [shiftId, setShiftId] = useState<string | null>(null);
+  const [heldSales, setHeldSales] = useState<Sale[]>([]);
+  const [holdCode, setHoldCode] = useState('');
+  const [movementType, setMovementType] = useState('PAID_OUT');
+  const [movementAmount, setMovementAmount] = useState('');
+  const [movementReason, setMovementReason] = useState('');
+  const [lifecycleNote, setLifecycleNote] = useState<string | null>(null);
 
   const paid = paidTotal(payments);
   const grandTotal = sale?.grandTotal ?? 0;
@@ -308,6 +322,8 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
           discount: l.discount,
           taxRate: l.taxRate,
           batchId: l.batchId ?? null,
+          taxInclusive: true,
+          hsnCode: names[l.skuId] ? null : null,
         })),
         payments: payments.map((p) => ({
           method: p.method,
@@ -405,6 +421,71 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
     }
   }
 
+  function refreshHeld(): void {
+    if (mode !== 'live') return;
+    void listHeldSalesAction(mode, session.storeId).then((r) => {
+      if (r.ok) setHeldSales(r.items);
+    });
+  }
+
+  function handleHold(): void {
+    if (!sale || lines.length === 0) return;
+    const code = holdCode.trim() || `HOLD-${sale.id.slice(0, 6).toUpperCase()}`;
+    run(
+      () => holdSaleAction(mode, sale.id, 'Held at till', code),
+      () => {
+        setLifecycleNote(`Sale held — recall code ${code}.`);
+        setSale(null); setLines([]); setPayments([]);
+        refreshHeld();
+      },
+    );
+  }
+
+  function handleRecall(held: Sale): void {
+    run(
+      () => recallSaleAction(mode, held.id, held.recallCode ?? '', session.id),
+      (r) => { if (r.state) applyState(r.state); refreshHeld(); },
+    );
+  }
+
+  function handleShiftToggle(): void {
+    if (shiftId) {
+      run(() => closeShiftAction(mode, shiftId, null), () => {
+        setShiftId(null);
+        setLifecycleNote('Shift signed off (blind handover).');
+      });
+    } else {
+      run(() => openShiftAction(mode, session.id, 0), (r) => {
+        if (r.shiftId) setShiftId(r.shiftId);
+        setLifecycleNote('Shift signed on — sales are attributed to you.');
+      });
+    }
+  }
+
+  function handleCashMovement(): void {
+    const amount = Number(movementAmount);
+    if (!Number.isFinite(amount) || amount <= 0 || !movementReason.trim()) {
+      setError('Drawer movement needs an amount and a reason.');
+      return;
+    }
+    run(
+      () => cashMovementAction(mode, session.id, movementType, amount, movementReason.trim()),
+      () => {
+        setLifecycleNote(`${movementType} ${formatInr(amount)} recorded in the drawer ledger.`);
+        setMovementAmount(''); setMovementReason('');
+      },
+    );
+  }
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'F2') { e.preventDefault(); handleHold(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sale, lines, holdCode]);
+
   function handleNewSale(): void {
     setReceipt(null);
     run(() => startSale(mode, session), (r) => {
@@ -421,7 +502,13 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
       // Last price from the cache — the cashier confirms it against the
       // shelf; the price cell stays editable until the sale is queued.
       const unitPrice = hit.price ?? 0;
-      const taxRate = hit.taxRate ?? 0;
+      if (hit.taxRate === null || hit.taxRate === undefined) {
+        setError(
+          `“${hit.name}” has no GST rate in the master pack (HSN unknown) — it cannot be sold at silent 0%. Sync masters or ask the manager.`,
+        );
+        return;
+      }
+      const taxRate = hit.taxRate;
       const line: SaleLine = {
         id: `offline-line-${crypto.randomUUID()}`,
         saleId: sale.id,
@@ -740,6 +827,44 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
         <span>Opening cash {formatInr(session.openingCash)}</span>
         <span className="ml-auto text-slate-400">You: {shortId(currentUser)}</span>
       </div>
+
+      {mode === 'live' && !offline ? (
+        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-[#1e293b] bg-[#111a2e] px-4 py-3 text-sm text-slate-300">
+          <button type="button" className={btnSecondary} onClick={handleShiftToggle} disabled={isPending}>
+            {shiftId ? 'Sign off shift' : 'Sign on shift'}
+          </button>
+          <button type="button" className={btnSecondary} onClick={refreshHeld} disabled={isPending}>
+            Held sales ({heldSales.length})
+          </button>
+          {heldSales.map((held) => (
+            <button key={held.id} type="button" className={btnSecondary}
+              onClick={() => handleRecall(held)} disabled={isPending}>
+              Recall {held.recallCode ?? held.invoiceNumber} · {formatInr(held.grandTotal)}
+            </button>
+          ))}
+          <select aria-label="Drawer movement type" value={movementType}
+            onChange={(e) => setMovementType(e.target.value)}
+            className="rounded-lg border border-[#1e293b] bg-[#0b1220] px-2 py-1.5 text-sm">
+            <option value="PAID_IN">Paid in</option>
+            <option value="PAID_OUT">Paid out</option>
+            <option value="PETTY">Petty</option>
+            <option value="SUPPLIER_PAYMENT">Supplier payment</option>
+            <option value="DROP">Drop to safe</option>
+            <option value="PICKUP">Pickup</option>
+            <option value="REFUND_CASH">Cash refund</option>
+          </select>
+          <input aria-label="Drawer movement amount" type="number" min={0}
+            value={movementAmount} onChange={(e) => setMovementAmount(e.target.value)}
+            placeholder="Amount" className="w-28 rounded-lg border border-[#1e293b] bg-[#0b1220] px-2 py-1.5 text-sm" />
+          <input aria-label="Drawer movement reason" type="text"
+            value={movementReason} onChange={(e) => setMovementReason(e.target.value)}
+            placeholder="Reason (required)" className="w-44 rounded-lg border border-[#1e293b] bg-[#0b1220] px-2 py-1.5 text-sm" />
+          <button type="button" className={btnSecondary} onClick={handleCashMovement} disabled={isPending}>
+            Record drawer movement
+          </button>
+          {lifecycleNote ? <span role="status" className="text-teal-300">{lifecycleNote}</span> : null}
+        </div>
+      ) : null}
 
       {error ? (
         <p role="alert" className="mb-4 rounded-lg border border-red-900 bg-red-950/60 px-4 py-3 text-sm text-red-200">
@@ -1310,8 +1435,21 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
                 </p>
               ) : null}
               <p className="mt-2 text-sm text-slate-400">
-                Overpayment is allowed — the extra comes back as change.
+                Split tender: add each method separately. Change is given
+                in cash only; UPI/card must be captured before completing.
               </p>
+              {!offline && lines.length > 0 ? (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <input aria-label="Recall code" type="text" value={holdCode}
+                    onChange={(e) => setHoldCode(e.target.value)}
+                    placeholder="Recall code (optional)"
+                    className="rounded-lg border border-[#1e293b] bg-[#0b1220] px-2 py-1.5 text-sm" />
+                  <button type="button" className={btnSecondary}
+                    onClick={handleHold} disabled={isPending}>
+                    Hold sale (F2)
+                  </button>
+                </div>
+              ) : null}
             </Dashlet>
           </div>
         </div>

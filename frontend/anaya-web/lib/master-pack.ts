@@ -44,8 +44,9 @@ export type PackProduct = {
   /** Pack selling price; null when no price in the pack (never invented). */
   price: number | null;
   mrp: number | null;
-  /** GST rate from the pack HSN master; 0 when unknown, never invented. */
-  taxRate: number;
+  /** GST rate from the pack HSN master; null when unknown — fail
+   *  closed, never silent 0% (Slice 6 S-E2.4). */
+  taxRate: number | null;
   sellable: boolean;
   blockReason: string | null;
 };
@@ -192,7 +193,7 @@ export function packProducts(
       hsnCode,
       price: price?.price ?? null,
       mrp: price?.mrp ?? null,
-      taxRate: hsnCode ? (hsnRates.get(hsnCode) ?? 0) : 0,
+      taxRate: hsnCode ? (hsnRates.get(hsnCode) ?? null) : null,
       sellable,
       blockReason,
     });

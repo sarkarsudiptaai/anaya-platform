@@ -179,7 +179,7 @@ build. Live proof owed on your machine (POS_EXIT_CHECK §9,
 CATALOG_EXIT_CHECK Slice 4). Next: Slice 5 offline-first POS + handheld
 after check-in approval.
 
-## Slice 5 — offline-first PWA + ingestion (built 2026-12-19, not checked in)
+## Slice 5 — offline-first PWA + ingestion (built 2026-12-19, checked in `650fd374`)
 
 Slice 4 checked in as commit `3d2521c9` (verified complete). Slice 5
 built in the template + frontend, not pushed: PWA shell (manifest,
@@ -205,5 +205,33 @@ app-encrypted (recorded decision). Verified here: solution Release
 5/5, Slice3 9/9 still green); frontend tsc + vitest 155/155 + lint +
 `next build` green. Pre-existing harness failures named in
 BUILD_NOTES, untouched. Live proof owed on your machine
-(POS_EXIT_CHECK §10). Next: Slice 6 POS money authority after check-in
-approval.
+(POS_EXIT_CHECK §10). Slice 5 checked in as commit `650fd374`
+(verified complete).
+
+## Slice 6 — POS money authority + lifecycle/cash (built 2026-12-19, not checked in)
+
+Slice 5 checked in as `650fd374`. Slice 6 built in the template +
+frontend, not pushed: server price authority (store price list from
+master pack, client price recorded not billed, manager override
+audited), server tax authority (HSN GST fail-closed everywhere —
+backend, FE tax lookup, pack, offline add; tax-inclusive back-calc,
+CGST/SGST/IGST/cess split per line), discount cap + reason + bill
+proration, pack-rule promotions, server invoice series per store+FY
+with gap report/offline blocks, tender rules (cash-only change,
+unique electronic reference, capture-before-complete, CREDIT customer
++ due date), line-void evidence + whole-void tender reversal +
+post-close void block, cashier shift + blind handover, hold/recall,
+drawer ledger in expected cash, blind denomination close with
+variance governance, X/Z (sequential immutable snapshot, duplicate
+reprint), receipt document + reprint control, no-sale/drawer-kick,
+training mode excluded from money/stock, pack-multiplier base-qty
+stock leg. Offline charged-price-stands intact. Permissions catalog
+60 — re-seed + re-login. DDL Slice 6 block in `08_pos.sql`, both
+copies diff-identical. Partial, stated plainly: promotion engine
+(S-E9.7), voucher/credit ledgers (Customer/Finance), thermal receipt
+rendering/peripherals, PIN quick-switch. Verified here: solution
+Release 0/0; harness Slice6 9/9 (Slice3/4/5 still green; full POS
+222 pass / 14 pre-existing fail named in BUILD_NOTES); frontend tsc +
+vitest 156/156 + lint + `next build` green. Live proof owed on your
+machine (POS_EXIT_CHECK §11). Next: Slice 7 handheld scanning after
+check-in approval.

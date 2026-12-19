@@ -42,6 +42,13 @@ public sealed class DaySession : IAuditable
     public decimal? ClosingCash { get; private set; }
     public decimal? ExpectedCash { get; private set; }
     public decimal? Variance { get; private set; }
+    // Slice 6 blind close (S-E5.6/S-E5.7): denomination count as declared,
+    // variance governance, sequential Z identity.
+    public string? DenominationCount { get; private set; }
+    public string? VarianceReason { get; private set; }
+    public Guid? VarianceApprovedBy { get; private set; }
+    public long? ZNumber { get; private set; }
+    public int ZPrintCount { get; private set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }
@@ -119,10 +126,8 @@ public sealed class DaySession : IAuditable
             return Result.Failure(Errors.Validation("ClosingCash cannot be negative."));
         }
 
-        if (expectedCash < 0)
-        {
-            return Result.Failure(Errors.Validation("ExpectedCash cannot be negative."));
-        }
+        // ExpectedCash may go negative only through recorded payouts
+        // exceeding takings — that is exactly what blind close must show.
 
         ClosedBy = closedBy;
         CloseOverrideReason = string.IsNullOrWhiteSpace(overrideReason) ? null : overrideReason.Trim();
@@ -134,4 +139,17 @@ public sealed class DaySession : IAuditable
         Status = Closed;
         return Result.Success();
     }
+
+    public void StampBlindClose(string? denominationCount, string? varianceReason,
+        Guid? varianceApprovedBy, long? zNumber)
+    {
+        DenominationCount = string.IsNullOrWhiteSpace(denominationCount)
+            ? null : denominationCount;
+        VarianceReason = string.IsNullOrWhiteSpace(varianceReason)
+            ? null : varianceReason.Trim();
+        VarianceApprovedBy = varianceApprovedBy;
+        ZNumber = zNumber;
+    }
+
+    public int RecordZPrint() => ++ZPrintCount;
 }

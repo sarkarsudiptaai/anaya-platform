@@ -38,10 +38,16 @@ public sealed class CompleteSaleCommandHandler
     private readonly IOutboxWriter _outbox;
     private readonly ITenantProvider _tenant;
     private readonly IDaySessionRepository? _sessions;
+    private readonly IInvoiceSeriesRepository? _series;
+    private readonly MoneyAuthorityOptions _options;
+    private readonly IPosAuditLogRepository? _audit;
 
     public CompleteSaleCommandHandler(ISaleRepository sales, ISaleLineRepository lines,
         ISalePaymentRepository payments, IUnitOfWork uow, IOutboxWriter outbox,
-        ITenantProvider tenant, IDaySessionRepository? sessions = null)
+        ITenantProvider tenant, IDaySessionRepository? sessions = null,
+        IInvoiceSeriesRepository? series = null,
+        MoneyAuthorityOptions? options = null,
+        IPosAuditLogRepository? audit = null)
     {
         _sales = sales;
         _lines = lines;
@@ -50,6 +56,9 @@ public sealed class CompleteSaleCommandHandler
         _outbox = outbox;
         _tenant = tenant;
         _sessions = sessions;
+        _series = series;
+        _options = options ?? new MoneyAuthorityOptions();
+        _audit = audit;
     }
 
     public async Task<Result<SaleResponse>> Handle(CompleteSaleCommand cmd, CancellationToken ct)
@@ -105,20 +114,100 @@ public sealed class CompleteSaleCommandHandler
                 $"Payments of {covered} do not cover the sale total of {sale.GrandTotal}."));
         }
 
+        // Capture-before-complete (S-E2.8): an AUTHORISED electronic
+        // tender is not money yet — a failed capture must never leave a
+        // completed unpaid sale. Cash captures at completion.
+        var payments = await ListPaymentsAsync(cmd.SaleId, ct);
+        var uncaptured = payments.Where(p => p.NeedsCaptureBeforeComplete).ToList();
+        if (uncaptured.Count > 0)
+        {
+            return Result<SaleResponse>.Failure(Errors.Validation(
+                $"{uncaptured[0].Method} payment {uncaptured[0].Reference} is " +
+                "still AUTHORISED — capture it (or remove the tender) " +
+                "before completing the sale."));
+        }
+        foreach (var cash in payments.Where(p =>
+                     p.Method == Domain.SalePayment.Cash
+                     && p.Status == Domain.SalePayment.Authorised))
+        {
+            cash.ChangeStatus(Domain.SalePayment.Captured);
+        }
+        var drawerKick = payments.Any(p => p.Method == Domain.SalePayment.Cash
+            && Domain.SalePayment.CountsTowardTotal(p.Status));
+
+        // Server invoice series (S-E2.7): allocated now, at completion,
+        // per store + financial year. Explicit numbers (offline/legacy)
+        // stand. Training sales burn no fiscal serial.
+        if (_series is not null && !sale.IsTraining
+            && sale.InvoiceNumber.StartsWith("DRAFT-", StringComparison.Ordinal))
+        {
+            var businessDate = DateOnly.FromDateTime(DateTime.UtcNow);
+            if (_sessions is not null && sale.DaySessionId.HasValue)
+            {
+                var session = await _sessions.GetByIdAsync(
+                    sale.DaySessionId.Value, ct);
+                if (session is not null) businessDate = session.BusinessDate;
+            }
+            var fy = Domain.InvoiceSeries.FinancialYearFor(businessDate);
+            var series = (await _series.ListAsync(
+                x => x.StoreId == sale.StoreId && x.FinancialYear == fy
+                    && x.SeriesCode == _options.SeriesCode,
+                new PaginationParams(1, 1), ct)).Items.FirstOrDefault();
+            if (series is null)
+            {
+                series = Domain.InvoiceSeries.Create(sale.StoreId, fy,
+                    _options.SeriesCode);
+                _series.Add(series);
+            }
+            var serial = series.Allocate();
+            sale.AssignInvoice(_options.SeriesCode, serial,
+                series.Format(serial));
+        }
+
         var completed = sale.Complete();
         if (completed.IsFailure)
         {
             return Result<SaleResponse>.Failure(completed.Error!);
         }
 
-        await _outbox.AddAsync("Sale", sale.Id, nameof(PosSaleCompleted),
-            new PosSaleCompleted(_tenant.TenantId, sale.Id, sale.InvoiceNumber,
-                sale.StoreId, sale.TillId, sale.DaySessionId!.Value, sale.GrandTotal,
-                lines.Select(l => new PosSaleLineItem(l.SkuId, l.Qty, l.BatchId)).ToList(),
-                DateTimeOffset.UtcNow), ct);
+        if (sale.IsTraining)
+        {
+            // Training (S-E5.11): no stock leg, no fiscal serial, excluded
+            // from expected cash / X / Z — audited only.
+            _audit?.Add(Domain.PosAuditLog.Create(sale.StoreId, sale.TillId,
+                actorResult.Value!.UserId, null,
+                Domain.PosAuditLog.TrainingSaleCompleted, "Sale", sale.Id,
+                null, $"total={sale.GrandTotal}").Value!);
+        }
+        else
+        {
+            await _outbox.AddAsync("Sale", sale.Id, nameof(PosSaleCompleted),
+                new PosSaleCompleted(_tenant.TenantId, sale.Id, sale.InvoiceNumber,
+                    sale.StoreId, sale.TillId, sale.DaySessionId!.Value, sale.GrandTotal,
+                    // BaseQty: a case barcode deducts eaches (S-E2.14).
+                    lines.Select(l => new PosSaleLineItem(l.SkuId, l.BaseQty, l.BatchId)).ToList(),
+                    DateTimeOffset.UtcNow), ct);
+        }
 
         await _uow.SaveChangesAsync(ct);
-        return Result<SaleResponse>.Success(SaleResponse.From(sale));
+        return Result<SaleResponse>.Success(
+            SaleResponse.From(sale, drawerKick));
+    }
+
+    private async Task<List<Domain.SalePayment>> ListPaymentsAsync(Guid saleId,
+        CancellationToken ct)
+    {
+        var all = new List<Domain.SalePayment>();
+        var page = 1;
+        while (true)
+        {
+            var batch = await _payments.ListAsync(p => p.SaleId == saleId,
+                new PaginationParams(page, 100), ct);
+            all.AddRange(batch.Items);
+            if (batch.Items.Count < 100) break;
+            page++;
+        }
+        return all;
     }
 
     private async Task<List<Domain.SaleLine>> ListLinesAsync(Guid saleId,

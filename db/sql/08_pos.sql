@@ -471,3 +471,191 @@ CREATE INDEX idx_sync_conflicts_device_status
 
 ALTER TABLE enrolled_devices ADD COLUMN last_ingested_sequence bigint NOT NULL DEFAULT 0;
 ALTER TABLE enrolled_devices ADD COLUMN last_ingested_at timestamptz;
+
+-- ============================================================================
+-- Slice 6 — POS money authority + lifecycle/cash (2026-12-19)
+-- Run once on an existing POS database. Fresh installs run the whole file.
+-- ============================================================================
+
+-- Sale lifecycle: HELD status, cashier/shift/training, hold/recall,
+-- server invoice series, receipt print count (S-E5.3/4/9/11, S-E2.7).
+ALTER TABLE sales DROP CONSTRAINT IF EXISTS sales_status_check;
+ALTER TABLE sales ADD CONSTRAINT sales_status_check
+    CHECK (status IN ('DRAFT', 'HELD', 'COMPLETED', 'VOIDED', 'RETURNED'));
+ALTER TABLE sales ADD COLUMN cashier_id uuid;
+ALTER TABLE sales ADD COLUMN shift_id uuid;
+ALTER TABLE sales ADD COLUMN is_training boolean NOT NULL DEFAULT false;
+ALTER TABLE sales ADD COLUMN hold_reason text;
+ALTER TABLE sales ADD COLUMN recall_code text;
+ALTER TABLE sales ADD COLUMN held_at timestamptz;
+ALTER TABLE sales ADD COLUMN held_by uuid;
+ALTER TABLE sales ADD COLUMN hold_expires_at timestamptz;
+ALTER TABLE sales ADD COLUMN invoice_series text;
+ALTER TABLE sales ADD COLUMN invoice_serial bigint;
+ALTER TABLE sales ADD COLUMN receipt_print_count integer NOT NULL DEFAULT 0;
+-- Invoice uniqueness scoped tenant+store+series (S-E2.7): two stores may
+-- bill the same serial in their own series.
+ALTER TABLE sales DROP CONSTRAINT IF EXISTS sales_invoice_number_key;
+CREATE UNIQUE INDEX uq_sales_tenant_store_invoice
+    ON sales (tenant_id, store_id, invoice_number);
+CREATE UNIQUE INDEX uq_sales_invoice_serial
+    ON sales (tenant_id, store_id, invoice_series, invoice_serial)
+    WHERE invoice_serial IS NOT NULL;
+CREATE INDEX idx_sales_held ON sales (store_id, status) WHERE status = 'HELD';
+CREATE INDEX idx_sales_shift ON sales (shift_id);
+
+-- Line money-authority snapshot (S-E2.3 price, S-E2.4 tax split,
+-- S-E2.5 discount reason, S-E2.6 promotion, S-E2.14 UoM/serial/expiry).
+ALTER TABLE sale_lines ADD COLUMN hsn_code text;
+ALTER TABLE sale_lines ADD COLUMN taxable_value numeric(18,2) NOT NULL DEFAULT 0;
+ALTER TABLE sale_lines ADD COLUMN cgst_amount numeric(18,2) NOT NULL DEFAULT 0;
+ALTER TABLE sale_lines ADD COLUMN sgst_amount numeric(18,2) NOT NULL DEFAULT 0;
+ALTER TABLE sale_lines ADD COLUMN igst_amount numeric(18,2) NOT NULL DEFAULT 0;
+ALTER TABLE sale_lines ADD COLUMN cess_amount numeric(18,2) NOT NULL DEFAULT 0;
+ALTER TABLE sale_lines ADD COLUMN cess_rate numeric(5,2) NOT NULL DEFAULT 0;
+ALTER TABLE sale_lines ADD COLUMN tax_inclusive boolean NOT NULL DEFAULT false;
+ALTER TABLE sale_lines ADD COLUMN price_source text NOT NULL DEFAULT 'CLIENT';
+ALTER TABLE sale_lines ADD COLUMN price_list_id uuid;
+ALTER TABLE sale_lines ADD COLUMN pack_version bigint;
+ALTER TABLE sale_lines ADD COLUMN client_unit_price numeric(18,2);
+ALTER TABLE sale_lines ADD COLUMN discount_reason_code text;
+ALTER TABLE sale_lines ADD COLUMN promotion_code text;
+ALTER TABLE sale_lines ADD COLUMN sell_uom_id uuid;
+ALTER TABLE sale_lines ADD COLUMN pack_multiplier numeric(18,4) NOT NULL DEFAULT 1;
+ALTER TABLE sale_lines ADD COLUMN serial_number text;
+ALTER TABLE sale_lines ADD COLUMN expiry_date date;
+
+-- Tender rules (S-E2.8/S-E2.9): credit due date, authorisation time,
+-- electronic reference spends once.
+ALTER TABLE sale_payments ADD COLUMN due_date date;
+ALTER TABLE sale_payments ADD COLUMN authorised_at timestamptz;
+CREATE UNIQUE INDEX uq_sale_payments_tender_reference
+    ON sale_payments (tenant_id, method, reference)
+    WHERE reference IS NOT NULL AND method <> 'CASH' AND status <> 'FAILED';
+
+-- Blind close (S-E5.6/S-E5.7).
+ALTER TABLE day_sessions ADD COLUMN denomination_count jsonb;
+ALTER TABLE day_sessions ADD COLUMN variance_reason text;
+ALTER TABLE day_sessions ADD COLUMN variance_approved_by uuid;
+ALTER TABLE day_sessions ADD COLUMN z_number bigint;
+ALTER TABLE day_sessions ADD COLUMN z_print_count integer NOT NULL DEFAULT 0;
+
+-- Cashier shifts inside the day (S-E5.3).
+CREATE TABLE shift_sessions (
+    id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id       uuid NOT NULL,
+    day_session_id  uuid NOT NULL REFERENCES day_sessions (id),
+    store_id        uuid NOT NULL,
+    till_id         uuid NOT NULL,
+    cashier_id      uuid NOT NULL, -- JWT actor, never body-supplied
+    status          text NOT NULL CHECK (status IN ('OPEN', 'CLOSED')),
+    opened_at       timestamptz NOT NULL DEFAULT now(),
+    opening_float   numeric(18,2) NOT NULL DEFAULT 0,
+    closed_at       timestamptz,
+    closed_by       uuid,
+    handover_count  numeric(18,2), -- blind handover count
+    handover_note   text,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    updated_at      timestamptz NOT NULL DEFAULT now(),
+    created_by      uuid,
+    updated_by      uuid,
+    version         integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE shift_sessions IS 'Cashier shift inside a day session: sign-on/off, float, blind handover.';
+CREATE UNIQUE INDEX uq_shift_sessions_one_open_per_till
+    ON shift_sessions (tenant_id, till_id) WHERE status = 'OPEN';
+CREATE INDEX idx_shift_sessions_day_cashier
+    ON shift_sessions (day_session_id, cashier_id);
+
+-- Drawer ledger (S-E5.5): every legitimate cash movement, signed.
+CREATE TABLE cash_movements (
+    id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id       uuid NOT NULL,
+    day_session_id  uuid NOT NULL REFERENCES day_sessions (id),
+    store_id        uuid NOT NULL,
+    till_id         uuid NOT NULL,
+    shift_id        uuid,
+    movement_type   text NOT NULL CHECK (movement_type IN
+        ('PAID_IN','PAID_OUT','PETTY','SUPPLIER_PAYMENT','DROP','PICKUP',
+         'SAFE_DROP','REFUND_CASH','VOID_CASH_BACK','EXCHANGE_DIFFERENCE')),
+    amount          numeric(18,2) NOT NULL CHECK (amount > 0),
+    signed_amount   numeric(18,2) NOT NULL, -- + into drawer, - out
+    reason          text NOT NULL,
+    reference       text,
+    recorded_by     uuid NOT NULL,
+    approved_by     uuid,
+    denomination_count jsonb,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    updated_at      timestamptz NOT NULL DEFAULT now(),
+    created_by      uuid,
+    updated_by      uuid,
+    version         integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE cash_movements IS 'Drawer cash ledger: paid-in/out, petty, supplier, drop/pickup/safe, cash refunds, void cash-back. Expected cash includes these.';
+CREATE INDEX idx_cash_movements_session_type
+    ON cash_movements (day_session_id, movement_type);
+
+-- Immutable Z snapshot (S-E5.7).
+CREATE TABLE day_close_reports (
+    id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id       uuid NOT NULL,
+    day_session_id  uuid NOT NULL UNIQUE REFERENCES day_sessions (id),
+    store_id        uuid NOT NULL,
+    till_id         uuid NOT NULL,
+    business_date   date NOT NULL,
+    z_number        bigint NOT NULL,
+    snapshot        jsonb NOT NULL, -- tender/tax/cashier/void/discount/refund breakdown, frozen at close
+    expected_cash   numeric(18,2) NOT NULL,
+    closing_cash    numeric(18,2) NOT NULL,
+    variance        numeric(18,2) NOT NULL,
+    closed_by       uuid NOT NULL,
+    print_count     integer NOT NULL DEFAULT 0,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    updated_at      timestamptz NOT NULL DEFAULT now(),
+    created_by      uuid,
+    updated_by      uuid,
+    version         integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE day_close_reports IS 'Sequential Z report frozen at day close; late sync/void cannot drift it.';
+CREATE UNIQUE INDEX uq_day_close_reports_z
+    ON day_close_reports (tenant_id, till_id, z_number);
+
+-- Server invoice series counters (S-E2.7).
+CREATE TABLE invoice_series (
+    id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id       uuid NOT NULL,
+    store_id        uuid NOT NULL,
+    financial_year  text NOT NULL, -- Indian FY Apr-Mar, e.g. 2026-27
+    series_code     text NOT NULL DEFAULT 'INV',
+    next_serial     bigint NOT NULL DEFAULT 1,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    updated_at      timestamptz NOT NULL DEFAULT now(),
+    created_by      uuid,
+    updated_by      uuid,
+    version         integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE invoice_series IS 'Invoice serial counter per store+FY+series; allocated at completion, blocks reservable for offline tills.';
+CREATE UNIQUE INDEX uq_invoice_series_store_fy
+    ON invoice_series (tenant_id, store_id, financial_year, series_code);
+
+-- Retained line-void evidence (S-E2.10).
+CREATE TABLE sale_line_voids (
+    id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id       uuid NOT NULL,
+    sale_id         uuid NOT NULL REFERENCES sales (id),
+    sale_line_id    uuid NOT NULL,
+    sku_id          uuid NOT NULL,
+    qty             numeric(18,4) NOT NULL,
+    unit_price      numeric(18,2) NOT NULL,
+    line_total      numeric(18,2) NOT NULL,
+    reason          text NOT NULL,
+    voided_by       uuid NOT NULL,
+    approved_by     uuid,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    updated_at      timestamptz NOT NULL DEFAULT now(),
+    created_by      uuid,
+    updated_by      uuid,
+    version         integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE sale_line_voids IS 'Removed draft lines retained as evidence (item/qty/value/reason/actor).';
+CREATE INDEX idx_sale_line_voids_sale ON sale_line_voids (sale_id);

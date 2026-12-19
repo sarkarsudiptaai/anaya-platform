@@ -4,9 +4,10 @@
 // server-side, this is only for what the till shows while selling.
 //
 // POS rules (POS_EXIT_CHECK.md §3): totals are DERIVED from lines, never
-// typed. Subtotal = Σ qty×price. Tax per line =
-// round((qty×price − discount) × taxRate/100, 2, half away from zero).
-// GrandTotal = Σ line totals. Discount must never exceed the line value.
+// typed. Slice 6: selling prices are tax-INCLUSIVE (MRP retail) — tax
+// per line is extracted: gross − round(gross×100/(100+rate)), matching
+// the server's back-calculation. GrandTotal = Σ (qty×price − discount).
+// Discount must never exceed the line value.
 export type TillLineInput = {
   qty: number;
   unitPrice: number;
@@ -52,18 +53,17 @@ export function formatInrExact(rupees: number): string {
   return inrWithPaise.format(rupees);
 }
 
-/** Tax on one line, in paise. Math.round rounds half up — for non-negative
- *  amounts that is half away from zero, matching the API's rule. */
+/** Tax extracted from one tax-inclusive line, in paise. */
 export function lineTaxPaise(line: TillLineInput): number {
-  const basePaise = toPaise(line.qty * line.unitPrice - line.discount);
-  return Math.round((basePaise * line.taxRate) / 100);
+  const grossPaise = toPaise(line.qty * line.unitPrice - line.discount);
+  if (line.taxRate === 0) return 0;
+  const taxablePaise = Math.round((grossPaise * 100) / (100 + line.taxRate));
+  return grossPaise - taxablePaise;
 }
 
-/** One line's total, in paise: value − discount + tax. */
+/** One line's total, in paise: the inclusive value − discount. */
 export function lineTotalPaise(line: TillLineInput): number {
-  return (
-    toPaise(line.qty * line.unitPrice - line.discount) + lineTaxPaise(line)
-  );
+  return toPaise(line.qty * line.unitPrice - line.discount);
 }
 
 /** The bill totals for a set of lines, in rupees. */

@@ -23,6 +23,7 @@ public sealed class Sale : IAuditable
     public const string Completed = "COMPLETED";
     public const string Voided = "VOIDED";
     public const string Returned = "RETURNED";
+    public const string Held = "HELD";
 
     public Guid Id { get; private set; }
     public Guid TenantId { get; set; }
@@ -49,6 +50,18 @@ public sealed class Sale : IAuditable
     /// (S-E4.3); null for online sales (their session carries the date).</summary>
     public DateOnly? BusinessDate { get; private set; }
     public string IdempotencyKey { get; private set; } = string.Empty;
+    // Slice 6 lifecycle (S-E5.3/S-E5.4/S-E5.11/S-E2.7).
+    public Guid? CashierId { get; private set; }
+    public Guid? ShiftId { get; private set; }
+    public bool IsTraining { get; private set; }
+    public string? HoldReason { get; private set; }
+    public string? RecallCode { get; private set; }
+    public DateTimeOffset? HeldAt { get; private set; }
+    public Guid? HeldBy { get; private set; }
+    public DateTimeOffset? HoldExpiresAt { get; private set; }
+    public string? InvoiceSeries { get; private set; }
+    public long? InvoiceSerial { get; private set; }
+    public int ReceiptPrintCount { get; private set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }
@@ -115,6 +128,53 @@ public sealed class Sale : IAuditable
     /// Re-derives the sale totals from its lines. Only a DRAFT sale's lines
     /// can change, so only a DRAFT sale can be re-derived.
     /// </summary>
+    public void StampCashier(Guid cashierId, Guid? shiftId, bool isTraining)
+    {
+        CashierId = cashierId; ShiftId = shiftId; IsTraining = isTraining;
+    }
+
+    /// <summary>Hold/suspend (S-E5.4): distinct from DRAFT, excluded from
+    /// X/Z, recallable cross-till with the recall code.</summary>
+    public Result Hold(string reason, string recallCode, Guid heldBy,
+        DateTimeOffset expiresAt)
+    {
+        if (Status != Draft)
+            return Result.Failure(Errors.Validation(
+                $"Only a DRAFT sale can be held (current status: {Status})."));
+        if (string.IsNullOrWhiteSpace(reason) || string.IsNullOrWhiteSpace(recallCode))
+            return Result.Failure(Errors.Validation(
+                "A hold needs a reason and a recall code."));
+        Status = Held; HoldReason = reason.Trim();
+        RecallCode = recallCode.Trim().ToUpperInvariant();
+        HeldBy = heldBy; HeldAt = DateTimeOffset.UtcNow;
+        HoldExpiresAt = expiresAt;
+        return Result.Success();
+    }
+
+    public Result Recall(Guid? targetDaySessionId)
+    {
+        if (Status != Held)
+            return Result.Failure(Errors.Validation(
+                $"Only a HELD sale can be recalled (current status: {Status})."));
+        Status = Draft;
+        if (targetDaySessionId is { } session && session != Guid.Empty)
+            DaySessionId = session;
+        HoldReason = null; RecallCode = null; HeldAt = null; HeldBy = null;
+        HoldExpiresAt = null;
+        return Result.Success();
+    }
+
+    /// <summary>Server-allocated invoice identity at completion (S-E2.7):
+    /// series + serial replace the draft placeholder; an abandoned draft
+    /// burns no number.</summary>
+    public void AssignInvoice(string series, long serial, string invoiceNumber)
+    {
+        InvoiceSeries = series; InvoiceSerial = serial;
+        InvoiceNumber = invoiceNumber;
+    }
+
+    public int RecordReceiptPrint() => ++ReceiptPrintCount;
+
     public Result Recalculate(IReadOnlyList<SaleLine> lines)
     {
         if (Status != Draft)

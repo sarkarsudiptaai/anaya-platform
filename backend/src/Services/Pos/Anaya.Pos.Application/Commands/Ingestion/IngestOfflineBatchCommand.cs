@@ -256,8 +256,11 @@ public sealed class IngestOfflineBatchCommandHandler
         var saleLines = new List<SaleLine>();
         foreach (var line in doc.Lines)
         {
-            var created = SaleLine.Create(Guid.NewGuid(), line.SkuId, line.Qty,
-                line.UnitPrice, line.Discount, line.TaxRate, line.BatchId);
+            var created = SaleLine.CreateAuthoritative(Guid.NewGuid(), line.SkuId,
+                line.Qty, line.UnitPrice, line.Discount, line.TaxRate,
+                line.BatchId, line.HsnCode, line.TaxInclusive,
+                interState: false, cessRate: 0, "OFFLINE_CHARGED", null,
+                doc.PackVersionUsed, line.UnitPrice, null);
             if (created.IsFailure)
             {
                 return await RejectAndSave("VALIDATION", created.Error!.Message);
@@ -372,13 +375,18 @@ public sealed class IngestOfflineBatchCommandHandler
             return await RejectAndSave("VALIDATION", saleResult.Error!.Message);
         }
         var sale = saleResult.Value!;
-        var finalLines = doc.Lines.Select(line => SaleLine.Create(sale.Id,
-            line.SkuId, line.Qty, line.UnitPrice, line.Discount, line.TaxRate,
-            line.BatchId).Value!).ToList();
+        var finalLines = doc.Lines.Select(line => SaleLine.CreateAuthoritative(
+            sale.Id, line.SkuId, line.Qty, line.UnitPrice, line.Discount,
+            line.TaxRate, line.BatchId, line.HsnCode, line.TaxInclusive,
+            interState: false, cessRate: 0, "OFFLINE_CHARGED", null,
+            doc.PackVersionUsed, line.UnitPrice, null).Value!).ToList();
         var finalPayments = doc.Payments.Select(payment => SalePayment.Create(
             sale.Id, payment.Method, payment.Amount, payment.Reference,
             payment.Status).Value!).ToList();
         sale.RecalculateIngested(finalLines);
+        if ((actor?.UserId ?? doc.CashierId) is { } cashier
+            && cashier != Guid.Empty)
+            sale.StampCashier(cashier, null, isTraining: false);
         var completed = sale.Complete();
         if (completed.IsFailure)
         {

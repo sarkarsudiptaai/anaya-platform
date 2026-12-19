@@ -136,3 +136,34 @@ public sealed class OfflineIngestionRepository : EfRepository<OfflineIngestion>,
             i => i.ClaimedDaySessionId == daySessionId
                 && i.Status == OfflineIngestion.Rejected, ct);
 }
+
+/// <summary>Slice 6 lifecycle repositories.</summary>
+public sealed class ShiftSessionRepository : EfRepository<ShiftSession>,
+    IShiftSessionRepository
+{
+    public ShiftSessionRepository(PosDbContext db) : base(db) { }
+}
+
+public sealed class CashMovementRepository : EfRepository<CashMovement>,
+    ICashMovementRepository
+{
+    public CashMovementRepository(PosDbContext db) : base(db) { }
+}
+
+public sealed class DayCloseReportRepository : EfRepository<DayCloseReport>,
+    IDayCloseReportRepository
+{
+    public DayCloseReportRepository(PosDbContext db) : base(db) { }
+}
+
+public sealed class InvoiceSeriesRepository : EfRepository<InvoiceSeries>,
+    IInvoiceSeriesRepository
+{
+    public InvoiceSeriesRepository(PosDbContext db) : base(db) { }
+}
+
+public sealed class SaleLineVoidRepository : EfRepository<SaleLineVoid>,
+    ISaleLineVoidRepository
+{
+    public SaleLineVoidRepository(PosDbContext db) : base(db) { }
+}

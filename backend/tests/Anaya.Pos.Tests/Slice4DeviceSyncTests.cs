@@ -277,8 +277,22 @@ public sealed class Slice4DeviceSyncTests
         var sale = Sale.Create("INV-2", StoreId, TillId, session.Id, null, false, "key-2")
             .Value!;
         world.Sales.Seed(sale);
+        // Slice 6 money authority: listed SKU also needs pack price + HSN.
+        world.Assignments.Seed(StorePriceListAssignment.Create(StoreId,
+            PriceListId, null).Value!);
+        world.Pack.Items.Add(MasterPackItem.Create("ALL", MasterPackItem.Sku,
+            skuId, skuId,
+            $$"""{"skuId":"{{skuId}}","hsnCode":"1006","isActive":true}""",
+            true, false));
+        world.Pack.Items.Add(MasterPackItem.Create("ALL", MasterPackItem.Hsn,
+            Guid.NewGuid(), null, """{"hsnCode":"1006","gstRate":5}""",
+            true, false));
+        world.Pack.Items.Add(MasterPackItem.Create(
+            MasterPackItem.PriceListScope(PriceListId), MasterPackItem.Price,
+            skuId, skuId,
+            $$"""{"skuId":"{{skuId}}","sellingPrice":100}""", true, false));
         var addLine = new AddSaleLineCommandHandler(world.Sales, world.Lines, world.Uow,
-            world.Assortment, world.Pack);
+            world.Assortment, world.Pack, world.Assignments);
 
         var unlisted = await addLine.Handle(new AddSaleLineCommand(sale.Id,
             new AddSaleLineRequest(Guid.NewGuid(), 1m, 100m, 0m, 0m, null)),
@@ -286,7 +300,8 @@ public sealed class Slice4DeviceSyncTests
         unlisted.IsFailure.Should().BeTrue();
 
         var listed = await addLine.Handle(new AddSaleLineCommand(sale.Id,
-            new AddSaleLineRequest(skuId, 1m, 100m, 0m, 0m, null)), CancellationToken.None);
+            new AddSaleLineRequest(skuId, 1m, 100m, 0m, 0m, null), Admin),
+            CancellationToken.None);
         listed.IsSuccess.Should().BeTrue();
 
         await setAssortment.Handle(new SetAssortmentCommand(

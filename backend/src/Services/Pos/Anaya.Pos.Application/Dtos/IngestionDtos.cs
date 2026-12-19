@@ -11,7 +11,8 @@ namespace Anaya.Pos.Application;
 
 public sealed record IngestLineRequest(Guid SkuId, decimal Qty, decimal UnitPrice,
     decimal Discount, decimal TaxRate, Guid? BatchId = null,
-    decimal? StockSnapshotQty = null);
+    decimal? StockSnapshotQty = null, bool TaxInclusive = false,
+    string? HsnCode = null);
 
 public sealed record IngestPaymentRequest(string Method, decimal Amount,
     string? Reference = null, string? Status = null);

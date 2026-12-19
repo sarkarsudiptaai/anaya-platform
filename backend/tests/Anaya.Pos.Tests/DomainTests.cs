@@ -161,12 +161,14 @@ public sealed class DomainTests
     }
 
     [Fact]
-    public void DaySession_Close_NegativeExpectedCash_Fails()
+    public void DaySession_Close_NegativeExpectedCash_AllowedForPayouts()
     {
+        // Slice 6: recorded payouts can exceed takings; blind close must
+        // show the negative expected figure, not refuse to close.
         var session = DaySession.Create(StoreId, TillId, OpenedBy, 5000m).Value!;
 
-        session.Close(5000m, -1m).IsFailure.Should().BeTrue();
-        session.Status.Should().Be(DaySession.Open);
+        session.Close(0m, -100m).IsSuccess.Should().BeTrue();
+        session.Variance.Should().Be(100m);
     }
 
     // ------------------------------------------------------------------

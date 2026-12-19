@@ -35,6 +35,14 @@ import {
   type TillSaleState,
 } from '@/lib/pos-api';
 import { getTaxRateSource } from '@/lib/tax-rates';
+import {
+  closeShift as closeShiftApi,
+  holdSale as holdSaleApi,
+  listHeldSales,
+  openShift as openShiftApi,
+  recallSale as recallSaleApi,
+  recordCashMovement,
+} from '@/lib/pos-lifecycle-api';
 import { getPaymentGateway } from '@/lib/payment-gateway';
 import { DEMO } from '@/lib/demo-data';
 import type { IngestDocument } from '@/lib/device-sync';
@@ -101,8 +109,8 @@ export type ProductHit = {
   barcode: string | null;
   /** Charged price — known only in demo mode; live prices come from Pricing at add time. */
   price?: number;
-  /** Last-known tax rate — set only for cached offline hits. */
-  taxRate?: number;
+  /** Pack tax rate — null when HSN unknown (fail closed, Slice 6). */
+  taxRate?: number | null;
 };
 
 function dayOf(iso: string): string {
@@ -270,7 +278,7 @@ export async function startSale(
   return { ok: true, state: refreshed.state };
 }
 
-/** Add one line — price from Pricing at sale time (live) or demo prices. The tax rate comes from the SKU's HSN master (lib/tax-rates); no HSN or no rate means 0, never an invented rate. `batchId` is the picked batch, or null when the product has no batches. */
+/** Add one line — server resolves price + GST (Slice 6); client figures are claims. No HSN/rate fails closed, never silent 0%. `batchId` is the picked batch, or null when the product has no batches. */
 export async function addLine(
   mode: TillMode,
   saleId: string,
@@ -306,6 +314,13 @@ export async function addLine(
     id: input.skuId,
     hsnCode: input.hsnCode ?? null,
   });
+  if (taxRate === null) {
+    return {
+      ok: false,
+      error:
+        'No GST rate for this product (HSN master missing) — it cannot be sold at silent 0%. Ask the manager to fix the HSN master.',
+    };
+  }
   const added = await addSaleLine(saleId, {
     skuId: input.skuId,
     qty: input.qty,
@@ -773,4 +788,63 @@ export async function resolveSyncConflictAction(
   }
   revalidatePath('/app/pos/sell');
   return { ok: true };
+}
+
+/** Slice 6 lifecycle actions (hold/recall, shift, drawer movements). */
+export async function holdSaleAction(
+  mode: TillMode, saleId: string, reason: string, recallCode: string,
+): Promise<{ ok: boolean; error?: string }> {
+  if (mode === 'demo') return { ok: false, error: 'Hold is live-only in demo.' };
+  const r = await holdSaleApi(saleId, reason, recallCode);
+  return r.ok ? { ok: true } : { ok: false, error: r.error };
+}
+
+export async function recallSaleAction(
+  mode: TillMode, saleId: string, recallCode: string,
+  targetDaySessionId: string | null,
+): Promise<TillActionResult> {
+  if (mode === 'demo') return { ok: false, error: 'Recall is live-only in demo.' };
+  const r = await recallSaleApi(saleId, recallCode, targetDaySessionId);
+  if (!r.ok) return { ok: false, error: r.error };
+  const refreshed = await refreshSaleState(saleId);
+  return refreshed.ok && refreshed.state
+    ? { ok: true, state: refreshed.state }
+    : { ok: false, error: refreshed.error ?? 'Could not read the sale.' };
+}
+
+export async function listHeldSalesAction(
+  mode: TillMode, storeId: string,
+): Promise<{ ok: boolean; error?: string; items: Sale[] }> {
+  if (mode === 'demo') return { ok: true, items: [] };
+  const r = await listHeldSales(storeId);
+  return r.ok
+    ? { ok: true, items: r.data ?? [] }
+    : { ok: false, error: r.error, items: [] };
+}
+
+export async function openShiftAction(
+  mode: TillMode, daySessionId: string, openingFloat: number,
+): Promise<{ ok: boolean; error?: string; shiftId?: string }> {
+  if (mode === 'demo') return { ok: false, error: 'Shift is live-only in demo.' };
+  const r = await openShiftApi(daySessionId, openingFloat);
+  return r.ok && r.data
+    ? { ok: true, shiftId: r.data.id }
+    : { ok: false, error: r.error };
+}
+
+export async function closeShiftAction(
+  mode: TillMode, shiftId: string, handoverCount: number | null,
+): Promise<{ ok: boolean; error?: string }> {
+  if (mode === 'demo') return { ok: false, error: 'Shift is live-only in demo.' };
+  const r = await closeShiftApi(shiftId, handoverCount, null);
+  return r.ok ? { ok: true } : { ok: false, error: r.error };
+}
+
+export async function cashMovementAction(
+  mode: TillMode, daySessionId: string, movementType: string,
+  amount: number, reason: string,
+): Promise<{ ok: boolean; error?: string }> {
+  if (mode === 'demo') return { ok: false, error: 'Drawer movements are live-only in demo.' };
+  const r = await recordCashMovement({ daySessionId, movementType, amount, reason });
+  return r.ok ? { ok: true } : { ok: false, error: r.error };
 }

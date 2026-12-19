@@ -66,3 +66,18 @@ public interface IOfflineIngestionRepository : IRepository<OfflineIngestion>
 public interface IPosAuditLogRepository : IRepository<PosAuditLog>
 {
 }
+
+/// <summary>Cashier shifts (S-E5.3).</summary>
+public interface IShiftSessionRepository : IRepository<ShiftSession> { }
+
+/// <summary>Drawer cash movements (S-E5.5).</summary>
+public interface ICashMovementRepository : IRepository<CashMovement> { }
+
+/// <summary>Immutable Z snapshots (S-E5.7).</summary>
+public interface IDayCloseReportRepository : IRepository<DayCloseReport> { }
+
+/// <summary>Invoice series counters (S-E2.7).</summary>
+public interface IInvoiceSeriesRepository : IRepository<InvoiceSeries> { }
+
+/// <summary>Retained line-void evidence (S-E2.10).</summary>
+public interface ISaleLineVoidRepository : IRepository<SaleLineVoid> { }

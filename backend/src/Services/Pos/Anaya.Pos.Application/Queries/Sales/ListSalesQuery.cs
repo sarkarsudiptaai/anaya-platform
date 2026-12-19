@@ -52,7 +52,7 @@ public sealed class ListSalesQueryHandler
             && (!query.OfflineCreated.HasValue || s.OfflineCreated == query.OfflineCreated.Value),
             query.Paging, ct);
         return Result<PagedResult<SaleResponse>>.Success(new PagedResult<SaleResponse>(
-            page.Items.Select(SaleResponse.From).ToList(),
+            page.Items.Select(x => SaleResponse.From(x)).ToList(),
             page.Page, page.PageSize, page.Total));
     }
 }

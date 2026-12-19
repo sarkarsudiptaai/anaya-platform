@@ -221,10 +221,9 @@ public sealed class HandlerTests
         // Cash REFUNDED 100 on a 100 sale: given back, not counted.
         var refunded = await world.SeedCompletedSaleAsync(session.Id, "INV-7", 100m, ("CASH", 100m, "AUTHORISED"));
         var paymentId = world.Payments.Items.Single(p => p.SaleId == refunded).Id;
-        var refundedResult = await world.UpdateSalePaymentStatusHandler().Handle(
-            new UpdateSalePaymentStatusCommand(paymentId, new UpdateSalePaymentStatusRequest("CAPTURED")),
-            CancellationToken.None);
-        refundedResult.IsSuccess.Should().BeTrue();
+        // Slice 6: cash captures at completion, so it is already CAPTURED.
+        world.Payments.Items.Single(p => p.Id == paymentId).Status
+            .Should().Be("CAPTURED");
         var refundResult = await world.UpdateSalePaymentStatusHandler().Handle(
             new UpdateSalePaymentStatusCommand(paymentId, new UpdateSalePaymentStatusRequest("REFUNDED")),
             CancellationToken.None);
