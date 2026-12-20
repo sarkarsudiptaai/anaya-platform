@@ -255,3 +255,13 @@ export function getDemoSaleState(saleId: string): DemoSaleState | null {
 export function demoTillLabel(): string {
   return DEFAULT_TILL.label;
 }
+
+/** Attach/clear the demo sale customer (Slice 10 Part B demo till). */
+export function attachDemoCustomer(
+  saleId: string, customerId: string | null, customerPhone: string | null,
+): DemoSaleState | null {
+  const state = store.sales.get(saleId);
+  if (!state) return null;
+  state.sale = { ...state.sale, customerId, customerPhone };
+  return state;
+}

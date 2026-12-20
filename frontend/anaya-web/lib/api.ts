@@ -88,6 +88,8 @@ export type Sale = {
   tillId: string;
   daySessionId: string | null;
   customerId: string | null;
+  customerPhone?: string | null;
+  customerAttachedAt?: string | null;
   status: string;
   subtotal: number;
   discountTotal: number;

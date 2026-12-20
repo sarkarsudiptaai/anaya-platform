@@ -202,6 +202,8 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
         e.Property(x => x.TillId).HasColumnName("till_id");
         e.Property(x => x.DaySessionId).HasColumnName("day_session_id");
         e.Property(x => x.CustomerId).HasColumnName("customer_id");
+        e.Property(x => x.CustomerPhone).HasColumnName("customer_phone");
+        e.Property(x => x.CustomerAttachedAt).HasColumnName("customer_attached_at");
         e.Property(x => x.Status).HasColumnName("status");
         e.Property(x => x.Subtotal).HasColumnName("subtotal").HasColumnType("numeric(18,2)");
         e.Property(x => x.DiscountTotal).HasColumnName("discount_total").HasColumnType("numeric(18,2)");
@@ -289,7 +291,7 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
     {
         ConfigureAuditable(e, "sale_payments", tb =>
         {
-            tb.HasCheckConstraint("CK_SalePayments_Method", "method IN ('CASH', 'UPI', 'CARD', 'VOUCHER', 'CREDIT')");
+            tb.HasCheckConstraint("CK_SalePayments_Method", "method IN ('CASH', 'UPI', 'CARD', 'VOUCHER', 'CREDIT', 'POINTS', 'COUPON')");
             tb.HasCheckConstraint("CK_SalePayments_Status", "status IN ('AUTHORISED', 'CAPTURED', 'FAILED', 'REFUNDED')");
         });
         e.Property(x => x.SaleId).HasColumnName("sale_id");

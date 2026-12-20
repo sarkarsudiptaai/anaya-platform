@@ -35,6 +35,10 @@ public sealed class PosAuditLog : IHasTenant, IHasCreatedAt
     public const string ReceiptReprinted = "RECEIPT_REPRINTED";
     public const string ZReprinted = "Z_REPRINTED";
     public const string TrainingSaleCompleted = "TRAINING_SALE_COMPLETED";
+    // Slice 10 Part B till customer linking.
+    public const string CustomerAttached = "CUSTOMER_ATTACHED";
+    public const string CustomerDetached = "CUSTOMER_DETACHED";
+    public const string CustomerAttachedAfterSale = "CUSTOMER_ATTACHED_AFTER_SALE";
 
     public Guid Id { get; private set; }
     public Guid TenantId { get; set; }

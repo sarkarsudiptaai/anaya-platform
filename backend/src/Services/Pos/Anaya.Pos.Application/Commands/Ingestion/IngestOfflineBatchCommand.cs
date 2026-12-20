@@ -296,6 +296,65 @@ public sealed class IngestOfflineBatchCommandHandler
                 $"Payments of {covered} do not cover the sale total of {derivedTotal}.");
         }
 
+        // Slice 10 Part B offline customer tenders: the goods/money moved,
+        // so the sale is accepted — but CREDIT/POINTS/COUPON captured
+        // against a stale pack balance are NEVER silently honoured
+        // server-side (no debit/redeem posts from ingestion; earn only).
+        // Each raises a typed conflict + exception case for a manager to
+        // reconcile against Customer (debit/redeem with the sale id, or
+        // reverse the sale). No silent double-spend.
+        foreach (var payment in payments.Where(p =>
+                     SalePayment.RequiresCustomer(p.Method)
+                     && SalePayment.CountsTowardTotal(p.Status)))
+        {
+            var conflictType = payment.Method switch
+            {
+                SalePayment.Points => SyncConflict.LoyaltyRedeemOffline,
+                SalePayment.Coupon => SyncConflict.CouponOffline,
+                _ => SyncConflict.CreditOffline,
+            };
+            conflicts.Add(new IngestConflictNote(conflictType,
+                doc.CustomerId is null
+                    ? $"{payment.Method} tender of {payment.Amount} captured " +
+                      "offline with NO customer attached — fail-closed: " +
+                      "nothing was debited/redeemed server-side; a manager " +
+                      "must identify the customer or reverse the sale."
+                    : $"{payment.Method} tender of {payment.Amount} captured " +
+                      $"offline against pack customer {doc.CustomerId} " +
+                      $"(pack v{doc.PackVersionUsed?.ToString() ?? "?"}); " +
+                      "balance was stale-labelled on device and nothing " +
+                      "was debited/redeemed server-side yet — reconcile " +
+                      "against Customer before treating it as settled."));
+            if (payment.Method == SalePayment.Credit
+                && doc.CustomerId.HasValue
+                && !string.IsNullOrWhiteSpace(payment.Reference)
+                && (!Guid.TryParse(payment.Reference, out var refCustomer)
+                    || refCustomer != doc.CustomerId.Value))
+            {
+                conflicts.Add(new IngestConflictNote(SyncConflict.CreditOffline,
+                    "CREDIT reference is not the attached customer id " +
+                    "(free-text credit reference retired); reconcile manually."));
+            }
+        }
+        if (doc.CustomerId.HasValue && _pack is not null)
+        {
+            var packCustomer = await _pack.GetItemAsync("ALL",
+                MasterPackItem.Customer, doc.CustomerId.Value, ct);
+            var packHasCustomers = packCustomer is not null
+                || (await _pack.ListItemsAsync("ALL",
+                    MasterPackItem.Customer, ct)).Count > 0;
+            if (packHasCustomers && (packCustomer is null
+                    || !packCustomer.IsSellable))
+            {
+                conflicts.Add(new IngestConflictNote(
+                    SyncConflict.CustomerUnknownOffline,
+                    $"Customer {doc.CustomerId} is not an ACTIVE customer " +
+                    "in the current pack (unknown/merged/erased/inactive); " +
+                    "earn/redeem/credit stay fail-closed until a manager " +
+                    "resolves the identity (survivor pointer in the pack)."));
+            }
+        }
+
         // Legacy replay: a sale already on the server under this
         // invoice/idempotency key (pre-Slice-5 replay path). Same total →
         // duplicate ack; different total → mismatch, never a second sale.
@@ -380,9 +439,20 @@ public sealed class IngestOfflineBatchCommandHandler
             line.TaxRate, line.BatchId, line.HsnCode, line.TaxInclusive,
             interState: false, cessRate: 0, "OFFLINE_CHARGED", null,
             doc.PackVersionUsed, line.UnitPrice, null).Value!).ToList();
-        var finalPayments = doc.Payments.Select(payment => SalePayment.Create(
-            sale.Id, payment.Method, payment.Amount, payment.Reference,
-            payment.Status).Value!).ToList();
+        var finalPayments = doc.Payments.Select(payment =>
+        {
+            var created = SalePayment.Create(
+                sale.Id, payment.Method, payment.Amount, payment.Reference,
+                payment.Status).Value!;
+            created.SetDueDate(payment.DueDate);
+            return created;
+        }).ToList();
+        if (doc.CustomerId.HasValue
+            && !string.IsNullOrWhiteSpace(doc.CustomerPhone))
+        {
+            sale.AttachCustomer(doc.CustomerId, doc.CustomerPhone,
+                allowAfterCompletion: false);
+        }
         sale.RecalculateIngested(finalLines);
         if ((actor?.UserId ?? doc.CashierId) is { } cashier
             && cashier != Guid.Empty)
@@ -421,7 +491,8 @@ public sealed class IngestOfflineBatchCommandHandler
                 sale.StoreId, sale.TillId, sale.DaySessionId ?? Guid.Empty,
                 sale.GrandTotal,
                 finalLines.Select(l => new PosSaleLineItem(l.SkuId, l.Qty,
-                    l.BatchId)).ToList(), now), ct);
+                    l.BatchId, l.LineTotal)).ToList(), now,
+                sale.CustomerId, sale.TaxTotal), ct);
 
         try
         {

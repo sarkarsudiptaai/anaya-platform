@@ -127,7 +127,7 @@ public sealed class CreateExchangeCommandHandler
             new ReturnExchanged(_tenant.TenantId, ret.Id, exchange.Id, ret.SourceType,
                 ret.SourceId, storeId.Value, exchange.NewSkuId, exchange.Qty,
                 exchange.PriceDifference, ReturnHelpers.ToLineItems(lines),
-                DateTimeOffset.UtcNow), ct);
+                DateTimeOffset.UtcNow, ret.CustomerId, ret.CustomerPhone), ct);
 
         await _uow.SaveChangesAsync(ct);
         return Result<ExchangeResponse>.Success(ExchangeResponse.From(exchange));

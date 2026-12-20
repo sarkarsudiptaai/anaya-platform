@@ -36,6 +36,9 @@ import { exchangeWorking, refundValueSource } from '@/lib/refund-value';
 import type { ReturnDoc, SaleWithLines } from '@/lib/returns-api';
 
 const METHODS = ['UPI', 'CASH', 'CARD', 'BANK'] as const;
+// Slice 10 Part B: refund to udhaar/points only for an identified
+// customer on the return; the leg posts via the Customer consumer.
+const CUSTOMER_METHODS = ['UDHAAR', 'POINTS'] as const;
 
 const inputClass =
   'w-full rounded-lg border border-[#2a3a5c] bg-[#0b1220] px-3 py-2 text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none';
@@ -462,6 +465,13 @@ export default function OutcomePanel({
                       {m}
                     </option>
                   ))}
+                  {doc.return.customerId
+                    ? CUSTOMER_METHODS.map((m) => (
+                        <option key={m} value={m}>
+                          {m === 'UDHAAR' ? 'UDHAAR (reduce balance)' : 'POINTS'}
+                        </option>
+                      ))
+                    : null}
                 </select>
               </label>
               <label className="text-sm">

@@ -107,7 +107,8 @@ public sealed class ProcessRefundCommandHandler
         await _outbox.AddAsync("Return", ret.Id, nameof(ReturnRefunded),
             new ReturnRefunded(_tenant.TenantId, ret.Id, refund.Id, ret.SourceType,
                 ret.SourceId, storeId.Value, refund.Amount, refund.Method,
-                ReturnHelpers.ToLineItems(lines), DateTimeOffset.UtcNow), ct);
+                ReturnHelpers.ToLineItems(lines), DateTimeOffset.UtcNow,
+                ret.CustomerId), ct);
 
         await _uow.SaveChangesAsync(ct);
         return Result<RefundResponse>.Success(RefundResponse.From(refund));

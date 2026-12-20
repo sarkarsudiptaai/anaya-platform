@@ -35,6 +35,11 @@ public sealed class Sale : IAuditable
     public Guid? DaySessionId { get; private set; }
     /// <summary>References customer.customers; no FK across services. Null = walk-in sale.</summary>
     public Guid? CustomerId { get; private set; }
+    /// <summary>Slice 10 Part B: normalised phone snapshot at attach time
+    /// (D-3 phone-first identity) — receipt/return lookup without a
+    /// cross-service read. Null for walk-in / pre-Part-B sales.</summary>
+    public string? CustomerPhone { get; private set; }
+    public DateTimeOffset? CustomerAttachedAt { get; private set; }
     public string Status { get; private set; } = Draft;
     public decimal Subtotal { get; private set; }
     public decimal DiscountTotal { get; private set; }
@@ -174,6 +179,49 @@ public sealed class Sale : IAuditable
     }
 
     public int RecordReceiptPrint() => ++ReceiptPrintCount;
+
+    /// <summary>
+    /// Slice 10 Part B (S-E13.5) till customer linking. Pre-completion
+    /// (DRAFT/HELD) the customer may be attached, changed or cleared back
+    /// to walk-in (null) freely — no earn has posted yet. After completion
+    /// (COMPLETED/RETURNED) only a walk-in sale may gain a customer, and
+    /// only via the manager attach-after path (allowAfterCompletion): a
+    /// completed sale never moves between customers and never detaches,
+    /// because earn/redeem/udhaar legs already posted against the
+    /// original customer. VOIDED sales never take a customer.
+    /// </summary>
+    public Result AttachCustomer(Guid? customerId, string? customerPhone,
+        bool allowAfterCompletion)
+    {
+        if (customerId.HasValue && customerId.Value == Guid.Empty)
+            return Result.Failure(Errors.Validation(
+                "CustomerId must not be empty when given."));
+        if (Status == Voided)
+            return Result.Failure(Errors.Validation(
+                "A VOIDED sale cannot take a customer."));
+        if (Status is Completed or Returned)
+        {
+            if (!allowAfterCompletion)
+                return Result.Failure(Errors.Validation(
+                    "This sale is already completed — attaching a customer " +
+                    "now needs the manager attach-after action " +
+                    "(pos.customer.attach)."));
+            if (CustomerId.HasValue)
+                return Result.Failure(Errors.Validation(
+                    "This completed sale already has a customer; it cannot " +
+                    "be moved to another customer or detached."));
+            if (!customerId.HasValue)
+                return Result.Failure(Errors.Validation(
+                    "Attach-after needs an identified customer (walk-in " +
+                    "is already the state)."));
+        }
+        CustomerId = customerId;
+        CustomerPhone = customerId.HasValue
+            && !string.IsNullOrWhiteSpace(customerPhone)
+            ? customerPhone.Trim() : null;
+        CustomerAttachedAt = customerId.HasValue ? DateTimeOffset.UtcNow : null;
+        return Result.Success();
+    }
 
     public Result Recalculate(IReadOnlyList<SaleLine> lines)
     {

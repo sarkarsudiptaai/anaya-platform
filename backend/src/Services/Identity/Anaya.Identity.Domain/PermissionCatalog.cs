@@ -1,7 +1,7 @@
 namespace Anaya.Identity.Domain;
 
 /// <summary>
-/// The platform permission catalog (blueprint section 8): 36 codes, seeded as one
+/// The platform permission catalog (blueprint section 8): 81 codes, seeded as one
 /// permission row per code for every new tenant, plus the four standard roles and
 /// their v1 mappings. Roles are just named bundles of these codes — a service
 /// never checks a role name, only the <c>perm</c> claims in the JWT.
@@ -79,6 +79,10 @@ public static class PermissionCatalog
     public const string PosHandheldRead = "pos.handheld.read";
     public const string PosHandheldManage = "pos.handheld.manage";
     public const string PosLabelPrint = "pos.label.print";
+    // Slice 10 Part B: attach a customer to a COMPLETED walk-in sale
+    // (retroactive earn) — manager action, audited; cashier attaches
+    // pre-completion under pos.sell only.
+    public const string PosCustomerAttach = "pos.customer.attach";
 
     // Orders.
     public const string OrdersRead = "orders.read";
@@ -97,6 +101,19 @@ public static class PermissionCatalog
     // Customer.
     public const string CustomerRead = "customer.read";
     public const string CustomerWrite = "customer.write";
+    // Slice 10 Part A customer/loyalty (D-3 phone-first identity).
+    // Till: quick-create, consent capture, points/coupon redeem, udhaar
+    // transact. Manager: adjust, merge, privacy, campaigns, credit limit.
+    public const string CustomerQuickCreate = "customer.quick-create";
+    public const string CustomerConsentWrite = "customer.consent.write";
+    public const string CustomerLoyaltyRedeem = "customer.loyalty.redeem";
+    public const string CustomerLoyaltyAdjust = "customer.loyalty.adjust";
+    public const string CustomerMerge = "customer.merge";
+    public const string CustomerPrivacyManage = "customer.privacy.manage";
+    public const string CustomerCampaignManage = "customer.campaign.manage";
+    public const string CustomerCouponRedeem = "customer.coupon.redeem";
+    public const string CustomerCreditManage = "customer.credit.manage";
+    public const string CustomerCreditTransact = "customer.credit.transact";
 
     // Finance.
     public const string FinanceRead = "finance.read";
@@ -122,7 +139,7 @@ public static class PermissionCatalog
     public const string IntegrationRead = "integration.read";
     public const string IntegrationWrite = "integration.write";
 
-    /// <summary>All 36 codes (6 identity + 15 modules x read/write).</summary>
+    /// <summary>All 81 codes (70 through Slice 9 + 10 Slice 10 Part A + 1 Part B).</summary>
     public static readonly IReadOnlyList<string> All = new[]
     {
         TenantsManage, UsersManage, RolesManage, PermissionsManage, StoresManage, ApprovalLimitsManage,
@@ -138,11 +155,14 @@ public static class PermissionCatalog
         PosDrawer, PosReprint, PosSyncWrite, PosSyncResolve, PosAuditRead,
         PosStoreUnrestricted, PosDeviceRead, PosDeviceManage, PosOfflineOverride,
         PosPriceOverride, PosTaxOverride, PosHold, PosTraining,
-        PosHandheldRead, PosHandheldManage, PosLabelPrint,
+        PosHandheldRead, PosHandheldManage, PosLabelPrint, PosCustomerAttach,
         OrdersRead, OrdersWrite, OrdersBillingWrite, OrdersDeliveryWrite,
         OrdersSettlementWrite, OrdersSettlementApprove,
         ReturnsRead, ReturnsWrite,
-        CustomerRead, CustomerWrite,
+        CustomerRead, CustomerWrite, CustomerQuickCreate, CustomerConsentWrite,
+        CustomerLoyaltyRedeem, CustomerLoyaltyAdjust, CustomerMerge,
+        CustomerPrivacyManage, CustomerCampaignManage, CustomerCouponRedeem,
+        CustomerCreditManage, CustomerCreditTransact,
         FinanceRead, FinanceWrite,
         GstRead, GstWrite,
         PlanningRead, PlanningWrite,
@@ -162,7 +182,7 @@ public static class PermissionCatalog
     public const string CashierName = "Cashier";
     public const string StockKeeperName = "Stock Keeper";
 
-    /// <summary>All 36 codes.</summary>
+    /// <summary>All 81 codes.</summary>
     public static readonly IReadOnlyList<string> OwnerPermissions = All;
 
     /// <summary>All except the four identity.*.manage codes for tenants, users, roles and permissions.</summary>
@@ -177,7 +197,9 @@ public static class PermissionCatalog
         PosRead, PosSell, PosDayOpen, PosSyncWrite, PosHold, PosDrawer,
         PosHandheldRead, PosLabelPrint,
         OrdersRead, ReturnsRead, ReturnsWrite,
-        CustomerRead, InventoryRead, CatalogRead,
+        CustomerRead, CustomerQuickCreate, CustomerConsentWrite,
+        CustomerLoyaltyRedeem, CustomerCouponRedeem, CustomerCreditTransact,
+        InventoryRead, CatalogRead,
     };
 
     public static readonly IReadOnlyList<string> StockKeeperPermissions = new[]

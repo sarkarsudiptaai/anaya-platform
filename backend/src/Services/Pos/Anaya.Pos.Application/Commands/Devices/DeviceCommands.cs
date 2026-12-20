@@ -446,6 +446,10 @@ public sealed class PullSnapshotCommandHandler
         var entries = items
             .Where(i => !(i.EntityType == MasterPackItem.Assortment && !i.IsSellable
                 && !i.IsForced))
+            // Slice 10 Part B: erased customers never enter a fresh
+            // snapshot (existing devices get the DELETE via delta).
+            .Where(i => !(i.EntityType == MasterPackItem.Customer
+                && i.Payload.Contains("\"erased\":true")))
             .Select(i => new MasterPackEntry(i.PackVersion, i.ScopeKey, i.EntityType,
                 i.EntityId, i.SkuId,
                 i.IsForced && !i.IsSellable ? MasterChange.Block : MasterChange.Upsert,

@@ -18,7 +18,8 @@ public sealed record IngestLineRequest(Guid SkuId, decimal Qty, decimal UnitPric
     string? CartonCode = null);
 
 public sealed record IngestPaymentRequest(string Method, decimal Amount,
-    string? Reference = null, string? Status = null);
+    string? Reference = null, string? Status = null,
+    DateOnly? DueDate = null);
 
 /// <summary>Bounded-authority override recorded on the device (S-E4.4):
 /// who approved selling beyond a limit and why. Claimed on the device,
@@ -43,7 +44,10 @@ public sealed record IngestDocumentRequest(
     IReadOnlyList<IngestLineRequest> Lines,
     IReadOnlyList<IngestPaymentRequest> Payments,
     OfflineOverrideRequest? Override = null,
-    string? Reference = null);
+    string? Reference = null,
+    // Slice 10 Part B: phone snapshot of the pack customer attached
+    // offline (D-3 identity); null for walk-in.
+    string? CustomerPhone = null);
 
 public sealed record IngestBatchRequest(IReadOnlyList<IngestDocumentRequest> Documents);
 

@@ -16,13 +16,20 @@ public sealed class SalePayment : IAuditable
     public const string Card = "CARD";
     public const string Voucher = "VOUCHER";
     public const string Credit = "CREDIT";
+    // Slice 10 Part B till tenders: loyalty points redeemed and a
+    // single-use campaign coupon, both validated/redeemed against the
+    // Customer service at completion (reference = points claim / coupon
+    // code). Gift cards stay Finance Slice 12 — VOUCHER remains the
+    // generic voucher tender, no gift-card ledger invented here.
+    public const string Points = "POINTS";
+    public const string Coupon = "COUPON";
 
     public const string Authorised = "AUTHORISED";
     public const string Captured = "CAPTURED";
     public const string Failed = "FAILED";
     public const string Refunded = "REFUNDED";
 
-    public static readonly string[] Methods = { Cash, Upi, Card, Voucher, Credit };
+    public static readonly string[] Methods = { Cash, Upi, Card, Voucher, Credit, Points, Coupon };
     public static readonly string[] Statuses = { Authorised, Captured, Failed, Refunded };
 
     public Guid Id { get; private set; }
@@ -68,7 +75,7 @@ public sealed class SalePayment : IAuditable
         if (string.IsNullOrWhiteSpace(method) || !Methods.Contains(method.Trim().ToUpperInvariant()))
         {
             return Result<SalePayment>.Failure(Errors.Validation(
-                "Method must be CASH, UPI, CARD, VOUCHER or CREDIT."));
+                "Method must be CASH, UPI, CARD, VOUCHER, CREDIT, POINTS or COUPON."));
         }
 
         if (amount <= 0)
@@ -97,6 +104,12 @@ public sealed class SalePayment : IAuditable
         status is Authorised or Captured;
 
     public void SetDueDate(DateOnly? dueDate) => DueDate = dueDate;
+
+    /// <summary>Tenders that only exist against an identified customer
+    /// (Slice 10 Part B): udhaar credit, points redeem, coupon redeem.
+    /// Fail-closed — never against a walk-in sale.</summary>
+    public static bool RequiresCustomer(string method) =>
+        method is Credit or Points or Coupon;
 
     /// <summary>Electronic tenders must be captured before completion
     /// (S-E2.8); cash AUTHORISED is the till's own money and captures at

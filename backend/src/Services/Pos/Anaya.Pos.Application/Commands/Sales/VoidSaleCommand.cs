@@ -173,8 +173,9 @@ public sealed class VoidSaleCommandHandler
         await _outbox.AddAsync("Sale", sale.Id, nameof(PosSaleVoided),
             new PosSaleVoided(_tenant.TenantId, sale.Id, sale.InvoiceNumber,
                 sale.StoreId, sale.GrandTotal,
-                lines.Select(l => new PosSaleLineItem(l.SkuId, l.BaseQty, l.BatchId)).ToList(),
-                DateTimeOffset.UtcNow), ct);
+                lines.Select(l => new PosSaleLineItem(l.SkuId, l.BaseQty, l.BatchId,
+                    l.LineTotal)).ToList(),
+                DateTimeOffset.UtcNow, sale.CustomerId), ct);
 
         await _uow.SaveChangesAsync(ct);
         return Result<VoidResponse>.Success(VoidResponse.From(voidRecord));

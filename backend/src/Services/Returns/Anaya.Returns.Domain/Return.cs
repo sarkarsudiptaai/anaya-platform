@@ -49,6 +49,9 @@ public sealed class Return : IAuditable
     public Guid? StoreId { get; private set; }
     /// <summary>References customer.customers; no FK across services.</summary>
     public Guid? CustomerId { get; private set; }
+    /// <summary>Slice 10 Part B: normalised phone captured at receipt
+    /// (D-3 identity) when the customer is identified by phone.</summary>
+    public string? CustomerPhone { get; private set; }
     public string Status { get; private set; } = Received;
     /// <summary>Return reason code (M01 ORG-12–14: the reason-code set is still to confirm).</summary>
     public string ReasonCode { get; private set; } = string.Empty;
@@ -66,7 +69,8 @@ public sealed class Return : IAuditable
     }
 
     private Return(string returnNumber, string sourceType, Guid sourceId, Guid? storeId,
-        Guid? customerId, string reasonCode, DateOnly returnDate, string idempotencyKey)
+        Guid? customerId, string reasonCode, DateOnly returnDate, string idempotencyKey,
+        string? customerPhone = null)
     {
         Id = Guid.NewGuid();
         ReturnNumber = returnNumber;
@@ -74,6 +78,8 @@ public sealed class Return : IAuditable
         SourceId = sourceId;
         StoreId = storeId;
         CustomerId = customerId;
+        CustomerPhone = string.IsNullOrWhiteSpace(customerPhone)
+            ? null : customerPhone.Trim();
         ReasonCode = reasonCode;
         ReturnDate = returnDate;
         IdempotencyKey = idempotencyKey;
@@ -81,7 +87,7 @@ public sealed class Return : IAuditable
 
     public static Result<Return> Create(string returnNumber, string sourceType, Guid sourceId,
         Guid? storeId, Guid? customerId, string reasonCode, DateOnly returnDate,
-        string idempotencyKey)
+        string idempotencyKey, string? customerPhone = null)
     {
         if (string.IsNullOrWhiteSpace(returnNumber))
         {
@@ -127,7 +133,8 @@ public sealed class Return : IAuditable
         }
 
         return Result<Return>.Success(new Return(returnNumber.Trim(), sourceType, sourceId,
-            storeId, customerId, reasonCode.Trim(), returnDate, idempotencyKey.Trim()));
+            storeId, customerId, reasonCode.Trim(), returnDate, idempotencyKey.Trim(),
+            customerPhone));
     }
 
     /// <summary>Moves a RECEIVED return into inspection.</summary>

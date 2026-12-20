@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { MemoryKvStore } from './idb';
 import {
   applyPackEntries,
+  findPackCustomerByPhone,
   packAgeLabel,
+  packCustomers,
   packProducts,
   replacePackSnapshot,
   searchPackProducts,
@@ -66,6 +68,24 @@ describe('master pack on device (S-E4.1/S-E4.4)', () => {
     expect(next.version).toBe(8);
     const remaining = await store.all<MasterPackEntry>();
     expect(remaining.some((e) => e.entityType === 'SKU' && e.entityId === 'sku-1')).toBe(false);
+  });
+
+  it('pack customers: phone lookup, merge survivor, erased hidden', () => {
+    const cust = (id: string, payload: Record<string, unknown>) => entry({
+      entityType: 'CUSTOMER', entityId: id, payload: JSON.stringify(payload),
+    });
+    const customers = packCustomers([
+      cust('c1', { phone: '9876543210', fullName: 'Meera', pointsBalance: 320,
+        udhaarLimit: 5000, udhaarBalance: 1200, marketingConsent: true,
+        status: 'ACTIVE', snapshotAt: '2026-12-20T00:00:00Z' }),
+      cust('c2', { phone: '9000000001', status: 'MERGED',
+        mergedIntoCustomerId: 'c1' }),
+      cust('c3', { phone: '9000000002', status: 'ERASED', erased: true }),
+    ]);
+    expect(findPackCustomerByPhone(customers, '9876543210')?.pointsBalance).toBe(320);
+    expect(findPackCustomerByPhone(customers, '9000000001')?.customerId).toBe('c1');
+    expect(findPackCustomerByPhone(customers, '9000000002')).toBeNull();
+    expect(findPackCustomerByPhone(customers, '9000000003')).toBeNull();
   });
 
   it('age label', () => {

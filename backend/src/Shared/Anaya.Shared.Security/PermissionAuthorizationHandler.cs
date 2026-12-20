@@ -19,7 +19,14 @@ public sealed class PermissionAuthorizationHandler : AuthorizationHandler<Permis
             // Slice 9: legacy orders.write implies billing/delivery writes,
             // never settlement approval (maker-checker stays granular).
             || (context.User.HasClaim("perm", "orders.write")
-                && requirement.Code is "orders.billing.write" or "orders.delivery.write"))
+                && requirement.Code is "orders.billing.write" or "orders.delivery.write")
+            // Slice 10: legacy customer.write implies only till-level
+            // customer actions. It never implies merge, privacy erase/export,
+            // points adjustment, campaign or credit-limit management.
+            || (context.User.HasClaim("perm", "customer.write")
+                && requirement.Code is "customer.quick-create"
+                    or "customer.consent.write" or "customer.loyalty.redeem"
+                    or "customer.coupon.redeem" or "customer.credit.transact"))
         {
             context.Succeed(requirement);
         }

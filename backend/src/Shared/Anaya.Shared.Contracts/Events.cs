@@ -214,7 +214,11 @@ public sealed record WarehouseStockTransferReceived(Guid TenantId, Guid Transfer
 /// for a person to resolve. The charged price on a completed sale never
 /// changes, even if master prices do.
 /// </summary>
-public sealed record PosSaleLineItem(Guid SkuId, decimal Qty, Guid? BatchId);
+/// <summary>Slice 10 Part A: trailing LineAmount (the charged line total)
+/// lets the Customer loyalty consumer apply excluded-SKU earn rules
+/// pro-rata; older payloads carry null and earn on the sale total.</summary>
+public sealed record PosSaleLineItem(Guid SkuId, decimal Qty, Guid? BatchId,
+    decimal? LineAmount = null);
 
 public sealed record PosDaySessionOpened(Guid TenantId, Guid DaySessionId, Guid StoreId,
     Guid TillId, decimal OpeningCash, DateTimeOffset OccurredAt);
@@ -223,13 +227,30 @@ public sealed record PosDaySessionClosed(Guid TenantId, Guid DaySessionId, Guid 
     Guid TillId, decimal ClosingCash, decimal ExpectedCash, decimal Variance,
     DateTimeOffset OccurredAt);
 
+/// <summary>Slice 10 Part A (D-3 phone-first identity, frozen by Babi
+/// 2026-12-20): trailing CustomerId/TaxTotal let the Customer service earn
+/// loyalty points on a sale attached to an identified customer (walk-in
+/// sales carry null and earn nothing). Optional trailing fields — older
+/// payloads still deserialize.</summary>
 public sealed record PosSaleCompleted(Guid TenantId, Guid SaleId, string InvoiceNumber,
     Guid StoreId, Guid TillId, Guid DaySessionId, decimal GrandTotal,
-    IReadOnlyList<PosSaleLineItem> Lines, DateTimeOffset OccurredAt);
+    IReadOnlyList<PosSaleLineItem> Lines, DateTimeOffset OccurredAt,
+    Guid? CustomerId = null, decimal? TaxTotal = null);
 
 public sealed record PosSaleVoided(Guid TenantId, Guid SaleId, string InvoiceNumber,
     Guid StoreId, decimal GrandTotal, IReadOnlyList<PosSaleLineItem> Lines,
-    DateTimeOffset OccurredAt);
+    DateTimeOffset OccurredAt, Guid? CustomerId = null);
+
+/// <summary>Slice 10 Part B (S-E13.5): a walk-in COMPLETED sale attached to
+/// an identified customer after the sale (manager permission + audit in POS).
+/// Carries the same earn inputs as PosSaleCompleted so Customer can earn
+/// retroactively exactly once (its own inbox key — the walk-in completion
+/// was already consumed with no customer). Attach-after only fills a null
+/// customer; it never moves a sale between customers.</summary>
+public sealed record PosSaleCustomerAttached(Guid TenantId, Guid SaleId,
+    string InvoiceNumber, Guid StoreId, Guid TillId, decimal GrandTotal,
+    IReadOnlyList<PosSaleLineItem> Lines, DateTimeOffset OccurredAt,
+    Guid CustomerId, decimal? TaxTotal = null);
 
 public sealed record PosOfflineSyncCompleted(Guid TenantId, Guid QueueId, string DocumentType,
     Guid DocumentId, DateTimeOffset OccurredAt);
@@ -390,9 +411,13 @@ public sealed record ReturnsPickupReceived(Guid TenantId, Guid PickupId, Guid Or
 public sealed record ReturnLineItem(Guid SkuId, decimal QtyReturned, decimal QtyRestocked,
     decimal QtyDisposed, string Condition);
 
+/// <summary>Slice 10 Part B: trailing CustomerId/CustomerPhone link the
+/// return to the phone-first customer captured at receipt (optional —
+/// older payloads still deserialize).</summary>
 public sealed record ReturnReceived(Guid TenantId, Guid ReturnId, string ReturnNumber,
     string SourceType, Guid SourceId, Guid StoreId,
-    IReadOnlyList<ReturnLineItem> Lines, DateTimeOffset OccurredAt);
+    IReadOnlyList<ReturnLineItem> Lines, DateTimeOffset OccurredAt,
+    Guid? CustomerId = null, string? CustomerPhone = null);
 
 public sealed record ReturnInspected(Guid TenantId, Guid ReturnId, Guid InspectionId,
     Guid Inspector, string Result, DateTimeOffset OccurredAt);
@@ -405,33 +430,72 @@ public sealed record ReturnDisposed(Guid TenantId, Guid ReturnId, string ReturnN
     string SourceType, Guid SourceId, Guid StoreId,
     IReadOnlyList<ReturnLineItem> Lines, DateTimeOffset OccurredAt);
 
+/// <summary>Slice 10 Part A: trailing CustomerId lets the Customer service
+/// claw back loyalty points proportionally on a refund (the earn base is
+/// read from its own earn transaction for SourceId, never guessed).</summary>
 public sealed record ReturnRefunded(Guid TenantId, Guid ReturnId, Guid RefundId,
     string SourceType, Guid SourceId, Guid StoreId, decimal Amount, string Method,
-    IReadOnlyList<ReturnLineItem> Lines, DateTimeOffset OccurredAt);
+    IReadOnlyList<ReturnLineItem> Lines, DateTimeOffset OccurredAt,
+    Guid? CustomerId = null);
 
 public sealed record ReturnExchanged(Guid TenantId, Guid ReturnId, Guid ExchangeId,
     string SourceType, Guid SourceId, Guid StoreId, Guid NewSkuId, decimal Qty,
     decimal PriceDifference, IReadOnlyList<ReturnLineItem> Lines,
-    DateTimeOffset OccurredAt);
+    DateTimeOffset OccurredAt, Guid? CustomerId = null,
+    string? CustomerPhone = null);
 
 /// <summary>
 /// Event contracts published by the Customer service (port 5011).
-/// Customer owns the retail (B2C) customer master and the loyalty programme:
-/// a customer is created (structure only until the Phase 5 freeze — D-3,
-/// the customer identity key, is deferred), enrolled explicitly in the
-/// programme, and earns/redeems points through this API by the till/POS.
-/// Points changes are always a balance mutation plus an append-only
-/// transaction row in the same unit of work, and the tier is recomputed
-/// from the thresholds after every change. Points are earned through this
-/// API, not by consuming PosSaleCompleted — a sale-earned-points consumer
-/// would need the earn rule (points per rupee, tier multiplier), which the
-/// DDL does not specify, so no consumer is invented here. Expiry is an
-/// ADJUST with a negative delta: the DDL carries no EXPIRE transaction
-/// type. LoyaltyPointsEarned/Redeemed carry the points moved and the
-/// resulting balance; LoyaltyPointsAdjusted carries the signed delta.
+/// Customer owns the retail (B2C) customer master and the loyalty programme.
+/// Slice 10 Part A (2026-12-20): D-3 is FROZEN by Babi — PHONE-FIRST
+/// identity, the normalised mobile number is the customer identity key,
+/// unique per tenant. The service now consumes PosSaleCompleted (earn),
+/// PosSaleVoided (clawback + redeem/coupon/udhaar reversal) and
+/// ReturnRefunded (proportional clawback) with inbox idempotency, and
+/// publishes merge/erase/consent, points clawback/expiry, the loyalty
+/// liability feed for Finance (Slice 12), coupon and udhaar (customer
+/// credit) events. Points changes are always a balance mutation plus an
+/// append-only transaction row in the same unit of work; the tier is
+/// recomputed from the thresholds after every change. CustomerCreated
+/// carries the full normalised phone: this is the internal platform bus
+/// only — consumers must not log it unmasked or forward it externally.
 /// </summary>
 public sealed record CustomerCreated(Guid TenantId, Guid CustomerId, string Code,
-    string FullName, DateTimeOffset OccurredAt);
+    string FullName, DateTimeOffset OccurredAt,
+    string? Phone = null, bool? MarketingConsent = null);
+
+/// <summary>Slice 10 Part B: profile/status change (name, phone, ACTIVE/
+/// INACTIVE) so the POS device pack stays current. Internal bus only —
+/// phone must not be logged unmasked or forwarded externally.</summary>
+public sealed record CustomerUpdated(Guid TenantId, Guid CustomerId, string Code,
+    string FullName, string Status, DateTimeOffset OccurredAt,
+    string? Phone = null, bool? MarketingConsent = null);
+
+/// <summary>Slice 10 Part B device-pack snapshot (privacy-scoped till
+/// fields ONLY: phone, name, tier, points balance, udhaar limit/balance,
+/// consent flag, status — no addresses/email/PII beyond till need).
+/// Emitted by the republish/bootstrap endpoint and on merge (survivor);
+/// POS upserts it into the master pack CUSTOMER scope. MergedIntoCustomerId
+/// set = tombstone with survivor pointer; IsErased = delete tombstone.</summary>
+public sealed record CustomerTillSnapshotChanged(Guid TenantId, Guid CustomerId,
+    string? Phone, string FullName, string? Tier, int PointsBalance,
+    decimal UdhaarLimit, decimal UdhaarBalance, bool MarketingConsent,
+    string Status, DateTimeOffset OccurredAt,
+    Guid? MergedIntoCustomerId = null, bool IsErased = false);
+
+/// <summary>Loser merged into survivor; points/addresses/history preserved,
+/// loser deactivated with a merged_into pointer. History refs to the loser
+/// id resolve through SurvivorCustomerId.</summary>
+public sealed record CustomerMerged(Guid TenantId, Guid LoserCustomerId,
+    Guid SurvivorCustomerId, int PointsMoved, DateTimeOffset OccurredAt);
+
+/// <summary>Privacy erase: PII anonymised, phone tombstoned (re-register
+/// possible); financial/loyalty ledger rows are kept, de-identified.</summary>
+public sealed record CustomerErased(Guid TenantId, Guid CustomerId,
+    DateTimeOffset OccurredAt);
+
+public sealed record CustomerConsentChanged(Guid TenantId, Guid CustomerId,
+    bool MarketingConsent, string? Source, DateTimeOffset OccurredAt);
 
 public sealed record LoyaltyAccountCreated(Guid TenantId, Guid CustomerId,
     Guid LoyaltyAccountId, DateTimeOffset OccurredAt);
@@ -451,6 +515,45 @@ public sealed record LoyaltyPointsAdjusted(Guid TenantId, Guid CustomerId,
 public sealed record LoyaltyTierChanged(Guid TenantId, Guid CustomerId,
     Guid LoyaltyAccountId, string? OldTier, string? NewTier, int PointsBalance,
     DateTimeOffset OccurredAt);
+
+/// <summary>Points clawed back on void/refund. ShortfallPoints is the part
+/// that could not be deducted (already spent): it is recorded as a points
+/// debt on the account, offset by future earns — never silently dropped
+/// and the balance never goes below zero.</summary>
+public sealed record LoyaltyPointsClawedBack(Guid TenantId, Guid CustomerId,
+    Guid LoyaltyAccountId, Guid? SaleId, int PointsDeducted, int ShortfallPoints,
+    int Balance, DateTimeOffset OccurredAt);
+
+public sealed record LoyaltyPointsExpired(Guid TenantId, Guid CustomerId,
+    Guid LoyaltyAccountId, int Points, int Balance, DateTimeOffset OccurredAt);
+
+/// <summary>Liability feed for Finance (Slice 12 posting consumer): total
+/// outstanding points for the tenant and their rupee value at the
+/// configured point value, as of the snapshot. Emitted by the expiry
+/// worker sweep and on demand.</summary>
+public sealed record LoyaltyLiabilityReported(Guid TenantId, long OutstandingPoints,
+    decimal PointValueRupees, decimal LiabilityRupees, DateTimeOffset AsOf);
+
+/// <summary>Coupons issued to a campaign segment (batch fact; per-coupon
+/// state lives in Customer and is validated at the till through its API).
+/// No notification is sent — issuance records a placeholder intent only
+/// until a messaging vendor is frozen (Integration, Slice 14).</summary>
+public sealed record CouponsIssued(Guid TenantId, Guid CampaignId, int CouponCount,
+    DateTimeOffset OccurredAt);
+
+public sealed record CouponRedeemed(Guid TenantId, Guid CouponId, Guid CampaignId,
+    Guid CustomerId, Guid? SaleId, decimal DiscountAmount, DateTimeOffset OccurredAt);
+
+/// <summary>Udhaar (customer credit) facts. The credit account and its
+/// limit live in Customer; the Finance receivable posting is Slice 12.</summary>
+public sealed record CustomerCreditLimitChanged(Guid TenantId, Guid CustomerId,
+    decimal CreditLimit, DateTimeOffset OccurredAt);
+
+public sealed record CustomerCreditDebited(Guid TenantId, Guid CustomerId,
+    Guid? SaleId, decimal Amount, decimal BalanceDue, DateTimeOffset OccurredAt);
+
+public sealed record CustomerCreditRepaid(Guid TenantId, Guid CustomerId,
+    decimal Amount, decimal BalanceDue, DateTimeOffset OccurredAt);
 
 /// <summary>
 /// Event contracts published by the Finance service (port 5012).

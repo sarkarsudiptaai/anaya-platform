@@ -1,6 +1,7 @@
 using Anaya.Customer.Application;
 using Anaya.Customer.Application.Commands.LoyaltyAccounts;
 using Anaya.Customer.Application.Queries.LoyaltyAccounts;
+using Anaya.Customer.Application.Queries.Slice10;
 using Anaya.Shared.Kernel;
 using Anaya.Shared.Security;
 using MediatR;
@@ -10,14 +11,11 @@ namespace Anaya.Customer.Api.Controllers;
 
 /// <summary>
 /// Loyalty accounts: one account per customer, holding the points balance.
-/// Reads need customer.read, writes need customer.write. Points are earned,
-/// redeemed or adjusted through this API by the till/POS — there is no
-/// consumer that earns points from a sale event (the earn rule is not in the
-/// DDL, so no consumer is invented). Every points change is a balance
-/// mutation plus an append-only transaction row in the same unit of work,
-/// and the tier is recomputed from the thresholds after every change.
-/// Expiry is an ADJUST with a negative delta (the DDL carries no EXPIRE
-/// transaction type). Redeeming more points than the balance holds is a 400.
+/// Slice 10 Part A: sale-driven earn/clawback runs through consumers
+/// (PosSaleCompleted/Voided, ReturnRefunded); this API carries manual
+/// earn (customer.write), till redeem (customer.loyalty.redeem), manager
+/// adjust/expire (customer.loyalty.adjust), the liability feed and the
+/// expiry sweep trigger. Every mutation is idempotency-key aware.
 /// </summary>
 [Route("api/loyalty-accounts")]
 public sealed class LoyaltyAccountsController : ApiControllerBase
@@ -58,6 +56,33 @@ public sealed class LoyaltyAccountsController : ApiControllerBase
         return ToActionResult(result);
     }
 
+    [HttpGet("liability")]
+    [RequirePermission("customer.read")]
+    public async Task<ActionResult<LoyaltyLiabilityResponse>> Liability(
+        CancellationToken ct)
+    {
+        var result = await _sender.Send(new LoyaltyLiabilityQuery(), ct);
+        return ToActionResult(result);
+    }
+
+    [HttpPost("liability/report")]
+    [RequirePermission("customer.write")]
+    public async Task<ActionResult<LoyaltyLiabilityResponse>> ReportLiability(
+        CancellationToken ct)
+    {
+        var result = await _sender.Send(new ReportLoyaltyLiabilityCommand(), ct);
+        return ToActionResult(result);
+    }
+
+    [HttpPost("expire-due")]
+    [RequirePermission("customer.loyalty.adjust")]
+    public async Task<ActionResult<ExpireDuePointsResponse>> ExpireDue(
+        CancellationToken ct)
+    {
+        var result = await _sender.Send(new ExpireDuePointsCommand(), ct);
+        return ToActionResult(result);
+    }
+
     [HttpPost("{customerId:guid}/enroll")]
     [RequirePermission("customer.write")]
     public async Task<ActionResult<LoyaltyAccountResponse>> Enroll(Guid customerId,
@@ -82,7 +107,7 @@ public sealed class LoyaltyAccountsController : ApiControllerBase
     }
 
     [HttpPost("{id:guid}/redeem")]
-    [RequirePermission("customer.write")]
+    [RequirePermission("customer.loyalty.redeem")]
     public async Task<ActionResult<LoyaltyAccountResponse>> Redeem(Guid id,
         [FromBody] RedeemPointsRequest request, CancellationToken ct)
     {
@@ -91,7 +116,7 @@ public sealed class LoyaltyAccountsController : ApiControllerBase
     }
 
     [HttpPost("{id:guid}/adjust")]
-    [RequirePermission("customer.write")]
+    [RequirePermission("customer.loyalty.adjust")]
     public async Task<ActionResult<LoyaltyAccountResponse>> Adjust(Guid id,
         [FromBody] AdjustPointsRequest request, CancellationToken ct)
     {
@@ -100,7 +125,7 @@ public sealed class LoyaltyAccountsController : ApiControllerBase
     }
 
     [HttpPost("{id:guid}/expire")]
-    [RequirePermission("customer.write")]
+    [RequirePermission("customer.loyalty.adjust")]
     public async Task<ActionResult<LoyaltyAccountResponse>> Expire(Guid id,
         [FromBody] ExpirePointsRequest request, CancellationToken ct)
     {

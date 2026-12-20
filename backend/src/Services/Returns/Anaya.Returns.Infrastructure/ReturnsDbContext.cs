@@ -119,6 +119,7 @@ public sealed class ReturnsDbContext : DbContext, IReturnsDbContext, IUnitOfWork
         e.Property(x => x.SourceId).HasColumnName("source_id");
         e.Property(x => x.StoreId).HasColumnName("store_id");
         e.Property(x => x.CustomerId).HasColumnName("customer_id");
+        e.Property(x => x.CustomerPhone).HasColumnName("customer_phone");
         e.Property(x => x.Status).HasColumnName("status");
         e.Property(x => x.ReasonCode).HasColumnName("reason_code");
         e.Property(x => x.ReturnDate).HasColumnName("return_date");
@@ -170,7 +171,7 @@ public sealed class ReturnsDbContext : DbContext, IReturnsDbContext, IUnitOfWork
     {
         ConfigureAuditable(e, "refunds", tb =>
         {
-            tb.HasCheckConstraint("CK_Refunds_Method", "method IN ('CASH', 'UPI', 'CARD', 'BANK')");
+            tb.HasCheckConstraint("CK_Refunds_Method", "method IN ('CASH', 'UPI', 'CARD', 'BANK', 'UDHAAR', 'POINTS')");
             tb.HasCheckConstraint("CK_Refunds_Status", "status IN ('PENDING', 'APPROVED', 'PROCESSED', 'FAILED')");
         });
         e.Property(x => x.ReturnId).HasColumnName("return_id");

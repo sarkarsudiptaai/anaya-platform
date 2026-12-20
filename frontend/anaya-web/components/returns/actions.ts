@@ -144,6 +144,7 @@ export async function createReturnAction(input: {
     sourceId: sale.id,
     storeId: sale.storeId,
     customerId: sale.customerId,
+    customerPhone: sale.customerPhone ?? null,
     reasonCode: input.reasonCode,
     returnDate: todayPeriod(),
     idempotencyKey: crypto.randomUUID(),

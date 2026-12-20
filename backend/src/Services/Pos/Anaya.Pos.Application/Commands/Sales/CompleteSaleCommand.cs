@@ -118,13 +118,29 @@ public sealed class CompleteSaleCommandHandler
         // tender is not money yet — a failed capture must never leave a
         // completed unpaid sale. Cash captures at completion.
         var payments = await ListPaymentsAsync(cmd.SaleId, ct);
+        // Slice 10 Part B fail-closed: CREDIT/POINTS/COUPON tenders only
+        // complete against the identified customer they were taken for.
+        var customerTender = payments.FirstOrDefault(p =>
+            Domain.SalePayment.RequiresCustomer(p.Method)
+            && Domain.SalePayment.CountsTowardTotal(p.Status));
+        if (customerTender is not null && sale.CustomerId is null)
+        {
+            return Result<SaleResponse>.Failure(Errors.Validation(
+                $"{customerTender.Method} tender needs an identified " +
+                "customer on the sale — it cannot complete as walk-in."));
+        }
+
         var uncaptured = payments.Where(p => p.NeedsCaptureBeforeComplete).ToList();
         if (uncaptured.Count > 0)
         {
             return Result<SaleResponse>.Failure(Errors.Validation(
                 $"{uncaptured[0].Method} payment {uncaptured[0].Reference} is " +
                 "still AUTHORISED — capture it (or remove the tender) " +
-                "before completing the sale."));
+                "before completing the sale." +
+                (Domain.SalePayment.RequiresCustomer(uncaptured[0].Method)
+                    ? " For CREDIT/POINTS/COUPON, capture only after the " +
+                      "Customer debit/redeem succeeds."
+                    : string.Empty)));
         }
         foreach (var cash in payments.Where(p =>
                      p.Method == Domain.SalePayment.Cash
@@ -185,8 +201,10 @@ public sealed class CompleteSaleCommandHandler
                 new PosSaleCompleted(_tenant.TenantId, sale.Id, sale.InvoiceNumber,
                     sale.StoreId, sale.TillId, sale.DaySessionId!.Value, sale.GrandTotal,
                     // BaseQty: a case barcode deducts eaches (S-E2.14).
-                    lines.Select(l => new PosSaleLineItem(l.SkuId, l.BaseQty, l.BatchId)).ToList(),
-                    DateTimeOffset.UtcNow), ct);
+                    // Slice 10: LineAmount + CustomerId/TaxTotal feed loyalty earn.
+                    lines.Select(l => new PosSaleLineItem(l.SkuId, l.BaseQty, l.BatchId,
+                        l.LineTotal)).ToList(),
+                    DateTimeOffset.UtcNow, sale.CustomerId, sale.TaxTotal), ct);
         }
 
         await _uow.SaveChangesAsync(ct);

@@ -426,7 +426,7 @@ public sealed class ValidatorTests
             Guid.Empty, null, null),
             "LoyaltyAccountId");
         Invalid(validator, new ListLoyaltyTransactionsQuery(new PaginationParams(1, 20),
-            Guid.NewGuid(), "EXPIRE", null),
+            Guid.NewGuid(), "BOGUS", null),
             "TxnType");
         Invalid(validator, new ListLoyaltyTransactionsQuery(new PaginationParams(1, 20),
             Guid.NewGuid(), null, Guid.Empty),

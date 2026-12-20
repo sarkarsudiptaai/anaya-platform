@@ -44,6 +44,8 @@ public sealed class CreateReturnCommandValidator : AbstractValidator<CreateRetur
             .WithMessage("StoreId is required: a return is received into exactly one store.");
         RuleFor(x => x.Request.CustomerId).NotEmpty()
             .When(x => x.Request.CustomerId.HasValue);
+        RuleFor(x => x.Request.CustomerPhone).MaximumLength(20)
+            .When(x => x.Request.CustomerPhone is not null);
         RuleFor(x => x.Request.ReasonCode).NotEmpty().MaximumLength(64);
         RuleFor(x => x.Request.ReturnDate).NotEqual(default(DateOnly));
         RuleFor(x => x.Request.IdempotencyKey).NotEmpty().MaximumLength(128);
@@ -101,7 +103,7 @@ public sealed class CreateReturnCommandHandler
 
         var created = Domain.Return.Create(request.ReturnNumber, request.SourceType,
             request.SourceId, request.StoreId, request.CustomerId, request.ReasonCode,
-            request.ReturnDate, request.IdempotencyKey);
+            request.ReturnDate, request.IdempotencyKey, request.CustomerPhone);
         if (created.IsFailure)
         {
             return Result<ReturnResponse>.Failure(created.Error!);
@@ -130,7 +132,7 @@ public sealed class CreateReturnCommandHandler
         await _outbox.AddAsync("Return", ret.Id, nameof(ReturnReceived),
             new ReturnReceived(_tenant.TenantId, ret.Id, ret.ReturnNumber, ret.SourceType,
                 ret.SourceId, ret.StoreId!.Value, ReturnHelpers.ToLineItems(lines),
-                DateTimeOffset.UtcNow), ct);
+                DateTimeOffset.UtcNow, ret.CustomerId, ret.CustomerPhone), ct);
 
         try
         {

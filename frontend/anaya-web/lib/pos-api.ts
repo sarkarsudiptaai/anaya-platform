@@ -449,13 +449,15 @@ export async function removeSaleLine(
 
 /**
  * POST /pos/api/sales/{id}/payments — take a payment. Methods CASH / UPI /
- * CARD / VOUCHER / CREDIT. A new payment starts AUTHORISED. `reference`
- * carries the voucher code (VOUCHER) or the customer reference (CREDIT);
+ * CARD / VOUCHER / CREDIT / POINTS / COUPON. A new payment starts AUTHORISED.
+ * `reference` carries the voucher/coupon code, the PTS claim (POINTS) or
+ * the customer id (CREDIT — free-text credit reference retired);
  * it is null for the other methods.
  */
 export async function addSalePayment(
   saleId: string,
-  input: { method: string; amount: number; reference?: string | null },
+  input: { method: string; amount: number; reference?: string | null;
+    dueDate?: string | null },
 ): Promise<MutationResult<SalePayment>> {
   return mutate<SalePayment>(`/pos/api/sales/${saleId}/payments`, {
     method: 'POST',
@@ -464,8 +466,31 @@ export async function addSalePayment(
       amount: input.amount,
       reference: input.reference ?? null,
       status: null,
+      dueDate: input.dueDate ?? null,
     }),
   });
+}
+
+/** Attach/change/clear the sale customer (Slice 10 Part B). Null = walk-in.
+ * After completion only a walk-in sale may gain a customer, via the
+ * permission-gated attach-after endpoint (pos.customer.attach). */
+export async function attachSaleCustomer(
+  saleId: string,
+  input: { customerId: string | null; customerPhone?: string | null },
+  afterCompletion = false,
+): Promise<MutationResult<Sale>> {
+  return mutate<Sale>(
+    afterCompletion
+      ? `/pos/api/sales/${saleId}/customer/attach-after`
+      : `/pos/api/sales/${saleId}/customer`,
+    {
+      method: afterCompletion ? 'POST' : 'PUT',
+      body: JSON.stringify({
+        customerId: input.customerId,
+        customerPhone: input.customerPhone ?? null,
+      }),
+    },
+  );
 }
 
 /**

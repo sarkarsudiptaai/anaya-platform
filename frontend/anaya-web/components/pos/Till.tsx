@@ -6,9 +6,9 @@
 //
 // Wording and figures follow day/sell.html: "Scan or pick the goods, take
 // the payment, hand over the bill." Colgate ₹99 · Toor Dal ₹165 · Amul
-// Milk ₹66, one of each is the ₹330 bill. Customer: Meera Joshi, a
-// regular — customer linking is not wired in v1, so the till sells
-// walk-in and the receipt says so.
+// Milk ₹66, one of each is the ₹330 bill. Slice 10 Part B: customer
+// linking by mobile (phone-first identity), points/udhaar/coupon
+// tenders, walk-in one tap; offline attach from the device pack.
 'use client';
 
 import { useEffect, useRef, useState, useTransition } from 'react';
@@ -29,11 +29,18 @@ import {
   loadPackEntries,
   loadPackMeta,
   packAgeLabel,
+  packCustomers as derivePackCustomers,
   packProducts,
   searchPackProducts,
+  type PackCustomer,
   type PackMeta,
   type PackProduct,
 } from '@/lib/master-pack';
+import {
+  creditWithinLimit, maxRedeemablePoints, pointsTenderReference,
+  pointsValueRupees, requiresCustomer, udhaarAvailable,
+} from '@/lib/customer-shared';
+import CustomerPicker, { type AttachedCustomer } from './CustomerPicker';
 import {
   checkOfflinePolicy,
   loadDeviceIdentity,
@@ -56,6 +63,7 @@ import {
   resolveBarcodeAction,
   searchProductsAction,
   startSale,
+  validateCouponAction,
   voidSaleAction,
   type ProductHit,
   type TillMode,
@@ -65,7 +73,7 @@ import { changeDue, formatInr, lineTaxPaise, lineTotalPaise, paidTotal, saleTota
 /** The exact message the till actions return when the gateway is unreachable. */
 const UNREACHABLE = 'Could not reach the Anaya services.';
 
-const PAYMENT_METHODS = ['CASH', 'UPI', 'CARD', 'VOUCHER', 'CREDIT'] as const;
+const PAYMENT_METHODS = ['CASH', 'UPI', 'CARD', 'VOUCHER', 'CREDIT', 'POINTS', 'COUPON'] as const;
 type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
 const METHOD_LABELS: Record<PaymentMethod, string> = {
@@ -73,7 +81,9 @@ const METHOD_LABELS: Record<PaymentMethod, string> = {
   UPI: 'UPI',
   CARD: 'Card',
   VOUCHER: 'Voucher',
-  CREDIT: 'Credit',
+  CREDIT: 'Udhaar',
+  POINTS: 'Points',
+  COUPON: 'Coupon',
 };
 
 const VOID_REASONS = [
@@ -144,6 +154,11 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
   const [offlineOffer, setOfflineOffer] = useState(false);
   const [queuedNote, setQueuedNote] = useState<string | null>(null);
   const [packCatalogue, setPackCatalogue] = useState<PackProduct[]>([]);
+  const [packCustomerRows, setPackCustomerRows] = useState<PackCustomer[]>([]);
+  const [attachedCustomer, setAttachedCustomer] =
+    useState<AttachedCustomer | null>(null);
+  const [pointsToRedeem, setPointsToRedeem] = useState('');
+  const [creditDueDate, setCreditDueDate] = useState('');
   const [packMeta, setPackMeta] = useState<PackMeta | null>(null);
   const [identity, setIdentity] = useState<DeviceIdentity | null>(null);
   const [policyMessages, setPolicyMessages] = useState<string[]>([]);
@@ -213,6 +228,7 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
           setPackCatalogue(
             packProducts(entries, session.storeId, meta.effectivePriceListId),
           );
+          setPackCustomerRows(derivePackCustomers(entries));
         }
       } catch (e) {
         setError(
@@ -313,6 +329,8 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
         storeId: sale.storeId,
         tillId: sale.tillId,
         daySessionId: sale.daySessionId,
+        customerId: attachedCustomer?.customerId ?? sale.customerId,
+        customerPhone: attachedCustomer?.phone ?? sale.customerPhone ?? null,
         cashierId: currentUser,
         packVersionUsed: packMeta?.version ?? null,
         lines: lines.map((l) => ({
@@ -330,6 +348,7 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
           amount: p.amount,
           reference: p.reference,
           status: p.status,
+          dueDate: p.method === 'CREDIT' ? (creditDueDate || null) : null,
         })),
         override: hasOverride
           ? { approverName: overrideName.trim(), reason: overrideReason.trim() }
@@ -339,6 +358,7 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
       setSale(null);
       setLines([]);
       setPayments([]);
+      setAttachedCustomer(null);
       setOffline(false);
       setOfflineOffer(false);
       setOverrideName('');
@@ -488,6 +508,7 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
 
   function handleNewSale(): void {
     setReceipt(null);
+    setAttachedCustomer(null);
     run(() => startSale(mode, session), (r) => {
       if (r.state) applyState(r.state);
     });
@@ -724,12 +745,88 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
 
   function handlePay(): void {
     if (!sale) return;
+    // Slice 10 Part B customer tenders: identified customer only,
+    // bounded by points balance / udhaar limit / validated coupon.
+    if (requiresCustomer(method)) {
+      if (!attachedCustomer) {
+        setError('Attach a customer first — udhaar, points and coupons need an identified customer.');
+        return;
+      }
+      if (method === 'COUPON' && offline) {
+        setError('Coupons cannot be redeemed offline — coupon state is not in the device pack.');
+        return;
+      }
+      if (method === 'POINTS') {
+        const balance = attachedCustomer.summary?.loyaltyAccount?.pointsBalance
+          ?? attachedCustomer.pack?.pointsBalance ?? 0;
+        const pointValue = attachedCustomer.summary?.pointValueRupees ?? 0.25;
+        const wanted = Number(pointsToRedeem);
+        const cap = maxRedeemablePoints(balance, pointValue, remaining);
+        if (!Number.isInteger(wanted) || wanted <= 0 || wanted > cap) {
+          setError(`Redeem between 1 and ${cap} points on this bill (balance ${balance}).`);
+          return;
+        }
+        const amount = pointsValueRupees(wanted, pointValue);
+        const reference = pointsTenderReference(
+          offline ? attachedCustomer.customerId : sale.id, wanted);
+        // Offline PTS reference binds to customer (no server sale id yet);
+        // ingestion conflicts it for reconciliation, never double-spends.
+        takePayment(amount, offline
+          ? `PTS:${attachedCustomer.customerId}:${wanted}` : reference);
+        setPointsToRedeem('');
+        return;
+      }
+      if (method === 'CREDIT') {
+        const amount = Number(payAmount);
+        if (!Number.isFinite(amount) || amount <= 0) {
+          setError('Payment must be more than zero.');
+          return;
+        }
+        const credit = attachedCustomer.summary?.creditAccount ?? null;
+        const packAvailable = attachedCustomer.pack
+          ? Math.max(0, attachedCustomer.pack.udhaarLimit
+              - attachedCustomer.pack.udhaarBalance)
+          : null;
+        const within = offline
+          ? packAvailable !== null && amount <= packAvailable
+          : creditWithinLimit(credit, amount);
+        if (!within) {
+          setError(offline
+            ? `Udhaar exceeds the pack balance available (${formatInr(packAvailable ?? 0)}, stale) — bounded offline.`
+            : `Udhaar exceeds the available limit (${formatInr(udhaarAvailable(credit))}).`);
+          return;
+        }
+        takePayment(amount, attachedCustomer.customerId);
+        return;
+      }
+      // COUPON (online): validate first, tender = validated discount.
+      const code = payReference.trim();
+      if (!code) {
+        setError('Enter the coupon code.');
+        return;
+      }
+      run(
+        () => validateCouponAction(mode, code, grandTotal, attachedCustomer.customerId),
+        (r) => {
+          if (!r.ok || r.discountAmount === undefined) {
+            setError(r.error ?? 'Coupon check failed.');
+            return;
+          }
+          takePayment(Math.min(r.discountAmount, remaining), code.toUpperCase());
+        },
+      );
+      return;
+    }
     const amount = Number(payAmount);
     if (!Number.isFinite(amount) || amount <= 0) {
       setError('Payment must be more than zero.');
       return;
     }
-    const reference = payReference.trim() || null;
+    takePayment(amount, payReference.trim() || null);
+  }
+
+  function takePayment(amount: number, reference: string | null): void {
+    if (!sale) return;
     if (offline) {
       const payment: SalePayment = {
         id: `offline-payment-${crypto.randomUUID()}`,
@@ -747,13 +844,19 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
       setPayReference('');
       return;
     }
-    run(() => addPayment(mode, sale.id, { method, amount, reference }), (r) => {
-      if (r.state) {
-        applyState(r.state);
-        setPayAmount('');
-        setPayReference('');
-      }
-    });
+    run(
+      () => addPayment(mode, sale.id, {
+        method, amount, reference,
+        dueDate: method === 'CREDIT' ? (creditDueDate || null) : null,
+      }),
+      (r) => {
+        if (r.state) {
+          applyState(r.state);
+          setPayAmount('');
+          setPayReference('');
+        }
+      },
+    );
   }
 
   function handleComplete(): void {
@@ -1001,6 +1104,28 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
               </p>
             ) : null}
           </div>
+          {!receipt.sale.customerId && mode === 'live' ? (
+            <div className="mt-4 print:hidden">
+              <p className="mb-1 text-sm text-slate-300">
+                Walk-in bill — attach a customer after the sale
+                (needs the pos.customer.attach permission; points earn
+                retroactively):
+              </p>
+              <CustomerPicker
+                mode={mode} offline={false} saleId={receipt.sale.id}
+                attached={attachedCustomer}
+                packCustomers={packCustomerRows}
+                packVersion={packMeta?.version ?? null}
+                afterCompletion
+                onAttached={setAttachedCustomer}
+                onState={(state) => {
+                  applyState(state);
+                  setReceipt((prev) => prev ? { ...prev, sale: state.sale } : prev);
+                }}
+                onError={setError}
+              />
+            </div>
+          ) : null}
           <div className="mt-4 flex flex-wrap gap-2 print:hidden">
             <button type="button" className={btnPrimary} onClick={handleNewSale} disabled={isPending}>
               New sale
@@ -1055,6 +1180,23 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-5">
           <div className="lg:col-span-3">
             <Dashlet title={`Bill ${sale.invoiceNumber}`} pill={{ label: sale.status, tone: 'blue' }}>
+              <div className="mb-3">
+                <CustomerPicker
+                  mode={mode} offline={offline} saleId={sale.id}
+                  attached={attachedCustomer}
+                  packCustomers={packCustomerRows}
+                  packVersion={packMeta?.version ?? null}
+                  onAttached={(next) => {
+                    setAttachedCustomer(next);
+                    if (offline && next) {
+                      setSale({ ...sale, customerId: next.customerId,
+                        customerPhone: next.phone });
+                    }
+                  }}
+                  onState={applyState}
+                  onError={setError}
+                />
+              </div>
               <label htmlFor="till-scan" className="mb-1 block text-sm font-medium text-slate-300">
                 Scan a barcode
               </label>
@@ -1323,33 +1465,56 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
                 >
                   {method === 'VOUCHER'
                     ? 'Voucher code'
-                    : method === 'CREDIT'
-                      ? 'Customer reference'
-                      : method === 'UPI'
+                    : method === 'COUPON'
+                      ? 'Coupon code'
+                      : method === 'POINTS'
+                        ? 'Points to redeem'
+                        : method === 'CREDIT'
+                          ? 'Udhaar due date'
+                          : method === 'UPI'
                         ? 'UPI transaction id (optional)'
                         : method === 'CARD'
                           ? 'Card authorisation code (optional)'
                           : 'Reference (optional)'}
                 </label>
-                <input
-                  id="pay-reference"
-                  type="text"
-                  value={payReference}
-                  onChange={(e) => setPayReference(e.target.value)}
-                  placeholder={
-                    method === 'VOUCHER'
-                      ? 'Enter the voucher code'
-                      : method === 'CREDIT'
-                        ? 'Who is this credit sale for?'
-                        : method === 'UPI'
-                          ? 'e.g. the UPI transaction id'
-                          : method === 'CARD'
-                            ? 'e.g. the authorisation code'
-                            : 'e.g. a till note or reference'
-                  }
-                  className={inputClass}
-                  autoComplete="off"
-                />
+                {method === 'POINTS' ? (
+                  <input id="pay-reference" type="number" min={1} step={1}
+                    value={pointsToRedeem}
+                    onChange={(e) => setPointsToRedeem(e.target.value)}
+                    placeholder="How many points?"
+                    className={inputClass} autoComplete="off" />
+                ) : method === 'CREDIT' ? (
+                  <input id="pay-reference" type="date"
+                    value={creditDueDate}
+                    onChange={(e) => setCreditDueDate(e.target.value)}
+                    className={inputClass} autoComplete="off" />
+                ) : (
+                  <input
+                    id="pay-reference"
+                    type="text"
+                    value={payReference}
+                    onChange={(e) => setPayReference(e.target.value)}
+                    placeholder={
+                      method === 'VOUCHER'
+                        ? 'Enter the voucher code'
+                        : method === 'COUPON'
+                          ? 'Enter the coupon code (one per bill)'
+                          : method === 'UPI'
+                            ? 'e.g. the UPI transaction id'
+                            : method === 'CARD'
+                              ? 'e.g. the authorisation code'
+                              : 'e.g. a till note or reference'
+                    }
+                    className={inputClass}
+                    autoComplete="off"
+                  />
+                )}
+                {requiresCustomer(method) && !attachedCustomer ? (
+                  <p className="mt-1 text-xs text-amber-200">
+                    Attach a customer above first — no walk-in udhaar,
+                    points or coupon.
+                  </p>
+                ) : null}
               </div>
 
               <label htmlFor="pay-amount" className="mb-1 mt-3 block text-sm font-medium text-slate-300">

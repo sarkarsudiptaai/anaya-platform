@@ -305,14 +305,14 @@ public sealed class HandlerTests
 
         // 38, not the blueprint's 36 — see the DomainTests header: the
         // catalog's own module list is 16 modules x 2 + 6 identity codes.
-        db.Permissions.Should().HaveCount(70);
+        db.Permissions.Should().HaveCount(81);
         db.Permissions.Select(p => p.Code).Should()
             .BeEquivalentTo(PermissionCatalog.All);
         db.Permissions.Should().OnlyContain(p => p.TenantId == tenant.Id);
 
         var ownerRole = db.Roles.Single(r => r.Code == "OWNER");
         db.RolePermissions.Where(rp => rp.RoleId == ownerRole.Id)
-            .Should().HaveCount(70);
+            .Should().HaveCount(81);
 
         db.Organisations.Should().HaveCount(1);
         db.Organisations[0].TenantId.Should().Be(tenant.Id);

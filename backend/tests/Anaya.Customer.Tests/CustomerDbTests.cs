@@ -3,6 +3,7 @@ using Anaya.Customer.Application.Commands.Customers;
 using Anaya.Customer.Application.Commands.CustomerAddresses;
 using Anaya.Customer.Application.Commands.LoyaltyAccounts;
 using Anaya.Customer.Application.Commands.LoyaltyTiers;
+using Anaya.Customer.Application.Services;
 using Anaya.Customer.Domain;
 using Anaya.Customer.Infrastructure;
 using Anaya.Customer.Infrastructure.Repositories;
@@ -22,7 +23,7 @@ namespace Anaya.Customer.Tests;
 /// rows, and the real <c>EfInboxStore</c> records an event id exactly once —
 /// the second recording returns false.
 ///
-/// The schema is sql/11_customer.sql (7 tables, schema "customer"), run by
+/// The schema is sql/11_customer.sql (schema "customer", incl. Slice 10 tables), run by
 /// Babi — never by EF migrations. These tests assume it is already applied
 /// to the database CUSTOMER_TEST_CONNECTION points at.
 /// </summary>
@@ -46,7 +47,7 @@ public sealed class CustomerDbTests : IClassFixture<TestFixture>
             var tenant = new FixedTenantProvider(_fixture.TenantId);
             var handler = new CreateCustomerCommandHandler(
                 new CustomerRepository(db), db,
-                new OutboxWriter(db, tenant), tenant);
+                new OutboxWriter(db, tenant), tenant, new CustomerIdentityOptions());
 
             var result = await handler.Handle(
                 new CreateCustomerCommand(new CreateCustomerRequest(
@@ -97,7 +98,7 @@ public sealed class CustomerDbTests : IClassFixture<TestFixture>
             var tiers = new LoyaltyTierRepository(db);
             var addresses = new CustomerAddressRepository(db);
 
-            var created = await new CreateCustomerCommandHandler(customers, db, outbox, tenant)
+            var created = await new CreateCustomerCommandHandler(customers, db, outbox, tenant, new CustomerIdentityOptions())
                 .Handle(new CreateCustomerCommand(new CreateCustomerRequest(
                     code, "Meera Joshi", "9876543210", "meera@example.com", null)),
                     CancellationToken.None);
@@ -126,8 +127,11 @@ public sealed class CustomerDbTests : IClassFixture<TestFixture>
             accountId = enrolled.Value!.Id;
             enrolled.Value.PointsBalance.Should().Be(0);
 
+            var posting = new LoyaltyPostingService(customers, accounts, transactions,
+                new LoyaltyPointsLotRepository(db), tiers,
+                new CustomerAuditLogRepository(db), outbox, tenant, new LoyaltyOptions());
             var earned = await new EarnPointsCommandHandler(
-                    accounts, transactions, tiers, customers, db, outbox, tenant)
+                    accounts, customers, posting, db)
                 .Handle(new EarnPointsCommand(accountId,
                     new EarnPointsRequest(120, null)),
                     CancellationToken.None);
@@ -136,7 +140,7 @@ public sealed class CustomerDbTests : IClassFixture<TestFixture>
             earned.Value.Tier.Should().Be("SILVER-" + code[5..]);
 
             var redeemed = await new RedeemPointsCommandHandler(
-                    accounts, transactions, tiers, customers, db, outbox, tenant)
+                    accounts, customers, posting, db)
                 .Handle(new RedeemPointsCommand(accountId,
                     new RedeemPointsRequest(40, null)),
                     CancellationToken.None);
@@ -201,14 +205,14 @@ public sealed class CustomerDbTests : IClassFixture<TestFixture>
 
         using (var db = _fixture.CreateDbContext())
         {
-            db.Customers.Add(Domain.Customer.Create(code, "Meera Joshi", null, null, null).Value!);
+            db.Customers.Add(Domain.Customer.Create(code, "Meera Joshi", "9876543210", null, null).Value!);
             await db.SaveChangesAsync();
         }
 
         // Same code, second customer.
         using (var db = _fixture.CreateDbContext())
         {
-            db.Customers.Add(Domain.Customer.Create(code, "Arjun Rao", null, null, null).Value!);
+            db.Customers.Add(Domain.Customer.Create(code, "Arjun Rao", "9876543211", null, null).Value!);
             Func<Task> act = async () => await db.SaveChangesAsync();
             await act.Should().ThrowAsync<DbUpdateException>();
         }
@@ -268,7 +272,7 @@ public sealed class CustomerDbTests : IClassFixture<TestFixture>
 
         using (var db = _fixture.CreateDbContext())
         {
-            var customer = Domain.Customer.Create(code, "Meera Joshi", null, null, null).Value!;
+            var customer = Domain.Customer.Create(code, "Meera Joshi", "9876543210", null, null).Value!;
             db.Customers.Add(customer);
             await db.SaveChangesAsync();
             db.LoyaltyAccounts.Add(LoyaltyAccount.Create(customer.Id).Value!);

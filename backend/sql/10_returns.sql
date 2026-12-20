@@ -182,3 +182,13 @@ COMMENT ON TABLE inbox_events IS 'Events received from other services, each proc
 
 CREATE INDEX idx_inbox_events_tenant ON inbox_events (tenant_id);
 CREATE INDEX idx_inbox_events_status ON inbox_events (status);
+
+-- Slice 10 Part B: customer phone captured at return receipt;
+-- UDHAAR/POINTS refund methods (refund lands in Customer). Existing
+-- DBs: run once.
+ALTER TABLE returns ADD COLUMN IF NOT EXISTS customer_phone text;
+COMMENT ON COLUMN returns.customer_phone IS 'Normalised phone captured at receipt (D-3 phone-first identity).';
+ALTER TABLE refunds DROP CONSTRAINT IF EXISTS refunds_method_check;
+ALTER TABLE refunds DROP CONSTRAINT IF EXISTS "CK_Refunds_Method";
+ALTER TABLE refunds ADD CONSTRAINT refunds_method_check
+    CHECK (method IN ('CASH','UPI','CARD','BANK','UDHAAR','POINTS'));

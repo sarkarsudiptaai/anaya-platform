@@ -1,5 +1,6 @@
 using Anaya.Customer.Application.Repositories;
 using Anaya.Customer.Domain;
+using Microsoft.EntityFrameworkCore;
 
 namespace Anaya.Customer.Infrastructure.Repositories;
 
@@ -9,5 +10,12 @@ public sealed class LoyaltyTransactionRepository : EfRepository<LoyaltyTransacti
     public LoyaltyTransactionRepository(CustomerDbContext db)
         : base(db)
     {
+    }
+
+    public async Task<LoyaltyTransaction?> GetByIdempotencyKeyAsync(
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        return await Set.FirstOrDefaultAsync(
+            t => t.IdempotencyKey == idempotencyKey, ct);
     }
 }

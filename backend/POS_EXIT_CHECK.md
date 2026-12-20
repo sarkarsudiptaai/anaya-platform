@@ -524,3 +524,52 @@ and starts no sale; label queue at `/api/handheld/labels` is PRINTED
 only on explicit mark, reprint is a linked job. Offline
 COUNT/RECEIVE_DRAFT/PICK_CONFIRM/SCAN_DEDUCT documents must carry
 scanned lines; the ingested event now carries them to consumers.
+
+## Slice 10 Part B addendum — till customer linking + customer pack (2026-12-20)
+
+Prerequisites: Slice 10 Part A live (CUSTOMER_EXIT_CHECK §7); run the
+Part B DDL blocks in `sql/08_pos.sql` + `sql/10_returns.sql` once;
+re-seed Identity permissions (catalog 81, new `pos.customer.attach`)
+and re-login (cashier must NOT have it, manager must).
+
+1. **Attach pre-completion:** draft sale → `PUT /pos/api/sales/{id}/customer`
+   `{customerId, customerPhone}` → sale shows customer + phone snapshot;
+   change customer, then clear with `customerId: null` (walk-in).
+   Audit rows `CUSTOMER_ATTACHED`/`CUSTOMER_DETACHED`, phone masked.
+2. **Customer tenders fail-closed:** walk-in sale + CREDIT/POINTS/COUPON
+   payment → 400. Attached customer + CREDIT with free-text reference →
+   400; reference = customer id + due date → AUTHORISED. POINTS with
+   reference `PTS:{saleId}:{points}` → AUTHORISED; malformed → 400.
+   COUPON code normalised uppercase. Changing/detaching the customer
+   while a counting customer tender exists → 400 (remove tender first).
+3. **Completion settle:** till completes a sale with POINTS + COUPON +
+   CREDIT tenders → Customer balances move exactly once (points down,
+   coupon REDEEMED against the sale, udhaar due up), tenders CAPTURED,
+   sale COMPLETED, earn posts. Retry completion after a lost response:
+   no double debit/redeem. Over-limit udhaar → completion refused,
+   sale stays DRAFT. Void the sale → redeem/coupon/udhaar reversed by
+   the Customer consumer, earn clawed back.
+4. **Attach-after:** completed walk-in sale → cashier
+   `POST /pos/api/sales/{id}/customer/attach-after` → 403; manager →
+   200, audit `CUSTOMER_ATTACHED_AFTER_SALE`, points earn once
+   (redeliver `PosSaleCustomerAttached`: no second earn). Completed
+   sale with a customer: attach-after/change/detach all refused.
+5. **Customer pack producer:** quick-create + earn + set udhaar limit
+   in Customer → device snapshot/delta contains `CUSTOMER` rows
+   (scope ALL) with phone/name/tier/points/udhaar/consent only — no
+   address/email. Merge two customers → loser delta is forced BLOCK
+   with survivor pointer, PII gone; survivor snapshot shows combined
+   balances. Erase → forced DELETE delta; fresh snapshot excludes the
+   erased customer. Bootstrap on an existing tenant:
+   `POST /customer/api/customers/till-sync/republish`, then snapshot.
+6. **Offline:** enrol device, sync pack, go offline: attach by phone
+   from pack (stale label with pack version), points/udhaar bounded
+   by pack figures, coupon refused offline, quick-create refused.
+   Queue + sync a sale with POINTS/CREDIT tenders → sale ingested,
+   conflicts `LOYALTY_REDEEM_OFFLINE`/`CREDIT_OFFLINE` opened, no
+   Customer debit/redeem posted silently; manager reconciles.
+   Attach a customer not in the pack → `CUSTOMER_UNKNOWN_OFFLINE`.
+7. **Browser:** sell screen picker (lookup, quick-create + consent,
+   walk-in), points/udhaar shown, Udhaar/Points/Coupon tenders,
+   receipt attach-after; `/app/customers` search/profile/merge/erase
+   gating. Demo figures only with `ANAYA_DEMO=1`.

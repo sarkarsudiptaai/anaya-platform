@@ -1,6 +1,7 @@
 using System.Text;
 using Anaya.Customer.Api;
 using Anaya.Customer.Application;
+using Anaya.Customer.Application.Consumers;
 using Anaya.Customer.Infrastructure;
 using Anaya.Shared.Kernel;
 using Anaya.Shared.Security;
@@ -79,16 +80,19 @@ builder.Services.AddSwaggerGen(options =>
     });
 });
 
-// No event consumers in this service: Customer owns the retail (B2C) customer
-// master and the loyalty programme, and publishes its own events
-// (CustomerCreated, LoyaltyAccountCreated, LoyaltyPointsEarned/Redeemed/
-// Adjusted, LoyaltyTierChanged). It consumes nothing — points are earned
-// through this API by the till/POS, not by consuming PosSaleCompleted: a
-// sale-earned-points consumer would need the earn rule (points per rupee,
-// tier multiplier), which the DDL does not specify, so no consumer is
-// invented here (see the Events.cs contract comment). The tenant-override
-// registration above stays in place for the first future consumer (§7).
+// Slice 10 Part A consumers: earn on PosSaleCompleted, clawback/reversal
+// on PosSaleVoided, proportional clawback on ReturnRefunded — inbox-
+// idempotent, tenant override from the event. Plus the scheduled points-
+// expiry sweep, which also emits the loyalty liability feed for Finance.
+builder.Services.AddScoped<PosSaleCompletedHandler>();
+builder.Services.AddScoped<PosSaleVoidedHandler>();
+builder.Services.AddScoped<ReturnRefundedHandler>();
 builder.Services.AddHostedService<OutboxRelayWorker>();
+builder.Services.AddHostedService<PosSaleCompletedConsumerWorker>();
+builder.Services.AddHostedService<PosSaleCustomerAttachedConsumerWorker>();
+builder.Services.AddHostedService<PosSaleVoidedConsumerWorker>();
+builder.Services.AddHostedService<ReturnRefundedConsumerWorker>();
+builder.Services.AddHostedService<PointsExpiryWorker>();
 builder.Services.AddHealthChecks().AddDbContextCheck<CustomerDbContext>("customer-db");
 
 var app = builder.Build();

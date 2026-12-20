@@ -292,3 +292,25 @@ DBs. Partials in BUILD_NOTES Slice 9. Verification: Anaya.sln Release
 0/0, harness 16/16 new facts, frontend tsc/vitest 165/165/lint/next
 build green. Live proof owed on Babi's machine. Next: Slice 10 customer
 / loyalty identity (D-3 identity-key freeze is Babi's input at start).
+
+## Slice 10 — customer / loyalty identity (built 2026-12-20, not checked in)
+
+D-3 frozen by Babi 2026-12-20: phone-first customer identity
+(normalised mobile is the key). Part A backend core: dedupe/merge/
+consent/privacy, loyalty earn/clawback/expiry/liability, redeem,
+campaigns/coupons, udhaar, idempotency. Part B: till linking
+(lookup/quick-create/consent, attach pre/post-completion with
+`pos.customer.attach`, walk-in), CREDIT/POINTS/COUPON tenders
+fail-closed with completion settle against Customer, customer
+device-pack producer (privacy-scoped snapshot/delta, merge/erase
+tombstones, republish bootstrap), offline pack attach with typed
+conflicts, returns refund to udhaar/points, `/app/customers` +
+till picker screens. Permissions 70 → 81 (re-seed + re-login);
+SQL blocks in 11_customer (Part A) and 08_pos/10_returns (Part B),
+all copies, run once on existing DBs. Deferred: gift cards +
+liability posting → Finance Slice 12; coupon stacking → Slice 11
+S-E9.7. Verification: Anaya.sln Release 0/0, harness Part A
+179/179 + Part B 27/27, frontend tsc clean / vitest 172/172 /
+lint clean / next build green. Live proof owed on Babi's machine
+(CUSTOMER_EXIT_CHECK §7–8, POS_EXIT_CHECK Part B addendum). Next:
+Slice 11 pricing/promotions depth (incl. S-E9.7 coupon stacking).

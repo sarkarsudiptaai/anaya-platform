@@ -53,6 +53,8 @@ export type OfflinePaymentDraft = {
   amount: number;
   reference: string | null;
   status?: string | null;
+  /** Udhaar due date (CREDIT tender, Slice 10 Part B). */
+  dueDate?: string | null;
 };
 
 export type OfflineOverride = {
@@ -73,6 +75,7 @@ export type OfflineSaleDraft = {
   tillId: string;
   daySessionId: string | null;
   customerId?: string | null;
+  customerPhone?: string | null;
   cashierId?: string | null;
   packVersionUsed?: number | null;
   grandTotal: number;
@@ -133,6 +136,7 @@ export function newOfflineDraft(input: {
   tillId: string;
   daySessionId: string | null;
   customerId?: string | null;
+  customerPhone?: string | null;
   cashierId?: string | null;
   packVersionUsed?: number | null;
   reference?: string | null;
@@ -152,6 +156,7 @@ export function newOfflineDraft(input: {
     tillId: input.tillId,
     daySessionId: input.daySessionId,
     customerId: input.customerId ?? null,
+    customerPhone: input.customerPhone ?? null,
     cashierId: input.cashierId ?? null,
     packVersionUsed: input.packVersionUsed ?? null,
     grandTotal: input.grandTotal ?? draftGrandTotal(input.lines),

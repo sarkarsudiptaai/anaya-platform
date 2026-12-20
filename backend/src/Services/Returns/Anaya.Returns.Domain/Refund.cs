@@ -24,6 +24,13 @@ public sealed class Refund : IAuditable
     public const string Upi = "UPI";
     public const string Card = "CARD";
     public const string Bank = "BANK";
+    // Slice 10 Part B: refund lands in Customer — udhaar repaid or
+    // points credited — only against an identified customer.
+    public const string Udhaar = "UDHAAR";
+    public const string Points = "POINTS";
+
+    public static bool RequiresCustomer(string method) =>
+        method is Udhaar or Points;
 
     public Guid Id { get; private set; }
     public Guid TenantId { get; set; }
@@ -65,10 +72,10 @@ public sealed class Refund : IAuditable
                 "Amount must be greater than zero."));
         }
 
-        if (method is not (Cash or Upi or Card or Bank))
+        if (method is not (Cash or Upi or Card or Bank or Udhaar or Points))
         {
             return Result<Refund>.Failure(Errors.Validation(
-                "Method must be CASH, UPI, CARD or BANK."));
+                "Method must be CASH, UPI, CARD, BANK, UDHAAR or POINTS."));
         }
 
         return Result<Refund>.Success(new Refund(returnId, amount, method));

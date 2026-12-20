@@ -31,6 +31,13 @@ public sealed class SyncConflict : IAuditable
     public const string ClockSkew = "CLOCK_SKEW";
     public const string SequenceGap = "SEQUENCE_GAP";
     public const string DuplicateMismatch = "DUPLICATE_MISMATCH";
+    // Slice 10 Part B: offline customer tenders captured against the
+    // device pack (stale balance) — accepted with the sale, never
+    // silently double-spent; a manager reconciles against Customer.
+    public const string LoyaltyRedeemOffline = "LOYALTY_REDEEM_OFFLINE";
+    public const string CouponOffline = "COUPON_OFFLINE";
+    public const string CreditOffline = "CREDIT_OFFLINE";
+    public const string CustomerUnknownOffline = "CUSTOMER_UNKNOWN_OFFLINE";
 
     // Executed resolution actions (S-E4.3).
     public const string AcceptChargedPrice = "ACCEPT_CHARGED_PRICE";

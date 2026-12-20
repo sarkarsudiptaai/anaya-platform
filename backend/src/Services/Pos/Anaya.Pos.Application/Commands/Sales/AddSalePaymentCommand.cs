@@ -11,7 +11,14 @@ namespace Anaya.Pos.Application.Commands.Sales;
 /// rules: electronic tenders (UPI/CARD/VOUCHER) need a reference and the
 /// reference is unique — the same UPI/voucher reference cannot spend
 /// twice; non-cash tenders are capped at the grand total (change is
-/// cash-only); CREDIT needs a linked customer and a due date. Tender
+/// cash-only). Slice 10 Part B: CREDIT/POINTS/COUPON only against an
+/// identified customer on the sale (fail-closed, never walk-in);
+/// CREDIT reference must BE the customer id (free-text credit reference
+/// retired) + due date, and the udhaar limit itself is enforced by the
+/// Customer debit at completion; POINTS reference carries the points
+/// claim ("PTS:{saleId}:{points}"), COUPON reference is the coupon code
+/// (single-use uniqueness). Redeem/debit against Customer happens at
+/// completion and the tender captures only after it succeeds. Tender
 /// correction pre-completion is remove + re-add (audited).
 /// </summary>
 public sealed record AddSalePaymentCommand(Guid SaleId, AddSalePaymentRequest Request,
@@ -25,7 +32,7 @@ public sealed class AddSalePaymentCommandValidator : AbstractValidator<AddSalePa
         RuleFor(x => x.SaleId).NotEmpty();
         RuleFor(x => x.Request.Method).NotEmpty()
             .Must(m => Domain.SalePayment.Methods.Contains(m.Trim().ToUpperInvariant()))
-            .WithMessage("Method must be CASH, UPI, CARD, VOUCHER or CREDIT.");
+            .WithMessage("Method must be CASH, UPI, CARD, VOUCHER, CREDIT, POINTS or COUPON.");
         RuleFor(x => x.Request.Amount).GreaterThan(0);
         RuleFor(x => x.Request.Status).Must(s => s is null
                 || Domain.SalePayment.Statuses.Contains(s.Trim().ToUpperInvariant()))
@@ -47,6 +54,24 @@ public sealed class AddSalePaymentCommandHandler
         _payments = payments;
         _uow = uow;
     }
+
+    /// <summary>POINTS claim reference: PTS:{saleId}:{points&gt;0} — unique
+    /// per sale so the tender-reference guard never collides across bills,
+    /// and the completion orchestration can read the points to redeem.</summary>
+    public static bool IsPointsReference(string? reference, Guid saleId)
+    {
+        if (string.IsNullOrWhiteSpace(reference)) return false;
+        var parts = reference.Trim().Split(':');
+        return parts.Length == 3
+            && parts[0].Equals("PTS", StringComparison.OrdinalIgnoreCase)
+            && Guid.TryParse(parts[1], out var refSale) && refSale == saleId
+            && int.TryParse(parts[2], out var points) && points > 0;
+    }
+
+    public static int PointsFromReference(string? reference) =>
+        reference is not null
+            && int.TryParse(reference.Trim().Split(':').ElementAtOrDefault(2),
+                out var points) && points > 0 ? points : 0;
 
     private async Task<List<Domain.SalePayment>> ListPaymentsAsync(Guid saleId,
         CancellationToken ct)
@@ -82,20 +107,40 @@ public sealed class AddSalePaymentCommandHandler
         var request = cmd.Request;
         var method = request.Method.Trim().ToUpperInvariant();
         if (method is Domain.SalePayment.Upi or Domain.SalePayment.Card
-                or Domain.SalePayment.Voucher
+                or Domain.SalePayment.Voucher or Domain.SalePayment.Points
+                or Domain.SalePayment.Coupon
             && string.IsNullOrWhiteSpace(request.Reference))
         {
             return Result<SalePaymentResponse>.Failure(Errors.Validation(
                 $"{method} payment needs its transaction/voucher reference."));
         }
+        if (Domain.SalePayment.RequiresCustomer(method) && sale.CustomerId is null)
+        {
+            return Result<SalePaymentResponse>.Failure(Errors.Validation(
+                $"{method} tender needs an identified customer on the sale " +
+                "— attach the customer by phone first (walk-in cannot " +
+                "take credit, points or coupon tenders)."));
+        }
         if (method == Domain.SalePayment.Credit)
         {
-            if (sale.CustomerId is null)
-                return Result<SalePaymentResponse>.Failure(Errors.Validation(
-                    "CREDIT tender needs a linked customer on the sale."));
             if (request.DueDate is null)
                 return Result<SalePaymentResponse>.Failure(Errors.Validation(
                     "CREDIT tender needs a due date."));
+            // Free-text credit reference retired (Slice 10 Part B): the
+            // reference, when given, must be the attached customer id.
+            if (!string.IsNullOrWhiteSpace(request.Reference)
+                && (!Guid.TryParse(request.Reference.Trim(), out var refCustomer)
+                    || refCustomer != sale.CustomerId!.Value))
+                return Result<SalePaymentResponse>.Failure(Errors.Validation(
+                    "CREDIT reference must be the attached customer id — " +
+                    "free-text credit references are not accepted."));
+        }
+        if (method == Domain.SalePayment.Points
+            && !IsPointsReference(request.Reference, cmd.SaleId))
+        {
+            return Result<SalePaymentResponse>.Failure(Errors.Validation(
+                "POINTS reference must carry the points claim as " +
+                "PTS:{saleId}:{points}."));
         }
         if (!string.IsNullOrWhiteSpace(request.Reference)
             && method != Domain.SalePayment.Cash)
@@ -122,8 +167,13 @@ public sealed class AddSalePaymentCommandHandler
                     $"exceed the bill total ({sale.GrandTotal}) — change is " +
                     "given in cash only."));
         }
+        var tenderReference = method == Domain.SalePayment.Credit
+            ? sale.CustomerId!.Value.ToString()
+            : method == Domain.SalePayment.Coupon
+                ? request.Reference!.Trim().ToUpperInvariant()
+                : request.Reference;
         var created = Domain.SalePayment.Create(cmd.SaleId, request.Method, request.Amount,
-            request.Reference, request.Status);
+            tenderReference, request.Status);
         if (created.IsFailure)
         {
             return Result<SalePaymentResponse>.Failure(created.Error!);

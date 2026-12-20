@@ -68,23 +68,25 @@ public sealed class DomainTests
     }
 
     [Fact]
-    public void Customer_Create_ExplicitIdentityKeyType_Kept()
+    public void Customer_Create_NonPhoneIdentityKey_Rejected_D3Frozen()
     {
-        var customer = Domain.Customer.Create("CUST-1", "Meera Joshi", null, null, "EMAIL").Value!;
-
-        customer.IdentityKeyType.Should().Be("EMAIL");
+        // D-3 frozen by Babi 2026-12-20: phone-first, no other key.
+        Domain.Customer.Create("CUST-1", "Meera Joshi", "9876543210", null, "EMAIL")
+            .IsFailure.Should().BeTrue();
+        Domain.Customer.Create("CUST-1", "Meera Joshi", null, null, null)
+            .IsFailure.Should().BeTrue();
     }
 
     [Fact]
     public void Customer_Create_EmptyCode_Fails()
     {
-        Domain.Customer.Create("", "Meera Joshi", null, null, null).IsFailure.Should().BeTrue();
+        Domain.Customer.Create("", "Meera Joshi", "9876543210", null, null).IsFailure.Should().BeTrue();
     }
 
     [Fact]
     public void Customer_Create_EmptyFullName_Fails()
     {
-        Domain.Customer.Create("CUST-1", "", null, null, null).IsFailure.Should().BeTrue();
+        Domain.Customer.Create("CUST-1", "", "9876543210", null, null).IsFailure.Should().BeTrue();
     }
 
     [Fact]
@@ -96,7 +98,7 @@ public sealed class DomainTests
     [Fact]
     public void Customer_Create_BlankEmail_WhenGiven_Fails()
     {
-        Domain.Customer.Create("CUST-1", "Meera Joshi", null, "   ", null).IsFailure.Should().BeTrue();
+        Domain.Customer.Create("CUST-1", "Meera Joshi", "9876543210", "   ", null).IsFailure.Should().BeTrue();
     }
 
     [Fact]
@@ -104,13 +106,13 @@ public sealed class DomainTests
     {
         var customer = Domain.Customer.Create("CUST-1", "Meera Joshi", "9876543210", null, null).Value!;
 
-        var updated = customer.Update("Meera J", "9999999999", "meera@example.com", "EMAIL");
+        var updated = customer.Update("Meera J", "9999999999", "meera@example.com", null);
 
         updated.IsSuccess.Should().BeTrue();
         customer.FullName.Should().Be("Meera J");
         customer.Phone.Should().Be("9999999999");
         customer.Email.Should().Be("meera@example.com");
-        customer.IdentityKeyType.Should().Be("EMAIL");
+        customer.IdentityKeyType.Should().Be(Domain.Customer.IdentityKeyPhone);
         customer.Code.Should().Be("CUST-1");
     }
 
@@ -128,7 +130,7 @@ public sealed class DomainTests
     [Fact]
     public void Customer_Deactivate_FromActive_Succeeds_ThenActivate_Succeeds()
     {
-        var customer = Domain.Customer.Create("CUST-1", "Meera Joshi", null, null, null).Value!;
+        var customer = Domain.Customer.Create("CUST-1", "Meera Joshi", "9876543210", null, null).Value!;
 
         customer.Deactivate().IsSuccess.Should().BeTrue();
         customer.Status.Should().Be(Domain.Customer.Inactive);
@@ -140,7 +142,7 @@ public sealed class DomainTests
     [Fact]
     public void Customer_Deactivate_Twice_Fails()
     {
-        var customer = Domain.Customer.Create("CUST-1", "Meera Joshi", null, null, null).Value!;
+        var customer = Domain.Customer.Create("CUST-1", "Meera Joshi", "9876543210", null, null).Value!;
         customer.Deactivate();
 
         customer.Deactivate().IsFailure.Should().BeTrue();
@@ -150,7 +152,7 @@ public sealed class DomainTests
     [Fact]
     public void Customer_Activate_WhenActive_Fails()
     {
-        var customer = Domain.Customer.Create("CUST-1", "Meera Joshi", null, null, null).Value!;
+        var customer = Domain.Customer.Create("CUST-1", "Meera Joshi", "9876543210", null, null).Value!;
 
         customer.Activate().IsFailure.Should().BeTrue();
         customer.Status.Should().Be(Domain.Customer.Active);

@@ -16,16 +16,18 @@ public sealed record UpdateReturnLineRequest(string Condition, decimal QtyRestoc
 
 public sealed record CreateReturnRequest(string ReturnNumber, string SourceType, Guid SourceId,
     Guid? StoreId, Guid? CustomerId, string ReasonCode, DateOnly ReturnDate,
-    string IdempotencyKey, IReadOnlyList<AddReturnLineRequest> Lines);
+    string IdempotencyKey, IReadOnlyList<AddReturnLineRequest> Lines,
+    string? CustomerPhone = null);
 
 public sealed record ReturnResponse(Guid Id, string ReturnNumber, string SourceType,
     Guid SourceId, Guid? StoreId, Guid? CustomerId, string Status, string ReasonCode,
     DateOnly ReturnDate, string IdempotencyKey,
-    DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, int Version)
+    DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, int Version,
+    string? CustomerPhone = null)
 {
     public static ReturnResponse From(Return e) => new(e.Id, e.ReturnNumber, e.SourceType,
         e.SourceId, e.StoreId, e.CustomerId, e.Status, e.ReasonCode, e.ReturnDate,
-        e.IdempotencyKey, e.CreatedAt, e.UpdatedAt, e.Version);
+        e.IdempotencyKey, e.CreatedAt, e.UpdatedAt, e.Version, e.CustomerPhone);
 }
 
 public sealed record ReturnLineResponse(Guid Id, Guid ReturnId, Guid SkuId,

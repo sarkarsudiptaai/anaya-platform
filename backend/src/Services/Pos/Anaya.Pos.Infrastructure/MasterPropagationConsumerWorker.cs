@@ -31,6 +31,15 @@ public sealed class MasterPropagationConsumerWorker : BackgroundService
         nameof(CatalogUomCreated), nameof(CatalogUomUpdated),
         nameof(CatalogTaxSlabCreated), nameof(CatalogHsnMasterCreated),
         nameof(PricingPriceChanged), nameof(PricingPromotionCreated),
+        // Slice 10 Part B customer pack producer.
+        nameof(CustomerCreated), nameof(CustomerUpdated),
+        nameof(CustomerTillSnapshotChanged), nameof(CustomerConsentChanged),
+        nameof(CustomerMerged), nameof(CustomerErased),
+        nameof(LoyaltyPointsEarned), nameof(LoyaltyPointsRedeemed),
+        nameof(LoyaltyPointsAdjusted), nameof(LoyaltyPointsClawedBack),
+        nameof(LoyaltyPointsExpired), nameof(LoyaltyTierChanged),
+        nameof(CustomerCreditLimitChanged), nameof(CustomerCreditDebited),
+        nameof(CustomerCreditRepaid),
     };
     private static readonly TimeSpan ReconnectDelay = TimeSpan.FromSeconds(30);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -134,6 +143,51 @@ public sealed class MasterPropagationConsumerWorker : BackgroundService
                     body, e => e.TenantId, tenantOverride,
                     e => handler.HandleAsync(e, CancellationToken.None)),
                 nameof(PricingPromotionCreated) => await DispatchAsync<PricingPromotionCreated>(
+                    body, e => e.TenantId, tenantOverride,
+                    e => handler.HandleAsync(e, CancellationToken.None)),
+                nameof(CustomerCreated) => await DispatchAsync<CustomerCreated>(
+                    body, e => e.TenantId, tenantOverride,
+                    e => handler.HandleAsync(e, CancellationToken.None)),
+                nameof(CustomerUpdated) => await DispatchAsync<CustomerUpdated>(
+                    body, e => e.TenantId, tenantOverride,
+                    e => handler.HandleAsync(e, CancellationToken.None)),
+                nameof(CustomerTillSnapshotChanged) => await DispatchAsync<CustomerTillSnapshotChanged>(
+                    body, e => e.TenantId, tenantOverride,
+                    e => handler.HandleAsync(e, CancellationToken.None)),
+                nameof(CustomerConsentChanged) => await DispatchAsync<CustomerConsentChanged>(
+                    body, e => e.TenantId, tenantOverride,
+                    e => handler.HandleAsync(e, CancellationToken.None)),
+                nameof(CustomerMerged) => await DispatchAsync<CustomerMerged>(
+                    body, e => e.TenantId, tenantOverride,
+                    e => handler.HandleAsync(e, CancellationToken.None)),
+                nameof(CustomerErased) => await DispatchAsync<CustomerErased>(
+                    body, e => e.TenantId, tenantOverride,
+                    e => handler.HandleAsync(e, CancellationToken.None)),
+                nameof(LoyaltyPointsEarned) => await DispatchAsync<LoyaltyPointsEarned>(
+                    body, e => e.TenantId, tenantOverride,
+                    e => handler.HandleAsync(e, CancellationToken.None)),
+                nameof(LoyaltyPointsRedeemed) => await DispatchAsync<LoyaltyPointsRedeemed>(
+                    body, e => e.TenantId, tenantOverride,
+                    e => handler.HandleAsync(e, CancellationToken.None)),
+                nameof(LoyaltyPointsAdjusted) => await DispatchAsync<LoyaltyPointsAdjusted>(
+                    body, e => e.TenantId, tenantOverride,
+                    e => handler.HandleAsync(e, CancellationToken.None)),
+                nameof(LoyaltyPointsClawedBack) => await DispatchAsync<LoyaltyPointsClawedBack>(
+                    body, e => e.TenantId, tenantOverride,
+                    e => handler.HandleAsync(e, CancellationToken.None)),
+                nameof(LoyaltyPointsExpired) => await DispatchAsync<LoyaltyPointsExpired>(
+                    body, e => e.TenantId, tenantOverride,
+                    e => handler.HandleAsync(e, CancellationToken.None)),
+                nameof(LoyaltyTierChanged) => await DispatchAsync<LoyaltyTierChanged>(
+                    body, e => e.TenantId, tenantOverride,
+                    e => handler.HandleAsync(e, CancellationToken.None)),
+                nameof(CustomerCreditLimitChanged) => await DispatchAsync<CustomerCreditLimitChanged>(
+                    body, e => e.TenantId, tenantOverride,
+                    e => handler.HandleAsync(e, CancellationToken.None)),
+                nameof(CustomerCreditDebited) => await DispatchAsync<CustomerCreditDebited>(
+                    body, e => e.TenantId, tenantOverride,
+                    e => handler.HandleAsync(e, CancellationToken.None)),
+                nameof(CustomerCreditRepaid) => await DispatchAsync<CustomerCreditRepaid>(
                     body, e => e.TenantId, tenantOverride,
                     e => handler.HandleAsync(e, CancellationToken.None)),
                 _ => null,

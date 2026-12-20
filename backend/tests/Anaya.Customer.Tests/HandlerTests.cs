@@ -9,6 +9,7 @@ using Anaya.Customer.Application.Queries.Customers;
 using Anaya.Customer.Application.Queries.LoyaltyAccounts;
 using Anaya.Customer.Application.Queries.LoyaltyTiers;
 using Anaya.Customer.Application.Repositories;
+using Anaya.Customer.Application.Services;
 using Anaya.Customer.Domain;
 using Anaya.Shared.Contracts;
 using Anaya.Shared.Kernel;
@@ -40,12 +41,9 @@ namespace Anaya.Customer.Tests;
 ///   Queries (9): Get/ListCustomer(s), Get/ListCustomerAddress(es),
 ///     GetLoyaltyAccountById, GetLoyaltyAccountByCustomer,
 ///     ListLoyaltyTransactions, Get/ListLoyaltyTier(s).
-///   Consumers (0): Customer publishes only — points are earned and redeemed
-///     through this API by the till/POS, not by an inbound event (a
-///     PosSaleCompleted consumer would need the earn rule, which the DDL
-///     does not specify). IInboxStore exists only because Infrastructure's
-///     EfInboxStore implements it (the Warehouse lesson); the DB tests still
-///     prove it records exactly once.
+///   Consumers (Slice 10 Part A): PosSaleCompleted earn, PosSaleVoided
+///     clawback/reversal, ReturnRefunded proportional clawback — covered
+///     in Slice10Tests; the DB tests prove the inbox records exactly once.
 ///   Outbox events (6, Shared.Contracts): CustomerCreated (aggregate
 ///     "Customer"), LoyaltyAccountCreated, LoyaltyPointsEarned,
 ///     LoyaltyPointsRedeemed, LoyaltyPointsAdjusted, LoyaltyTierChanged
@@ -111,7 +109,7 @@ public sealed class HandlerTests
 
         var duplicate = await world.CreateCustomerHandler().Handle(
             new CreateCustomerCommand(new CreateCustomerRequest(
-                "CUST-1001", "Someone Else", null, null, null)),
+                "CUST-1001", "Someone Else", "9876543211", null, null)),
             CancellationToken.None);
 
         duplicate.IsFailure.Should().BeTrue();
@@ -127,7 +125,7 @@ public sealed class HandlerTests
 
         var result = await world.CreateCustomerHandler().Handle(
             new CreateCustomerCommand(new CreateCustomerRequest(
-                "", "Meera Joshi", null, null, null)),
+                "", "Meera Joshi", "9876543210", null, null)),
             CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
@@ -147,14 +145,14 @@ public sealed class HandlerTests
 
         var result = await world.UpdateCustomerHandler().Handle(
             new UpdateCustomerCommand(customer.Id, new UpdateCustomerRequest(
-                "Meera J", "9999999999", "meera@example.com", "EMAIL")),
+                "Meera J", "9999999999", "meera@example.com", null)),
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
         result.Value!.Code.Should().Be("CUST-1001");
         result.Value.FullName.Should().Be("Meera J");
         result.Value.Phone.Should().Be("9999999999");
-        result.Value.IdentityKeyType.Should().Be("EMAIL");
+        result.Value.IdentityKeyType.Should().Be(Domain.Customer.IdentityKeyPhone);
         world.Outbox.Written.Should().BeEmpty();
     }
 
@@ -165,7 +163,7 @@ public sealed class HandlerTests
 
         var result = await world.UpdateCustomerHandler().Handle(
             new UpdateCustomerCommand(Guid.NewGuid(), new UpdateCustomerRequest(
-                "Meera J", null, null, null)),
+                "Meera J", "9876543210", null, null)),
             CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
@@ -180,7 +178,7 @@ public sealed class HandlerTests
 
         var result = await world.UpdateCustomerHandler().Handle(
             new UpdateCustomerCommand(customer.Id, new UpdateCustomerRequest(
-                "", null, null, null)),
+                "", "9876543210", null, null)),
             CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
@@ -899,7 +897,7 @@ public sealed class HandlerTests
     // ------------------------------------------------------------------
 
     [Fact]
-    public async Task ExpirePoints_Succeeds_RecordsAdjustTxn_NegativeDelta_EmitsAdjusted()
+    public async Task ExpirePoints_Succeeds_RecordsExpireTxn_NegativeDelta_EmitsExpired()
     {
         var world = new World();
         var (_, account) = world.SeedEnrolledCustomer("CUST-1001", balance: 100);
@@ -912,14 +910,13 @@ public sealed class HandlerTests
         result.Value!.PointsBalance.Should().Be(70);
         world.Transactions.Items.Should().ContainSingle();
         var txn = world.Transactions.Items[0];
-        // Expiry is an ADJUST with a negative delta — the DDL has no EXPIRE type.
+        // Slice 10: expiry is its own EXPIRE type + LoyaltyPointsExpired.
         txn.PointsDelta.Should().Be(-30);
-        txn.TxnType.Should().Be(LoyaltyTransaction.Adjust);
-        var adjusted = world.Outbox.Written
-            .Select(w => w.Payload).OfType<LoyaltyPointsAdjusted>().Single();
-        adjusted.PointsDelta.Should().Be(-30);
-        adjusted.Balance.Should().Be(70);
-        world.Outbox.Written.Should().NotContain(w => w.EventType == "LoyaltyPointsExpired");
+        txn.TxnType.Should().Be(LoyaltyTransaction.Expire);
+        var expired = world.Outbox.Written
+            .Select(w => w.Payload).OfType<LoyaltyPointsExpired>().Single();
+        expired.Points.Should().Be(30);
+        expired.Balance.Should().Be(70);
     }
 
     [Fact]
@@ -1352,6 +1349,9 @@ public sealed class HandlerTests
         public FakeLoyaltyTransactionRepository Transactions { get; }
         public FakeLoyaltyTierRepository Tiers { get; }
         public FakeCustomerAddressRepository Addresses { get; }
+        public FakeLoyaltyPointsLotRepository Lots { get; }
+        public FakeCustomerAuditLogRepository Audit { get; }
+        private int _seedPhoneCounter;
 
         public World()
         {
@@ -1360,12 +1360,16 @@ public sealed class HandlerTests
             Transactions = new FakeLoyaltyTransactionRepository(Db.Transactions);
             Tiers = new FakeLoyaltyTierRepository(Db.Tiers);
             Addresses = new FakeCustomerAddressRepository(Db.Addresses);
+            Lots = new FakeLoyaltyPointsLotRepository(Db.Lots);
+            Audit = new FakeCustomerAuditLogRepository(Db.Audit);
             Uow = new FakeUnitOfWork();
             Uow.RegisterFlush(Customers.Flush);
             Uow.RegisterFlush(Accounts.Flush);
             Uow.RegisterFlush(Transactions.Flush);
             Uow.RegisterFlush(Tiers.Flush);
             Uow.RegisterFlush(Addresses.Flush);
+            Uow.RegisterFlush(Lots.Flush);
+            Uow.RegisterFlush(Audit.Flush);
         }
 
         public ITenantProvider Tenant => new FixedTenantProvider(TenantId);
@@ -1373,9 +1377,9 @@ public sealed class HandlerTests
         // -- handler factories -------------------------------------------
 
         public CreateCustomerCommandHandler CreateCustomerHandler() =>
-            new(Customers, Uow, Outbox, Tenant);
+            new(Customers, Uow, Outbox, Tenant, new CustomerIdentityOptions());
         public UpdateCustomerCommandHandler UpdateCustomerHandler() =>
-            new(Customers, Uow);
+            new(Customers, Uow, new CustomerIdentityOptions());
         public DeleteCustomerCommandHandler DeleteCustomerHandler() =>
             new(Customers, Accounts, Addresses, Uow);
         public ActivateCustomerCommandHandler ActivateCustomerHandler() =>
@@ -1394,14 +1398,16 @@ public sealed class HandlerTests
 
         public EnrollLoyaltyAccountCommandHandler EnrollLoyaltyAccountHandler() =>
             new(Customers, Accounts, Uow, Outbox, Tenant);
+        public LoyaltyPostingService Posting() => new(Customers, Accounts,
+            Transactions, Lots, Tiers, Audit, Outbox, Tenant, new LoyaltyOptions());
         public EarnPointsCommandHandler EarnPointsHandler() =>
-            new(Accounts, Transactions, Tiers, Customers, Uow, Outbox, Tenant);
+            new(Accounts, Customers, Posting(), Uow);
         public RedeemPointsCommandHandler RedeemPointsHandler() =>
-            new(Accounts, Transactions, Tiers, Customers, Uow, Outbox, Tenant);
+            new(Accounts, Customers, Posting(), Uow);
         public AdjustPointsCommandHandler AdjustPointsHandler() =>
-            new(Accounts, Transactions, Tiers, Customers, Uow, Outbox, Tenant);
+            new(Accounts, Customers, Posting(), Uow);
         public ExpirePointsCommandHandler ExpirePointsHandler() =>
-            new(Accounts, Transactions, Tiers, Customers, Uow, Outbox, Tenant);
+            new(Accounts, Customers, Posting(), Uow);
 
         public CreateLoyaltyTierCommandHandler CreateLoyaltyTierHandler() =>
             new(Tiers, Uow);
@@ -1429,6 +1435,8 @@ public sealed class HandlerTests
 
         public Domain.Customer SeedCustomer(string code, string? phone = null, string? email = null)
         {
+            // Phone-first identity: every seed gets a unique valid mobile.
+            phone ??= $"98{++_seedPhoneCounter:D8}";
             var customer = Domain.Customer.Create(code, "Meera Joshi", phone, email, null).Value!;
             Customers.Seed(customer);
             return customer;
@@ -1489,6 +1497,13 @@ internal sealed class FakeDatabase
     public List<LoyaltyTransaction> Transactions { get; } = new();
     public List<LoyaltyTier> Tiers { get; } = new();
     public List<CustomerAddress> Addresses { get; } = new();
+    public List<LoyaltyPointsLot> Lots { get; } = new();
+    public List<CustomerAuditLog> Audit { get; } = new();
+    public List<CustomerSegment> Segments { get; } = new();
+    public List<Campaign> Campaigns { get; } = new();
+    public List<Coupon> Coupons { get; } = new();
+    public List<CustomerCreditAccount> CreditAccounts { get; } = new();
+    public List<CustomerCreditTransaction> CreditTxns { get; } = new();
 }
 
 /// <summary>
@@ -1626,6 +1641,14 @@ internal sealed class FakeCustomerRepository : InMemoryRepository<Domain.Custome
     {
         return Task.FromResult(Items.FirstOrDefault(c => c.Code == code));
     }
+
+    public Task<Domain.Customer?> GetByPhoneAsync(string normalizedPhone,
+        CancellationToken ct = default)
+    {
+        return Task.FromResult(Items.FirstOrDefault(c => c.Phone == normalizedPhone
+            && (c.Status == Domain.Customer.Active
+                || c.Status == Domain.Customer.Inactive)));
+    }
 }
 
 internal sealed class FakeLoyaltyAccountRepository : InMemoryRepository<LoyaltyAccount>,
@@ -1647,6 +1670,117 @@ internal sealed class FakeLoyaltyTransactionRepository
 {
     public FakeLoyaltyTransactionRepository(List<LoyaltyTransaction> store) : base(store)
     {
+    }
+
+    public Task<LoyaltyTransaction?> GetByIdempotencyKeyAsync(string idempotencyKey,
+        CancellationToken ct = default)
+    {
+        return Task.FromResult(Items.FirstOrDefault(
+            t => t.IdempotencyKey == idempotencyKey));
+    }
+}
+
+internal sealed class FakeLoyaltyPointsLotRepository
+    : InMemoryRepository<LoyaltyPointsLot>, ILoyaltyPointsLotRepository
+{
+    public FakeLoyaltyPointsLotRepository(List<LoyaltyPointsLot> store) : base(store)
+    {
+    }
+
+    public Task<IReadOnlyList<LoyaltyPointsLot>> ListOpenByAccountAsync(Guid accountId,
+        CancellationToken ct = default)
+    {
+        return Task.FromResult<IReadOnlyList<LoyaltyPointsLot>>(Items
+            .Where(l => l.LoyaltyAccountId == accountId && l.RemainingPoints > 0)
+            .OrderBy(l => l.ExpiresAt).ThenBy(l => l.CreatedAt).ToList());
+    }
+
+    public Task<IReadOnlyList<LoyaltyPointsLot>> ListExpiredOpenAsync(DateTimeOffset now,
+        int take, CancellationToken ct = default)
+    {
+        return Task.FromResult<IReadOnlyList<LoyaltyPointsLot>>(Items
+            .Where(l => l.RemainingPoints > 0 && l.ExpiresAt <= now)
+            .OrderBy(l => l.ExpiresAt).Take(take).ToList());
+    }
+}
+
+internal sealed class FakeCustomerAuditLogRepository
+    : InMemoryRepository<CustomerAuditLog>, ICustomerAuditLogRepository
+{
+    public FakeCustomerAuditLogRepository(List<CustomerAuditLog> store) : base(store)
+    {
+    }
+}
+
+internal sealed class FakeCustomerSegmentRepository
+    : InMemoryRepository<CustomerSegment>, ICustomerSegmentRepository
+{
+    public FakeCustomerSegmentRepository(List<CustomerSegment> store) : base(store)
+    {
+    }
+}
+
+internal sealed class FakeCampaignRepository
+    : InMemoryRepository<Campaign>, ICampaignRepository
+{
+    public FakeCampaignRepository(List<Campaign> store) : base(store)
+    {
+    }
+}
+
+internal sealed class FakeCouponRepository
+    : InMemoryRepository<Coupon>, ICouponRepository
+{
+    public FakeCouponRepository(List<Coupon> store) : base(store)
+    {
+    }
+
+    public Task<Coupon?> GetByCodeAsync(string code, CancellationToken ct = default)
+    {
+        return Task.FromResult(Items.FirstOrDefault(c => c.Code == code));
+    }
+}
+
+internal sealed class FakeCustomerCreditAccountRepository
+    : InMemoryRepository<CustomerCreditAccount>, ICustomerCreditAccountRepository
+{
+    public FakeCustomerCreditAccountRepository(List<CustomerCreditAccount> store)
+        : base(store)
+    {
+    }
+
+    public Task<CustomerCreditAccount?> GetByCustomerIdAsync(Guid customerId,
+        CancellationToken ct = default)
+    {
+        return Task.FromResult(Items.FirstOrDefault(a => a.CustomerId == customerId));
+    }
+}
+
+internal sealed class FakeCustomerCreditTransactionRepository
+    : InMemoryRepository<CustomerCreditTransaction>,
+      ICustomerCreditTransactionRepository
+{
+    public FakeCustomerCreditTransactionRepository(
+        List<CustomerCreditTransaction> store) : base(store)
+    {
+    }
+
+    public Task<CustomerCreditTransaction?> GetByIdempotencyKeyAsync(
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        return Task.FromResult(Items.FirstOrDefault(
+            t => t.IdempotencyKey == idempotencyKey));
+    }
+}
+
+internal sealed class FakeInboxStore : IInboxStore
+{
+    private readonly HashSet<string> _seen = new();
+
+    public Task<bool> TryRecordAsync(string eventId, Guid tenantId,
+        CancellationToken ct = default)
+    {
+        return Task.FromResult(_seen.Add(eventId));
     }
 }
 

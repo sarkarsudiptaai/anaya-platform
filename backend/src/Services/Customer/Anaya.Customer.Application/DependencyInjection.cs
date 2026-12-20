@@ -1,4 +1,5 @@
 using Anaya.Customer.Application.Cqrs;
+using Anaya.Customer.Application.Services;
 using FluentValidation;
 using MediatR;
 using Microsoft.Extensions.DependencyInjection;
@@ -7,10 +8,10 @@ namespace Anaya.Customer.Application;
 
 /// <summary>
 /// Registers the Application layer: MediatR handlers, FluentValidation validators,
-/// and the validation pipeline behaviour. Repository interfaces are registered
-/// in Infrastructure, NOT here. Customer has no application service — it owns no
-/// stock quantities and no pricing; the points posting and tier recomputation
-/// live in the loyalty handlers (with the shared tier rule in LoyaltyHelpers).
+/// the validation pipeline behaviour, and (Slice 10 Part A) the shared
+/// LoyaltyPostingService + option defaults. Repository interfaces and the
+/// config-bound options are registered in Infrastructure (last registration
+/// wins for the options singletons).
 /// </summary>
 public static class DependencyInjection
 {
@@ -20,6 +21,9 @@ public static class DependencyInjection
             cfg.RegisterServicesFromAssembly(typeof(DependencyInjection).Assembly));
         services.AddValidatorsFromAssembly(typeof(DependencyInjection).Assembly);
         services.AddTransient(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
+        services.AddSingleton(new CustomerIdentityOptions());
+        services.AddSingleton(new LoyaltyOptions());
+        services.AddScoped<LoyaltyPostingService>();
         return services;
     }
 }

@@ -170,3 +170,110 @@ Customer publishes only and consumes nothing.
   the namespace `Anaya.Customer` (CS0118) — qualified as `Domain.Customer`
   everywhere outside the Domain project. Same lesson as Warehouse's
   `Warehouse`/`Anaya.Warehouse` collision and POS's `Void`/`System.Void`.
+
+## 7. Slice 10 Part A addendum (2026-12-20) — phone-first identity + loyalty core
+
+D-3 FROZEN by Babi: PHONE-FIRST identity, normalised mobile is the key.
+Run after §1–§5 still pass (note: expiry is now an `EXPIRE` transaction +
+`LoyaltyPointsExpired`, not ADJUST — §5 expectations for the old expiry
+row superseded). Prerequisites: Slice 10 DDL block applied (all copies of
+`sql/11_customer.sql` identical; on an existing DB run the dedupe report
+and merge duplicates BEFORE the unique index builds), Identity re-seeded
+(catalog 80) + re-login, Customer + POS + Returns + RabbitMQ up.
+
+1. **Quick-create + duplicate:** `POST /api/customers/quick-create`
+   `{"phone":"+91 98765 43210","fullName":"Meera","marketingConsent":true}`
+   → 201, phone stored `9876543210`. Repeat with `09876543210` → 409
+   naming the existing id. `GET /api/customers/lookup?phone=919876543210`
+   → same customer. Invalid phone (`12345`) → 400.
+2. **Earn:** complete a POS sale with that `customerId`, grand total
+   ₹10,000 → within seconds balance +100 (default 1pt/₹100), one EARN
+   txn with `earn_base_amount`, one open lot expiring +12 months,
+   `last_purchase_at` set. Redeliver the event (or restart relay) →
+   balance unchanged (inbox). Walk-in sale (no customer) → no earn.
+3. **Redeem + idempotency:** `POST /api/loyalty-accounts/{id}/redeem`
+   `{"points":30,"saleId":"<sale>","idempotencyKey":"t1"}` twice → balance
+   drops once. Redeem more than balance → 400.
+4. **Void:** void the sale in POS → earn clawed back (shortfall becomes
+   `points_debt`, audited), redeemed 30 restored, coupon/udhaar linked
+   to the sale restored/reversed. Balance never negative.
+5. **Refund clawback:** new sale ₹10,000 (earn 100), return + refund
+   ₹2,500 → clawback 25, balance 75.
+6. **Merge:** quick-create a second row for the same person (different
+   number), earn points on both, `POST /api/customers/{loser}/merge`
+   with a different approver id + reason (same approver → 400) →
+   survivor balance = sum, loser `MERGED` with pointer, addresses/
+   coupons/udhaar moved, `CustomerMerged` in outbox.
+7. **Consent + campaign:** opt the customer out
+   (`POST /api/customers/{id}/consent {"marketingConsent":false}`),
+   create segment (minPoints 1) + campaign, activate, issue → opted-out
+   customer gets no coupon. Opt back in, re-issue → one coupon.
+   `POST /api/coupons/validate` + `/redeem` at the till amounts →
+   discount computed server-side; second redeem → 400 (single-use).
+8. **Udhaar:** `PUT /api/customers/{id}/credit/limit {"creditLimit":3000}`
+   (manager), debit 2000 (cashier) ok, debit 1001 → 400 over limit,
+   `GET .../credit/ageing` buckets the open debit, repay 2000 → due 0.
+   Debit for a customer with no limit → 400 (fail-closed).
+9. **Expiry + liability:** backdate a lot's `expires_at` in SQL,
+   `POST /api/loyalty-accounts/expire-due` (manager) → points expired,
+   `GET /api/loyalty-accounts/liability` outstanding × ₹0.25,
+   `LoyaltyLiabilityReported` in outbox.
+10. **Privacy:** `GET /api/customers/{id}/export` (manager) → full JSON,
+    audit row written. Erase with udhaar outstanding → 409. Settle, then
+    `POST /api/customers/{id}/erase` (approver ≠ actor + reason) → name
+    `ERASED`, phone null, points forfeited via EXPIRE row, ledger rows
+    remain; quick-create the same number again → new customer 201.
+11. **DB proof:**
+    ```sql
+    SELECT code, phone, status, marketing_consent, merged_into_customer_id
+      FROM customer.customers;
+    SELECT points_balance, points_debt, tier FROM customer.loyalty_accounts;
+    SELECT txn_type, points_delta, balance_after, idempotency_key
+      FROM customer.loyalty_transactions ORDER BY created_at;
+    SELECT remaining_points, expires_at FROM customer.loyalty_points_lots;
+    SELECT code, status, discount_amount FROM customer.coupons;
+    SELECT credit_limit, balance_due FROM customer.customer_credit_accounts;
+    SELECT action, actor_id, approver_id FROM customer.customer_audit_log;
+    SELECT event_type, status FROM customer.outbox_events ORDER BY occurred_at DESC;
+    SELECT event_id, status FROM customer.inbox_events;
+    ```
+    Expect inbox rows for the sale/void/refund events (consumers live),
+    no duplicate earn on redelivery, and the partial unique index
+    `uq_customers_tenant_phone_live` present.
+
+## 8. Slice 10 Part B addendum (2026-12-20) — till summary, pack snapshots, refund legs
+
+Prerequisites: §7 live; POS Part B DDL + permission re-seed done
+(POS_EXIT_CHECK Part B addendum).
+
+1. **Till summary:** `GET /api/customers/till-summary?phone=+91…`
+   returns customer + loyalty (balance/tier/debt) + point value +
+   credit (limit/due/available) in one call; unknown phone → 404;
+   merged customer's phone/id resolves to the survivor.
+   `GET /api/customers/{id}/till-summary` same by id.
+2. **Lists:** `GET /api/customer-segments`, `GET /api/campaigns`,
+   `GET /api/coupons?customerId=&status=` return paged rows;
+   campaign/segment lists need `customer.campaign.manage`.
+3. **Pack snapshot events:** update/activate/deactivate a customer →
+   `CustomerUpdated` on the bus; merge → `CustomerMerged` +
+   survivor `CustomerTillSnapshotChanged`; republish
+   (`POST /api/customers/till-sync/republish`, `customer.write`)
+   emits one snapshot per active customer + tombstones for
+   merged/erased, counts in the response. POS pack reflects all of
+   it (POS addendum step 5).
+4. **Attach-after earn:** `PosSaleCustomerAttached` earns exactly
+   once under its own inbox key — a prior walk-in
+   `PosSaleCompleted` for the same sale does not block it, and
+   redelivery is a no-op.
+5. **Coupon replay:** redeem a coupon against sale S, redeem again
+   with the same sale id → success replay, still single-use;
+   different sale id → refused.
+6. **Refund to udhaar/points:** return with identified customer,
+   refund method `UDHAAR` → udhaar repaid FIFO capped at balance
+   due, `CustomerCreditRepaid` emitted; repeat with no balance due
+   → consumer refuses (no invented credit). Method `POINTS` →
+   points credited at `floor(amount / point value)`. Earn clawback
+   still applies. Unknown customer on either → fails closed.
+7. **Deferred, plainly:** gift cards and loyalty liability posting
+   are Finance Slice 12; coupon stacking is Slice 11 (S-E9.7);
+   notifications remain placeholder intent, nothing sent.

@@ -8,15 +8,9 @@ namespace Anaya.Customer.Application.Repositories;
 /// row and the caller's changes commit in one transaction — the caller saves,
 /// not this.
 ///
-/// Customer has no consumers (it publishes only: points are earned and
-/// redeemed through this API by the till/POS, not by an inbound event — a
-/// PosSaleCompleted consumer would change that design and would need the
-/// earn rule, which the DDL does not specify), but this interface still
-/// exists — Infrastructure's EfInboxStore implements it and the DI
-/// registration references it, so the Infrastructure and Api builds fail
-/// with CS0246 without this file (this bit Warehouse, whose
-/// Domain+Application track omitted it). It stays in place for the first
-/// consumer this service gets.
+/// Slice 10 Part A: Customer now consumes PosSaleCompleted (earn),
+/// PosSaleVoided (clawback/reversal) and ReturnRefunded (proportional
+/// clawback) through this inbox — a redelivered event is a no-op.
 /// </summary>
 public interface IInboxStore
 {

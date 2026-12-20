@@ -717,3 +717,15 @@ CREATE INDEX IF NOT EXISTS idx_label_print_jobs_reprint ON label_print_jobs (rep
 ALTER TABLE offline_ingestions DROP CONSTRAINT IF EXISTS offline_ingestions_document_type_check;
 ALTER TABLE offline_ingestions ADD CONSTRAINT offline_ingestions_document_type_check
     CHECK (document_type IN ('SALE','RETURN','COUNT','RECEIVE_DRAFT','PICK_CONFIRM','SCAN_DEDUCT'));
+
+-- Slice 10 Part B (S-E13.5 till customer linking): customer phone snapshot
+-- + attach timestamp on sales; POINTS/COUPON till tenders. Existing DBs:
+-- run once. Permission pos.customer.attach is seeded by Identity
+-- (catalog 81) — re-seed + re-login.
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS customer_phone text;
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS customer_attached_at timestamptz;
+COMMENT ON COLUMN sales.customer_phone IS 'Normalised phone snapshot at customer attach (D-3 phone-first identity); null = walk-in.';
+ALTER TABLE sale_payments DROP CONSTRAINT IF EXISTS sale_payments_method_check;
+ALTER TABLE sale_payments DROP CONSTRAINT IF EXISTS "CK_SalePayments_Method";
+ALTER TABLE sale_payments ADD CONSTRAINT sale_payments_method_check
+    CHECK (method IN ('CASH','UPI','CARD','VOUCHER','CREDIT','POINTS','COUPON'));

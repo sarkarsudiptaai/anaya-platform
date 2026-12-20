@@ -1799,6 +1799,55 @@ public sealed class HandlerTests
     // World.
     // ------------------------------------------------------------------
 
+
+    // ---------------- Slice 10 Part B customer linkage ----------------
+
+    [Fact]
+    public async Task CreateReturn_CapturesCustomerPhone_EmitsOnReturnReceived()
+    {
+        var world = new World();
+        var customerId = Guid.NewGuid();
+        var result = await world.CreateReturnHandler().Handle(
+            new CreateReturnCommand(new CreateReturnRequest(
+                "RET-PB1", Return.SourcePosSale, Guid.NewGuid(), Guid.NewGuid(),
+                customerId, "DAMAGED", Today, "key-pb1",
+                new[] { new AddReturnLineRequest(Guid.NewGuid(), 1m,
+                    ReturnLine.Good, 330m) }, "9876543210")),
+            CancellationToken.None);
+        result.IsSuccess.Should().BeTrue(result.Error?.Message);
+        result.Value!.CustomerId.Should().Be(customerId);
+        result.Value.CustomerPhone.Should().Be("9876543210");
+        var received = world.Outbox.Written.Select(w => w.Payload)
+            .OfType<ReturnReceived>().Single();
+        received.CustomerId.Should().Be(customerId);
+        received.CustomerPhone.Should().Be("9876543210");
+    }
+
+    [Fact]
+    public async Task RefundToUdhaarPoints_RequireIdentifiedCustomer()
+    {
+        var world = new World();
+        var (anonymous, _) = await world.SeedInspectedReturnAsync();
+        foreach (var method in new[] { Refund.Udhaar, Refund.Points })
+        {
+            var refused = await world.CreateRefundHandler().Handle(
+                new CreateRefundCommand(anonymous.Id,
+                    new CreateRefundRequest(100m, method)), CancellationToken.None);
+            refused.IsFailure.Should().BeTrue();
+            refused.Error!.Message.Should().Contain("identified customer");
+        }
+
+        var customerId = Guid.NewGuid();
+        var (identified, _) = await world.SeedInspectedReturnAsync(
+            number: "RET-PB2", key: "key-pb2", customerId: customerId);
+        var ok = await world.CreateRefundHandler().Handle(
+            new CreateRefundCommand(identified.Id,
+                new CreateRefundRequest(100m, Refund.Udhaar)),
+            CancellationToken.None);
+        ok.IsSuccess.Should().BeTrue(ok.Error?.Message);
+        ok.Value!.Method.Should().Be(Refund.Udhaar);
+    }
+
     private sealed class World
     {
         public FakeDatabase Db { get; } = new();
@@ -1930,9 +1979,10 @@ public sealed class HandlerTests
         /// </summary>
         public async Task<(Return Return, ReturnLine Line)> SeedInspectedReturnAsync(
             decimal qty = 1m, string inspectionResult = Inspection.Restock,
-            string number = "RET-1001", string key = "key-1")
+            string number = "RET-1001", string key = "key-1",
+            Guid? customerId = null)
         {
-            var ret = SeedReturn(number, key: key);
+            var ret = SeedReturn(number, key: key, customerId: customerId);
             var line = SeedReturnLine(ret.Id, qty);
 
             var started = await StartInspectionHandler().Handle(

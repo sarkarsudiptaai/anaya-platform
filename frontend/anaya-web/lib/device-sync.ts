@@ -159,6 +159,7 @@ export type IngestDocument = {
   tillId: string;
   daySessionId: string | null;
   customerId: string | null;
+  customerPhone: string | null;
   clientCreatedAt: string;
   packVersionUsed: number | null;
   cashierId: string | null;
@@ -180,6 +181,7 @@ export type IngestDocument = {
     amount: number;
     reference: string | null;
     status: string | null;
+    dueDate: string | null;
   }[];
   override: OfflineOverride | null;
   reference: string | null;
@@ -196,6 +198,7 @@ export function toIngestDocument(draft: OfflineSaleDraft): IngestDocument {
     tillId: draft.tillId,
     daySessionId: draft.daySessionId,
     customerId: draft.customerId ?? null,
+    customerPhone: draft.customerPhone ?? null,
     clientCreatedAt: draft.createdAt,
     packVersionUsed: draft.packVersionUsed ?? null,
     cashierId: draft.cashierId ?? null,
@@ -217,6 +220,7 @@ export function toIngestDocument(draft: OfflineSaleDraft): IngestDocument {
       amount: p.amount,
       reference: p.reference,
       status: p.status ?? null,
+      dueDate: p.dueDate ?? null,
     })),
     override: draft.override ?? null,
     reference: draft.reference ?? null,

@@ -148,7 +148,8 @@ public sealed class ResolveSyncConflictCommandHandler
                     new PosSaleVoided(_tenant.TenantId, sale.Id, sale.InvoiceNumber,
                         sale.StoreId, sale.GrandTotal,
                         lines.Select(l => new PosSaleLineItem(l.SkuId, l.Qty,
-                            l.BatchId)).ToList(), now), ct);
+                            l.BatchId, l.LineTotal)).ToList(), now,
+                        sale.CustomerId), ct);
                 break;
             }
             default:

@@ -9,6 +9,13 @@ namespace Anaya.Pos.Application.Consumers;
 /// <summary>
 /// Master propagation into the POS pack (S-E3.5): Catalog SKU/category/UoM/
 /// tax and Pricing price/promotion events upsert the pack projection and
+/// Slice 10 Part B: Customer events maintain the privacy-scoped CUSTOMER
+/// pack scope (phone/name/tier/points/udhaar/consent only) so an offline
+/// till can attach a known customer and bound redeem/credit against the
+/// last-synced balance (labelled stale by pack version on device).
+/// Merge = forced tombstone with survivor pointer; erase = forced
+/// DELETE tombstone. Partial balance events merge into the stored
+/// snapshot; stale events (older than the snapshot) never regress it.
 /// append to the versioned change feed, so every enrolled device delta-syncs
 /// the change and acks it (S-E3.2). Deactivation is a cascade: the SKU pack
 /// row becomes a non-sellable tombstone (forced), so no stale sellable copy
@@ -158,4 +165,187 @@ public sealed class MasterPropagationHandler
                 await Writer.ApplyAsync("ALL", MasterPackItem.Promotion, evt.PromotionId,
                     null, MasterChange.Upsert, payload, true, false, evt.StartsAt, ct);
             }, ct);
+
+    // ---- Slice 10 Part B: customer device-pack producer ----
+
+    private sealed record CustomerPackState(Guid CustomerId, string? Phone,
+        string? FullName, string? Tier, int PointsBalance,
+        decimal UdhaarLimit, decimal UdhaarBalance, bool MarketingConsent,
+        string Status, DateTimeOffset SnapshotAt,
+        Guid? MergedIntoCustomerId = null, bool Erased = false);
+
+    private async Task<CustomerPackState?> CurrentCustomerAsync(Guid customerId,
+        CancellationToken ct)
+    {
+        var item = await _pack.GetItemAsync("ALL", MasterPackItem.Customer,
+            customerId, ct);
+        if (item is null) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<CustomerPackState>(item.Payload,
+                new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        }
+        catch (JsonException) { return null; }
+    }
+
+    private async Task ApplyCustomerAsync(CustomerPackState state,
+        string operation, bool forced, CancellationToken ct)
+    {
+        var payload = JsonSerializer.Serialize(state,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        await Writer.ApplyAsync("ALL", MasterPackItem.Customer, state.CustomerId,
+            null, operation, payload,
+            operation == MasterChange.Upsert && state.Status == "ACTIVE",
+            forced, null, ct);
+    }
+
+    /// <summary>Merge a partial update; returns false when the event is
+    /// stale against the stored snapshot (out-of-order redelivery must
+    /// never regress a balance). Tombstones always apply.</summary>
+    private async Task MergeCustomerAsync(Guid customerId, DateTimeOffset at,
+        Func<CustomerPackState, CustomerPackState> update, CancellationToken ct)
+    {
+        var current = await CurrentCustomerAsync(customerId, ct);
+        if (current is { Erased: true }) return; // erased stays erased
+        if (current is not null && at < current.SnapshotAt) return;
+        var baseState = current ?? new CustomerPackState(customerId, null,
+            null, null, 0, 0m, 0m, false, "ACTIVE", at);
+        var next = update(baseState) with { SnapshotAt = at };
+        await ApplyCustomerAsync(next, MasterChange.Upsert, false, ct);
+    }
+
+    public Task<Result> HandleAsync(CustomerCreated evt, CancellationToken ct = default) =>
+        OnceAsync($"CustomerCreated:{evt.CustomerId}:{evt.OccurredAt:O}", evt.TenantId,
+            () => MergeCustomerAsync(evt.CustomerId, evt.OccurredAt,
+                s => s with
+                {
+                    Phone = evt.Phone ?? s.Phone, FullName = evt.FullName,
+                    MarketingConsent = evt.MarketingConsent ?? s.MarketingConsent,
+                    Status = "ACTIVE",
+                }, ct), ct);
+
+    public Task<Result> HandleAsync(CustomerUpdated evt, CancellationToken ct = default) =>
+        OnceAsync($"CustomerUpdated:{evt.CustomerId}:{evt.OccurredAt:O}", evt.TenantId,
+            () => MergeCustomerAsync(evt.CustomerId, evt.OccurredAt,
+                s => s with
+                {
+                    Phone = evt.Phone ?? s.Phone, FullName = evt.FullName,
+                    Status = evt.Status,
+                    MarketingConsent = evt.MarketingConsent ?? s.MarketingConsent,
+                }, ct), ct);
+
+    public Task<Result> HandleAsync(CustomerTillSnapshotChanged evt,
+        CancellationToken ct = default) =>
+        OnceAsync($"CustomerTillSnapshotChanged:{evt.CustomerId}:{evt.OccurredAt:O}",
+            evt.TenantId, async () =>
+            {
+                if (evt.IsErased)
+                {
+                    await ApplyCustomerAsync(new CustomerPackState(evt.CustomerId,
+                        null, null, null, 0, 0m, 0m, false, "ERASED",
+                        evt.OccurredAt, null, true),
+                        MasterChange.Delete, true, ct);
+                    return;
+                }
+                if (evt.MergedIntoCustomerId.HasValue)
+                {
+                    await ApplyCustomerAsync(new CustomerPackState(evt.CustomerId,
+                        null, null, null, 0, 0m, 0m, false, "MERGED",
+                        evt.OccurredAt, evt.MergedIntoCustomerId),
+                        MasterChange.Block, true, ct);
+                    return;
+                }
+                await MergeCustomerAsync(evt.CustomerId, evt.OccurredAt,
+                    _ => new CustomerPackState(evt.CustomerId, evt.Phone,
+                        evt.FullName, evt.Tier, evt.PointsBalance,
+                        evt.UdhaarLimit, evt.UdhaarBalance,
+                        evt.MarketingConsent, evt.Status, evt.OccurredAt), ct);
+            }, ct);
+
+    public Task<Result> HandleAsync(CustomerConsentChanged evt,
+        CancellationToken ct = default) =>
+        OnceAsync($"CustomerConsentChanged:{evt.CustomerId}:{evt.OccurredAt:O}",
+            evt.TenantId,
+            () => MergeCustomerAsync(evt.CustomerId, evt.OccurredAt,
+                s => s with { MarketingConsent = evt.MarketingConsent }, ct), ct);
+
+    public Task<Result> HandleAsync(CustomerMerged evt, CancellationToken ct = default) =>
+        OnceAsync($"CustomerMerged:{evt.LoserCustomerId}:{evt.OccurredAt:O}",
+            evt.TenantId, async () =>
+            {
+                // Loser tombstone carries the survivor pointer so an
+                // offline till resolves to the survivor, never sells
+                // against the dead identity. Survivor balance refreshes
+                // via its snapshot event (emitted by Customer on merge).
+                await ApplyCustomerAsync(new CustomerPackState(evt.LoserCustomerId,
+                    null, null, null, 0, 0m, 0m, false, "MERGED",
+                    evt.OccurredAt, evt.SurvivorCustomerId),
+                    MasterChange.Block, true, ct);
+            }, ct);
+
+    public Task<Result> HandleAsync(CustomerErased evt, CancellationToken ct = default) =>
+        OnceAsync($"CustomerErased:{evt.CustomerId}:{evt.OccurredAt:O}",
+            evt.TenantId, async () =>
+            {
+                // Delete tombstone: the device must drop the PII copy.
+                await ApplyCustomerAsync(new CustomerPackState(evt.CustomerId,
+                    null, null, null, 0, 0m, 0m, false, "ERASED",
+                    evt.OccurredAt, null, true),
+                    MasterChange.Delete, true, ct);
+            }, ct);
+
+    private Task<Result> PointsBalanceAsync(Guid tenantId, Guid customerId,
+        int balance, DateTimeOffset at, string eventName,
+        CancellationToken ct) =>
+        OnceAsync($"{eventName}:{customerId}:{at:O}", tenantId,
+            () => MergeCustomerAsync(customerId, at,
+                s => s with { PointsBalance = balance }, ct), ct);
+
+    public Task<Result> HandleAsync(LoyaltyPointsEarned evt, CancellationToken ct = default) =>
+        PointsBalanceAsync(evt.TenantId, evt.CustomerId, evt.Balance,
+            evt.OccurredAt, nameof(LoyaltyPointsEarned), ct);
+
+    public Task<Result> HandleAsync(LoyaltyPointsRedeemed evt, CancellationToken ct = default) =>
+        PointsBalanceAsync(evt.TenantId, evt.CustomerId, evt.Balance,
+            evt.OccurredAt, nameof(LoyaltyPointsRedeemed), ct);
+
+    public Task<Result> HandleAsync(LoyaltyPointsAdjusted evt, CancellationToken ct = default) =>
+        PointsBalanceAsync(evt.TenantId, evt.CustomerId, evt.Balance,
+            evt.OccurredAt, nameof(LoyaltyPointsAdjusted), ct);
+
+    public Task<Result> HandleAsync(LoyaltyPointsClawedBack evt, CancellationToken ct = default) =>
+        PointsBalanceAsync(evt.TenantId, evt.CustomerId, evt.Balance,
+            evt.OccurredAt, nameof(LoyaltyPointsClawedBack), ct);
+
+    public Task<Result> HandleAsync(LoyaltyPointsExpired evt, CancellationToken ct = default) =>
+        PointsBalanceAsync(evt.TenantId, evt.CustomerId, evt.Balance,
+            evt.OccurredAt, nameof(LoyaltyPointsExpired), ct);
+
+    public Task<Result> HandleAsync(LoyaltyTierChanged evt, CancellationToken ct = default) =>
+        OnceAsync($"LoyaltyTierChanged:{evt.CustomerId}:{evt.OccurredAt:O}",
+            evt.TenantId,
+            () => MergeCustomerAsync(evt.CustomerId, evt.OccurredAt,
+                s => s with { Tier = evt.NewTier, PointsBalance = evt.PointsBalance },
+                ct), ct);
+
+    public Task<Result> HandleAsync(CustomerCreditLimitChanged evt,
+        CancellationToken ct = default) =>
+        OnceAsync($"CustomerCreditLimitChanged:{evt.CustomerId}:{evt.OccurredAt:O}",
+            evt.TenantId,
+            () => MergeCustomerAsync(evt.CustomerId, evt.OccurredAt,
+                s => s with { UdhaarLimit = evt.CreditLimit }, ct), ct);
+
+    public Task<Result> HandleAsync(CustomerCreditDebited evt,
+        CancellationToken ct = default) =>
+        OnceAsync($"CustomerCreditDebited:{evt.CustomerId}:{evt.OccurredAt:O}",
+            evt.TenantId,
+            () => MergeCustomerAsync(evt.CustomerId, evt.OccurredAt,
+                s => s with { UdhaarBalance = evt.BalanceDue }, ct), ct);
+
+    public Task<Result> HandleAsync(CustomerCreditRepaid evt,
+        CancellationToken ct = default) =>
+        OnceAsync($"CustomerCreditRepaid:{evt.CustomerId}:{evt.OccurredAt:O}",
+            evt.TenantId,
+            () => MergeCustomerAsync(evt.CustomerId, evt.OccurredAt,
+                s => s with { UdhaarBalance = evt.BalanceDue }, ct), ct);
 }

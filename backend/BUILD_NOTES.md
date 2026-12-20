@@ -1624,3 +1624,194 @@ Stories S-E7.1–S-E7.13, S-E11.8. Slice 8 checked in as `0af31aa1`.
   consumers + 2 new queues, gateway routing for new endpoints, OTP
   delivery channel (placeholder), rider device offline POD sync,
   invoice serial race (DB unique index backstop), permission re-seed.
+
+## Slice 10 Part A — customer/loyalty backend core (built 2026-12-20, not checked in)
+
+Stories S-E13.1–S-E13.4, S-E13.6 + udhaar backend for S-E13.5. Part B
+(till linking + customer/loyalty screens S-E11.5) not touched.
+**D-3 FROZEN by Babi 2026-12-20: PHONE-FIRST identity** — normalised
+mobile number is the customer identity key (his decision).
+
+- **Identity (S-E13.1):** normalisation strips spaces/dashes/+91/91/0 →
+  10-digit IN default (config `CustomerIdentity`), fail-closed invalid
+  (IN mobiles start 6–9). Phone required on create/update, unique per
+  tenant (partial unique index over live rows + handler guard; duplicate
+  → 409 with existing id). Quick-create by phone (`CUST-{phone}` code,
+  masked placeholder name). Lookup by any format; merged loser resolves
+  to survivor. Dedupe report (duplicate/missing/invalid phone, run before
+  creating the index on existing DBs). Merge maker-checker (approver ≠
+  JWT actor + reason, audited): points balance+debt, open lots (expiry
+  preserved), addresses, issued coupons, udhaar move to survivor; loser
+  MERGED with `merged_into` pointer; points never lost, debt never
+  forgiven. Consent+preferences (flag/timestamp/source/channel/language,
+  opt-out honoured at issuance). Privacy export JSON (audited); erase
+  maker-checker: PII anonymised, phone tombstoned (re-register possible),
+  addresses deleted, coupons voided, points forfeited via EXPIRE ledger
+  row, refused while udhaar outstanding; ledger rows kept de-identified.
+- **Earn (S-E13.2):** `PosSaleCompleted` consumer (inbox-idempotent,
+  tenant override; queues `customer.pos-sale-completed/-voided`,
+  `customer.return-refunded`). Only with CustomerId; walk-in earns
+  nothing, unknown customer nacks fail-closed, inactive/erased ack-no-earn,
+  merged resolves to survivor, auto-enrol on first earn (adopted,
+  reversible). Config `Loyalty`: earn enabled, points/rupee (default
+  0.01 = 1pt/₹100), tax-inclusive base toggle, minimum bill, per-sale
+  cap, excluded stores, excluded SKUs (pro-rata via new line amounts),
+  tier multiplier, expiry months (12), point value (₹0.25), credit due
+  days (30) — adopted reversible defaults. Contracts enriched with
+  optional trailing fields only (CustomerId/TaxTotal/LineAmount on POS
+  events, CustomerId on ReturnRefunded); POS/Returns emit sites wired —
+  no POS linking logic touched (Part B). Void clawback + redeem/coupon/
+  udhaar reversal; refund clawback on `ReturnRefunded` (money-back event;
+  exchange does not claw back), proportional `floor(earned × refund ÷
+  earn base)` per refund. Shortfall → audited points debt, offset by
+  future earns; balance never below zero, never silent. Points lots
+  (FIFO, expiry-bearing; opening-lot backfill in DDL), scheduled expiry
+  worker per tenant + manual `expire-due`, liability query + 
+  `LoyaltyLiabilityReported` feed for Finance (Slice 12).
+- **Redeem (S-E13.3):** partial redeem, balance check fail-closed,
+  double-spend guard = Version concurrency token (409 on race) +
+  idempotency key; void restores. Coupon redeem at till (below).
+  **Gift cards deferred**: no existing structure supports them — Finance
+  (Slice 12), stated not invented.
+- **Campaigns (S-E13.4):** segment = stored criteria (tier, points band,
+  last-purchase recency/win-back, consent required by default);
+  campaign DRAFT→ACTIVE→ENDED; issuance one single-use coupon per member
+  (unique code, validity, FLAT/PERCENT value snapshot, min bill, cap;
+  re-issue skips already-issued); till validate (no mutation) + redeem
+  (ownership fail-closed, linkage recorded, single-use concurrency
+  guard); void restores coupon. No notification sent — placeholder
+  intent `NOT_SENT_PLACEHOLDER` only (vendor freeze = Slice 14).
+- **Idempotency (S-E13.6):** key on earn/redeem/adjust/expire + udhaar
+  debit/repay, unique per tenant; replay is a no-op returning current
+  state; key reuse across accounts is 409. Consumer legs keyed per
+  sale/refund.
+- **Udhaar:** credit account in Customer (limit manager-set + audited,
+  debit/repay limit-enforced fail-closed, FIFO allocation, ageing
+  buckets, void reversal). Boundary: Finance receivable/GL = Slice 12.
+- **Events:** `CustomerCreated` +phone/consent (internal bus only, mask
+  in logs); new `CustomerMerged/Erased/ConsentChanged`,
+  `LoyaltyPointsClawedBack/Expired`, `LoyaltyLiabilityReported`,
+  `CouponsIssued`, `CouponRedeemed`, `CustomerCreditLimitChanged/
+  Debited/Repaid`. All back-compatible.
+- **Permissions:** catalog 70 → 80 (`customer.quick-create`,
+  `customer.consent.write`, `customer.loyalty.redeem`,
+  `customer.loyalty.adjust`, `customer.merge`, `customer.privacy.manage`,
+  `customer.campaign.manage`, `customer.coupon.redeem`,
+  `customer.credit.manage`, `customer.credit.transact`). Cashier gets
+  till set (lookup via read, quick-create, consent, redeem, coupon,
+  credit transact); manager gets all via All-minus-identity. Legacy
+  `customer.write` implies till set only, never merge/privacy/adjust/
+  campaign/credit-limit. Re-seed + re-login.
+- **DDL:** Slice 10 block appended to `sql/11_customer.sql`, all 4 copies
+  diff-identical (md5 `910248a5…`), idempotent ALTERs + opening lots;
+  run dedupe report + merge before the unique index builds on existing
+  data (index failure on duplicates is deliberate fail-closed).
+- **Verification:** full `Anaya.sln` Release 0 warnings/0 errors (real
+  path); reflection harness Customer unit facts 179/179 (incl. 30 new
+  Slice 10 facts) + Identity PermissionCatalog facts 6/6; stale Identity
+  role assertions updated to current catalog. `dotnet test` cannot run
+  in this VM. Not verified live: Postgres DDL/EF translation (partial
+  indexes, concurrency tokens), RabbitMQ consumers + 3 new queues,
+  expiry worker against live DB, gateway routing for new endpoints,
+  permission re-seed. Live proof: CUSTOMER_EXIT_CHECK §7.
+
+## Slice 10 Part B — till linking + customer pack + screens (built 2026-12-20, not checked in)
+
+Slice 10 is now complete. **D-3 was frozen by Babi on 2026-12-20:
+phone-first customer identity** (normalised mobile number is the
+identity key, duplicate/merge handling for shared/changed numbers) —
+Babi's decision, not an adopted reversible default.
+
+- **S-E13.5 till linking:** phone lookup + quick-create with consent
+  capture at the till (Customer via gateway); attach/change/clear
+  (walk-in one tap = null) pre-completion under `pos.sell`;
+  attach-after-completion for a walk-in sale only, under new
+  permission `pos.customer.attach` (catalog 80 → 81; cashier does not
+  get it, manager/owner do), audited (masked phone), emits
+  `PosSaleCustomerAttached` so earn posts retroactively exactly once.
+  A completed sale never moves between customers or detaches; a bound
+  customer tender blocks change/detach. Sale stores phone snapshot +
+  attached-at.
+- **Customer tenders:** new POS methods `POINTS`/`COUPON` beside
+  `CREDIT`; all three require an identified customer (fail-closed,
+  never walk-in). Free-text credit reference retired — CREDIT
+  reference must be the attached customer id, due date required,
+  limit enforced by the Customer udhaar debit at completion. POINTS
+  reference `PTS:{saleId}:{points}`; COUPON reference is the code
+  (single coupon per bill; pricing-engine stacking = Slice 11
+  S-E9.7). Completion orchestration (frontend server action): settle
+  against Customer first (udhaar debit / points redeem / coupon
+  redeem, idempotency keys `pos-credit:`/`pos-redeem:` per payment;
+  coupon same-sale replay safe), capture tender, then complete.
+  Refusal leaves the sale draft. Void reverses via the existing
+  Customer consumer. Partial: if Customer settle succeeds but POS
+  completion then fails and the tender is removed instead of retrying
+  completion, reversal is not automatic until void/manager
+  adjustment.
+- **Customer device-pack producer (Slice 4 deferral, unblocked by
+  D-3):** POS consumes Customer/loyalty/credit events into master
+  pack scope `ALL`, entity `CUSTOMER`, privacy-scoped fields only
+  (phone, name, tier, points balance, udhaar limit/balance, consent,
+  status, snapshot-at). Partial events merge into the stored
+  snapshot; stale events never regress it. Merge = forced BLOCK
+  tombstone with survivor pointer, PII cleared (+ survivor snapshot
+  so combined balances show immediately); erase = forced DELETE
+  tombstone, excluded from fresh snapshots. Bootstrap/repair:
+  `POST /customer/api/customers/till-sync/republish`
+  (`customer.write`). Tradeoff stated: scope is ALL (no frozen
+  customer-store affinity), so every enrolled device receives the
+  privacy-scoped pack fields. Till shows stale balances labelled
+  with pack version/as-of.
+- **Offline:** attach only from pack (merged resolves to survivor,
+  erased/inactive never); quick-create offline refused (no invented
+  server id); points/udhaar bounded by pack balance/limit, coupon
+  blocked offline (coupon state not in pack). Ingestion accepts the
+  sale but posts no debit/redeem — typed conflicts
+  `LOYALTY_REDEEM_OFFLINE` / `COUPON_OFFLINE` / `CREDIT_OFFLINE` /
+  `CUSTOMER_UNKNOWN_OFFLINE` for manager reconciliation, never
+  silent double-spend. Earn leg still flows.
+- **Returns linkage:** return captures customer phone (from source
+  sale in UI); `ReturnReceived`/`ReturnExchanged` carry customer
+  id/phone; refund methods `UDHAAR`/`POINTS` require identified
+  customer. Customer consumer: UDHAAR repays FIFO capped at balance
+  due (refuses with no balance due rather than inventing credit),
+  POINTS credits `floor(amount / point value)`; earn clawback still
+  applies; unknown customer fails closed.
+- **S-E11.5 frontend:** till CustomerPicker (lookup/quick-create/
+  consent/attach/walk-in, points + udhaar + consent shown, offline
+  pack mode), POINTS/COUPON/Udhaar tenders, attach-after on receipt,
+  `/app/customers` (search by phone, profile points/udhaar/consent,
+  consent toggle, limit/repay, merge/erase/export permission-gated
+  maker-checker, segments/campaigns/coupons basic, notification
+  placeholder labelled), permission-gated nav (`customer.read`),
+  returns UDHAAR/POINTS refund options when customer identified.
+  Demo only under `ANAYA_DEMO=1` (Meera demo summary); unreachable =
+  honest error, never demo figures.
+- **New Customer APIs:** `GET /api/customers/till-summary?phone=`,
+  `GET /api/customers/{id}/till-summary`,
+  `POST /api/customers/till-sync/republish`,
+  `GET /api/customer-segments`, `GET /api/campaigns`,
+  `GET /api/coupons` (filters). Events: `PosSaleCustomerAttached`,
+  `CustomerUpdated`, `CustomerTillSnapshotChanged`; trailing
+  customer fields on return events.
+- **DDL:** Part B blocks appended to `sql/08_pos.sql`
+  (`sales.customer_phone`, `sales.customer_attached_at`, payment
+  method check +POINTS/COUPON) and `sql/10_returns.sql`
+  (`returns.customer_phone`, refund method check +UDHAAR/POINTS),
+  all 4 copies each, idempotent, run once on existing DBs. No
+  Customer DDL. Permission re-seed + re-login for
+  `pos.customer.attach`.
+- **Deferred, plainly:** gift cards → Finance Slice 12; loyalty
+  liability posting → Slice 12 (feed exists); pricing-engine coupon
+  stacking → Slice 11 S-E9.7; notification sending → vendor freeze.
+- **Verification:** full `Anaya.sln` Release 0 warnings/0 errors
+  (real path); reflection harness 27/27 (8 new POS Part B facts,
+  6 new Customer Part B facts + 4 regressions, 2 new Returns facts
+  + 1 regression, 6 Identity catalog facts). Frontend: `tsc
+  --noEmit` clean, Vitest 172/172 (7 new), ESLint clean, `next
+  build` green incl. `/app/customers`. `dotnet test` cannot run in
+  this VM. Not verified live: Postgres DDL/EF translation, RabbitMQ
+  customer-pack + attach-after consumers/queues, gateway routing,
+  permission re-seed, browser till/customers, offline PWA
+  pack/queue, printer/hardware. Live proof: POS_EXIT_CHECK Part B
+  addendum + CUSTOMER_EXIT_CHECK §8.

@@ -9,13 +9,14 @@ using Microsoft.EntityFrameworkCore;
 namespace Anaya.Customer.Application.Commands.Customers;
 
 /// <summary>
-/// Creates an ACTIVE customer. Code is unique per tenant — a duplicate
-/// returns 409. The customer master is structure only until Phase 5 (M01
-/// Option B): D-3, the customer identity key, is deferred, so a missing
-/// IdentityKeyType defaults to PHONE and no identity-key scheme is invented
-/// here. Emits <c>CustomerCreated</c>. No loyalty account is created with
-/// the customer — enrolment is an explicit call (EnrollLoyaltyAccount), so
-/// a customer can exist without being in the programme.
+/// Creates an ACTIVE customer. Slice 10 Part A — D-3 FROZEN by Babi
+/// (2026-12-20): PHONE-FIRST identity. The normalised mobile is required,
+/// validated fail-closed, and unique per tenant: a duplicate phone (or
+/// code) returns 409 carrying the existing customer id, so the till can
+/// attach the existing customer instead of creating a second row. Emits
+/// <c>CustomerCreated</c> with the phone (internal bus only). No loyalty
+/// account is created here — enrolment is explicit, or automatic on first
+/// earn.
 /// </summary>
 public sealed record CreateCustomerCommand(CreateCustomerRequest Request)
     : ICommand<CustomerResponse>;
@@ -26,8 +27,7 @@ public sealed class CreateCustomerCommandValidator : AbstractValidator<CreateCus
     {
         RuleFor(x => x.Request.Code).NotEmpty().MaximumLength(64);
         RuleFor(x => x.Request.FullName).NotEmpty().MaximumLength(200);
-        RuleFor(x => x.Request.Phone).MaximumLength(32)
-            .When(x => x.Request.Phone is not null);
+        RuleFor(x => x.Request.Phone).NotEmpty().MaximumLength(32);
         RuleFor(x => x.Request.Email).EmailAddress().MaximumLength(200)
             .When(x => x.Request.Email is not null);
         RuleFor(x => x.Request.IdentityKeyType).MaximumLength(32)
@@ -42,14 +42,16 @@ public sealed class CreateCustomerCommandHandler
     private readonly IUnitOfWork _uow;
     private readonly IOutboxWriter _outbox;
     private readonly ITenantProvider _tenant;
+    private readonly CustomerIdentityOptions _identity;
 
     public CreateCustomerCommandHandler(ICustomerRepository customers, IUnitOfWork uow,
-        IOutboxWriter outbox, ITenantProvider tenant)
+        IOutboxWriter outbox, ITenantProvider tenant, CustomerIdentityOptions identity)
     {
         _customers = customers;
         _uow = uow;
         _outbox = outbox;
         _tenant = tenant;
+        _identity = identity;
     }
 
     public async Task<Result<CustomerResponse>> Handle(CreateCustomerCommand cmd,
@@ -57,25 +59,48 @@ public sealed class CreateCustomerCommandHandler
     {
         var request = cmd.Request;
 
-        if (await _customers.ExistsAsync(c => c.Code == request.Code, ct))
+        var normalised = Domain.PhoneNumber.Normalize(request.Phone,
+            _identity.DefaultCountryCode, _identity.NationalNumberLength);
+        if (normalised.IsFailure)
+        {
+            return Result<CustomerResponse>.Failure(normalised.Error!);
+        }
+
+        var byPhone = await _customers.GetByPhoneAsync(normalised.Value!, ct);
+        if (byPhone is not null)
         {
             return Result<CustomerResponse>.Failure(Errors.Conflict(
-                $"Customer {request.Code} already exists."));
+                $"Customer with phone {Domain.PhoneNumber.Mask(normalised.Value)} " +
+                $"already exists: {byPhone.Id}."));
+        }
+
+        var byCode = await _customers.GetByCodeAsync(request.Code, ct);
+        if (byCode is not null)
+        {
+            return Result<CustomerResponse>.Failure(Errors.Conflict(
+                $"Customer {request.Code} already exists: {byCode.Id}."));
         }
 
         var created = Domain.Customer.Create(request.Code, request.FullName, request.Phone,
-            request.Email, request.IdentityKeyType);
+            request.Email, request.IdentityKeyType,
+            _identity.DefaultCountryCode, _identity.NationalNumberLength);
         if (created.IsFailure)
         {
             return Result<CustomerResponse>.Failure(created.Error!);
         }
 
         var customer = created.Value!;
+        if (request.MarketingConsent)
+        {
+            customer.SetConsent(true, request.ConsentSource ?? "CREATE", null, null);
+        }
+
         _customers.Add(customer);
 
         await _outbox.AddAsync("Customer", customer.Id, nameof(CustomerCreated),
             new CustomerCreated(_tenant.TenantId, customer.Id, customer.Code,
-                customer.FullName, DateTimeOffset.UtcNow), ct);
+                customer.FullName, DateTimeOffset.UtcNow, customer.Phone,
+                customer.MarketingConsent), ct);
 
         try
         {
@@ -84,7 +109,8 @@ public sealed class CreateCustomerCommandHandler
         catch (DbUpdateException ex) when (PostgresExceptionHelper.IsUniqueViolation(ex))
         {
             return Result<CustomerResponse>.Failure(Errors.Conflict(
-                $"Customer {request.Code} already exists."));
+                $"Customer {request.Code} / phone " +
+                $"{Domain.PhoneNumber.Mask(normalised.Value)} already exists."));
         }
 
         return Result<CustomerResponse>.Success(CustomerResponse.From(customer));

@@ -244,3 +244,60 @@ export function packAgeLabel(meta: PackMeta | null, now: Date = new Date()): str
   if (hours < 48) return `price book v${meta!.version}, synced ${Math.floor(hours)}h ago`;
   return `price book v${meta!.version}, synced ${Math.floor(hours / 24)}d ago`;
 }
+
+/** Privacy-scoped customer row from the device pack (Slice 10 Part B):
+ * phone/name/tier/points/udhaar/consent only — no addresses/PII beyond
+ * till need. Balances are as-of the pack snapshot, labelled stale. */
+export type PackCustomer = {
+  customerId: string;
+  phone: string | null;
+  fullName: string | null;
+  tier: string | null;
+  pointsBalance: number;
+  udhaarLimit: number;
+  udhaarBalance: number;
+  marketingConsent: boolean;
+  status: string;
+  snapshotAt: string | null;
+  mergedIntoCustomerId: string | null;
+  erased: boolean;
+  packVersion: number;
+};
+
+export function packCustomers(entries: MasterPackEntry[]): PackCustomer[] {
+  const customers: PackCustomer[] = [];
+  for (const entry of entries) {
+    if (entry.entityType !== 'CUSTOMER' || entry.scopeKey !== 'ALL') continue;
+    const payload = parsePayload(entry.payload);
+    customers.push({
+      customerId: entry.entityId,
+      phone: asString(payload.phone),
+      fullName: asString(payload.fullName),
+      tier: asString(payload.tier),
+      pointsBalance: asNumber(payload.pointsBalance) ?? 0,
+      udhaarLimit: asNumber(payload.udhaarLimit) ?? 0,
+      udhaarBalance: asNumber(payload.udhaarBalance) ?? 0,
+      marketingConsent: payload.marketingConsent === true,
+      status: asString(payload.status) ?? 'ACTIVE',
+      snapshotAt: asString(payload.snapshotAt),
+      mergedIntoCustomerId: asString(payload.mergedIntoCustomerId),
+      erased: payload.erased === true,
+      packVersion: entry.packVersion,
+    });
+  }
+  return customers;
+}
+
+/** Offline phone lookup in the pack. Merged tombstone resolves to the
+ * survivor row; erased/inactive never resolves for selling. */
+export function findPackCustomerByPhone(
+  customers: PackCustomer[], normalizedPhone: string,
+): PackCustomer | null {
+  const hit = customers.find((c) => c.phone === normalizedPhone && !c.erased);
+  if (!hit) return null;
+  if (hit.mergedIntoCustomerId) {
+    return customers.find(
+      (c) => c.customerId === hit.mergedIntoCustomerId && !c.erased) ?? null;
+  }
+  return hit.status === 'ACTIVE' ? hit : null;
+}

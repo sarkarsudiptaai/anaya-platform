@@ -4,11 +4,13 @@ namespace Anaya.Customer.Domain;
 
 /// <summary>
 /// One loyalty account per customer, holding the points balance. The balance
-/// never goes below zero — every mutation that would take it negative fails.
-/// <see cref="Tier"/> is denormalised text, recomputed by the handler after
-/// every points change from the tier thresholds (the tier with the greatest
-/// <c>min_points</c> not exceeding the balance, or null when no tier is met);
-/// it is not a foreign key, so deleting a tier does not cascade here.
+/// never goes below zero. Slice 10 Part A adds <see cref="PointsDebt"/>:
+/// when a void/refund clawback exceeds the balance (points already spent),
+/// the shortfall is recorded as debt — a negative-adjustment-pending —
+/// never silently dropped; future earns offset the debt before crediting
+/// the balance. <see cref="Tier"/> is denormalised text recomputed by the
+/// handler after every points change. Version is the EF concurrency token
+/// (double-spend guard on redeem).
 /// </summary>
 public sealed class LoyaltyAccount : IAuditable
 {
@@ -16,6 +18,8 @@ public sealed class LoyaltyAccount : IAuditable
     public Guid TenantId { get; set; }
     public Guid CustomerId { get; private set; }
     public int PointsBalance { get; private set; }
+    public int PointsDebt { get; private set; }
+    public int LifetimeEarned { get; private set; }
     public string? Tier { get; private set; }
     public DateTimeOffset EnrolledAt { get; private set; }
     public DateTimeOffset CreatedAt { get; set; }
@@ -34,6 +38,8 @@ public sealed class LoyaltyAccount : IAuditable
         Id = Guid.NewGuid();
         CustomerId = customerId;
         PointsBalance = 0;
+        PointsDebt = 0;
+        LifetimeEarned = 0;
         Tier = null;
         EnrolledAt = DateTimeOffset.UtcNow;
     }
@@ -48,12 +54,33 @@ public sealed class LoyaltyAccount : IAuditable
         return Result<LoyaltyAccount>.Success(new LoyaltyAccount(customerId));
     }
 
-    /// <summary>Adds earned points. Points must be positive.</summary>
-    public Result EarnPoints(int points)
+    /// <summary>
+    /// Credits earned points: outstanding debt is offset first, only the
+    /// remainder reaches the balance (and a points lot). Returns
+    /// (creditedToBalance, debtOffset).
+    /// </summary>
+    public Result<(int Credited, int DebtOffset)> EarnPoints(int points)
     {
         if (points <= 0)
         {
-            return Result.Failure(Errors.Validation("Points to earn must be positive."));
+            return Result<(int, int)>.Failure(Errors.Validation("Points to earn must be positive."));
+        }
+
+        var offset = Math.Min(PointsDebt, points);
+        PointsDebt -= offset;
+        var credited = points - offset;
+        PointsBalance += credited;
+        LifetimeEarned += points;
+        return Result<(int, int)>.Success((credited, offset));
+    }
+
+    /// <summary>Credits points without debt offset (redeem reversal, merge-in
+    /// of an already-net balance). Caller records the transaction.</summary>
+    public Result CreditPoints(int points)
+    {
+        if (points < 0)
+        {
+            return Result.Failure(Errors.Validation("Points to credit must not be negative."));
         }
 
         PointsBalance += points;
@@ -79,10 +106,28 @@ public sealed class LoyaltyAccount : IAuditable
     }
 
     /// <summary>
-    /// Applies a signed adjustment (expiry is an adjustment with a negative
-    /// delta). The delta must not be zero and the balance never goes below
-    /// zero.
+    /// Clawback on void/refund: deduct what the balance holds, record the
+    /// rest as debt. Returns (deducted, shortfall). Never below zero,
+    /// shortfall never silent.
     /// </summary>
+    public Result<(int Deducted, int Shortfall)> ClawbackPoints(int points)
+    {
+        if (points <= 0)
+        {
+            return Result<(int, int)>.Failure(Errors.Validation(
+                "Points to claw back must be positive."));
+        }
+
+        var deducted = Math.Min(PointsBalance, points);
+        PointsBalance -= deducted;
+        var shortfall = points - deducted;
+        PointsDebt += shortfall;
+        return Result<(int, int)>.Success((deducted, shortfall));
+    }
+
+    /// <summary>Applies a signed manual adjustment. The delta must not be
+    /// zero and the balance never goes below zero (manual adjustments do
+    /// not create debt — only clawbacks do).</summary>
     public Result AdjustPoints(int pointsDelta)
     {
         if (pointsDelta == 0)
@@ -100,11 +145,30 @@ public sealed class LoyaltyAccount : IAuditable
         return Result.Success();
     }
 
-    /// <summary>
-    /// Sets the tier text after the handler recomputes it from the tier
-    /// thresholds. This method only stores the result; the threshold rule
-    /// lives in the handler helper, which can see the tiers.
-    /// </summary>
+    /// <summary>Merge: absorb the loser's balance and debt (points never
+    /// lost, debt never forgiven silently). Loser is zeroed by
+    /// <see cref="ZeroForMerge"/>.</summary>
+    public Result AbsorbMerge(int balanceIn, int debtIn)
+    {
+        if (balanceIn < 0 || debtIn < 0)
+        {
+            return Result.Failure(Errors.Validation("Merge amounts must not be negative."));
+        }
+
+        PointsBalance += balanceIn;
+        PointsDebt += debtIn;
+        return Result.Success();
+    }
+
+    public (int Balance, int Debt) ZeroForMerge()
+    {
+        var moved = (PointsBalance, PointsDebt);
+        PointsBalance = 0;
+        PointsDebt = 0;
+        Tier = null;
+        return moved;
+    }
+
     public Result SetTier(string? tier)
     {
         Tier = string.IsNullOrWhiteSpace(tier) ? null : tier.Trim();

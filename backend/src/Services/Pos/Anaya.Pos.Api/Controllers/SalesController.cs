@@ -137,6 +137,24 @@ public sealed class SalesController : ApiControllerBase
         return ToActionResult(result);
     }
 
+    /// <summary>Slice 10 Part B: attach/change/clear (walk-in) the sale's
+    /// customer before completion (pos.sell).</summary>
+    [HttpPut("{id:guid}/customer")]
+    [RequirePermission("pos.sell")]
+    public async Task<ActionResult<SaleResponse>> AttachCustomer(Guid id,
+        [FromBody] AttachCustomerRequest request, CancellationToken ct) =>
+        ToActionResult(await _sender.Send(new AttachCustomerCommand(id,
+            request, AfterCompletion: false, CurrentActor()), ct));
+
+    /// <summary>Slice 10 Part B: attach a customer to a completed walk-in
+    /// sale (pos.customer.attach, manager; audited, retroactive earn).</summary>
+    [HttpPost("{id:guid}/customer/attach-after")]
+    [RequirePermission("pos.customer.attach")]
+    public async Task<ActionResult<SaleResponse>> AttachCustomerAfter(Guid id,
+        [FromBody] AttachCustomerRequest request, CancellationToken ct) =>
+        ToActionResult(await _sender.Send(new AttachCustomerCommand(id,
+            request, AfterCompletion: true, CurrentActor()), ct));
+
     [HttpPost("{id:guid}/hold")]
     [RequirePermission("pos.hold")]
     public async Task<ActionResult<SaleResponse>> Hold(Guid id,

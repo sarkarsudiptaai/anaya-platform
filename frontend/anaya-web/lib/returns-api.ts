@@ -293,6 +293,7 @@ export type CreateReturnInput = {
   sourceId: string;
   storeId: string | null;
   customerId: string | null;
+  customerPhone?: string | null;
   reasonCode: string;
   /** YYYY-MM-DD — the store day in Asia/Kolkata. */
   returnDate: string;
@@ -310,6 +311,7 @@ export function createReturn(
     sourceId: input.sourceId,
     storeId: input.storeId,
     customerId: input.customerId,
+    customerPhone: input.customerPhone ?? null,
     reasonCode: input.reasonCode,
     returnDate: input.returnDate,
     idempotencyKey: input.idempotencyKey,

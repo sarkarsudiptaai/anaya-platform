@@ -17,6 +17,13 @@ public interface ICustomerDbContext
     DbSet<LoyaltyTransaction> LoyaltyTransactions { get; }
     DbSet<LoyaltyTier> LoyaltyTiers { get; }
     DbSet<CustomerAddress> CustomerAddresses { get; }
+    DbSet<LoyaltyPointsLot> LoyaltyPointsLots { get; }
+    DbSet<CustomerSegment> CustomerSegments { get; }
+    DbSet<Campaign> Campaigns { get; }
+    DbSet<Coupon> Coupons { get; }
+    DbSet<CustomerCreditAccount> CustomerCreditAccounts { get; }
+    DbSet<CustomerCreditTransaction> CustomerCreditTransactions { get; }
+    DbSet<CustomerAuditLog> CustomerAuditLogs { get; }
     DbSet<OutboxEvent> OutboxEvents { get; }
     DbSet<InboxEvent> InboxEvents { get; }
 

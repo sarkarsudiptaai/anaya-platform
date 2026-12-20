@@ -155,6 +155,12 @@ public sealed class CreateSaleCommandHandler
             }
         }
         sale.StampCashier(actorResult.Value!.UserId, shiftId, request.IsTraining);
+        if (request.CustomerId.HasValue)
+        {
+            // Phone snapshot at attach (Slice 10 Part B); draft attach.
+            sale.AttachCustomer(request.CustomerId, request.CustomerPhone,
+                allowAfterCompletion: false);
+        }
         _sales.Add(sale);
 
         try

@@ -85,6 +85,24 @@ public sealed class CustomerAddress : IAuditable
         return Result.Success();
     }
 
+    /// <summary>Merge (Slice 10): move this address to the survivor. The
+    /// handler clears the default flag when the survivor already has one.</summary>
+    public Result ReassignTo(Guid customerId, bool keepDefault)
+    {
+        if (customerId == Guid.Empty)
+        {
+            return Result.Failure(Errors.Validation("CustomerId is required."));
+        }
+
+        CustomerId = customerId;
+        if (!keepDefault)
+        {
+            IsDefault = false;
+        }
+
+        return Result.Success();
+    }
+
     /// <summary>Sets or clears the default flag (the handler enforces one default).</summary>
     public Result SetDefault(bool isDefault)
     {

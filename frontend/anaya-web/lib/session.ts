@@ -61,9 +61,17 @@ export function isExpired(session: SessionUser, nowSeconds = Date.now() / 1000):
 export function hasPermission(session: SessionUser | null, permission: string): boolean {
   if (!session) return false;
   if (session.permissions.includes(permission)) return true;
-  return (
+  if (
     session.permissions.includes('pos.write') &&
     ['pos.sell', 'pos.day.open', 'pos.sync.write'].includes(permission)
+  ) return true;
+  // Legacy customer.write implies only the till set, never merge/privacy/
+  // credit-limit/campaign (mirrors backend PermissionCatalog).
+  return (
+    session.permissions.includes('customer.write') &&
+    ['customer.quick-create', 'customer.consent.write',
+     'customer.loyalty.redeem', 'customer.coupon.redeem',
+     'customer.credit.transact'].includes(permission)
   );
 }
 

@@ -146,10 +146,10 @@ public sealed class DomainTests
     }
 
     [Fact]
-    public void PermissionCatalog_Has70Codes_AllDistinct()
+    public void PermissionCatalog_Has81Codes_AllDistinct()
     {
-        PermissionCatalog.All.Should().HaveCount(70);
-        PermissionCatalog.All.Distinct().Should().HaveCount(70);
+        PermissionCatalog.All.Should().HaveCount(81);
+        PermissionCatalog.All.Distinct().Should().HaveCount(81);
     }
 
     [Fact]
@@ -178,7 +178,7 @@ public sealed class DomainTests
         var storeManager = PermissionCatalog.StoreManagerPermissions;
 
         // All except the four identity.*.manage codes other than stores.
-        storeManager.Should().HaveCount(49);
+        storeManager.Should().HaveCount(77);
         storeManager.Should().Contain("identity.stores.manage");
         storeManager.Should().Contain("identity.approval-limits.manage");
         storeManager.Should().Contain("catalog.read");
@@ -194,25 +194,36 @@ public sealed class DomainTests
         // Slice 3 S-E2.2: granular POS permissions.
         PermissionCatalog.CashierPermissions.Should().BeEquivalentTo(
             "pos.read", "pos.sell", "pos.day.open", "pos.sync.write",
+            "pos.hold", "pos.drawer", "pos.handheld.read", "pos.label.print",
             "orders.read",
             "returns.read", "returns.write",
-            "customer.read",
+            // Slice 10 till customer actions (never merge/privacy/adjust).
+            "customer.read", "customer.quick-create", "customer.consent.write",
+            "customer.loyalty.redeem", "customer.coupon.redeem",
+            "customer.credit.transact",
             "inventory.read",
             "catalog.read");
+        PermissionCatalog.CashierPermissions.Should().NotContain("customer.merge");
+        PermissionCatalog.CashierPermissions.Should().NotContain("customer.privacy.manage");
+        PermissionCatalog.CashierPermissions.Should().NotContain("customer.credit.manage");
         PermissionCatalog.CashierPermissions.Should().NotContain("pos.void");
         PermissionCatalog.CashierPermissions.Should().NotContain("pos.day.close");
         PermissionCatalog.CashierPermissions.Should().NotContain("pos.sync.resolve");
+        // Slice 10 Part B: attach-after-completion is manager-gated.
+        PermissionCatalog.CashierPermissions.Should().NotContain("pos.customer.attach");
+        PermissionCatalog.StoreManagerPermissions.Should().Contain("pos.customer.attach");
     }
 
     [Fact]
-    public void PermissionCatalog_StockKeeper_HasExpected7Codes()
+    public void PermissionCatalog_StockKeeper_HasExpectedCodes()
     {
         PermissionCatalog.StockKeeperPermissions.Should().BeEquivalentTo(
-            "inventory.read", "inventory.write",
+            "inventory.read", "inventory.write", "inventory.valuation.read",
             "warehouse.read", "warehouse.write",
             "catalog.read",
             "procurement.read",
-            "production.read");
+            "production.read",
+            "pos.handheld.read", "pos.handheld.manage", "pos.label.print");
     }
 
     [Fact]

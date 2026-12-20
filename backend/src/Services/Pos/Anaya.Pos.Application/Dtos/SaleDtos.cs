@@ -7,7 +7,12 @@ namespace Anaya.Pos.Application;
 /// until then and an abandoned draft burns no number.</summary>
 public sealed record CreateSaleRequest(string InvoiceNumber, Guid StoreId, Guid TillId,
     Guid DaySessionId, Guid? CustomerId, bool OfflineCreated, string IdempotencyKey,
-    bool IsTraining = false);
+    bool IsTraining = false, string? CustomerPhone = null);
+
+/// <summary>Slice 10 Part B (S-E13.5): attach/change/clear the sale's
+/// customer. CustomerId null = walk-in (one tap). Phone is the normalised
+/// D-3 identity snapshot from the Customer lookup/quick-create.</summary>
+public sealed record AttachCustomerRequest(Guid? CustomerId, string? CustomerPhone = null);
 
 /// <summary>UnitPrice/TaxRate are client claims only (Slice 6): online
 /// the server resolves price from the store price list and GST from the
@@ -44,7 +49,8 @@ public sealed record SaleResponse(Guid Id, string InvoiceNumber, Guid StoreId, G
     string? HoldReason = null, string? RecallCode = null,
     DateTimeOffset? HoldExpiresAt = null, string? InvoiceSeries = null,
     long? InvoiceSerial = null, int ReceiptPrintCount = 0,
-    bool DrawerKick = false)
+    bool DrawerKick = false, string? CustomerPhone = null,
+    DateTimeOffset? CustomerAttachedAt = null)
 {
     public static SaleResponse From(Sale e, bool drawerKick = false) => new(
         e.Id, e.InvoiceNumber, e.StoreId, e.TillId,
@@ -53,7 +59,8 @@ public sealed record SaleResponse(Guid Id, string InvoiceNumber, Guid StoreId, G
         e.UpdatedAt, e.Version, e.DeviceId, e.ClientDocumentId, e.DeviceSequence,
         e.BusinessDate, e.CashierId, e.ShiftId, e.IsTraining, e.HoldReason,
         e.RecallCode, e.HoldExpiresAt, e.InvoiceSeries, e.InvoiceSerial,
-        e.ReceiptPrintCount, drawerKick);
+        e.ReceiptPrintCount, drawerKick, e.CustomerPhone,
+        e.CustomerAttachedAt);
 }
 
 public sealed record SaleLineResponse(Guid Id, Guid SaleId, Guid SkuId, decimal Qty,

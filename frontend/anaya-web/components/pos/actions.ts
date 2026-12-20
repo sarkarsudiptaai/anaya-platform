@@ -44,6 +44,15 @@ import {
   recordCashMovement,
 } from '@/lib/pos-lifecycle-api';
 import { getPaymentGateway } from '@/lib/payment-gateway';
+import {
+  debitCredit, getTillSummaryById, getTillSummaryByPhone,
+  quickCreateCustomer, redeemCoupon, redeemPoints, validateCoupon,
+} from '@/lib/customer-api';
+import {
+  normalizePhone, parsePointsTenderReference, requiresCustomer,
+  type TillSummary,
+} from '@/lib/customer-shared';
+import { attachSaleCustomer } from '@/lib/pos-api';
 import { DEMO } from '@/lib/demo-data';
 import type { IngestDocument } from '@/lib/device-sync';
 import {
@@ -72,6 +81,7 @@ import {
   captureDemoPayment,
   completeDemoSale,
   createDemoSale,
+  attachDemoCustomer,
   getDemoSaleState,
   getDemoTodaySales,
   openDemoSession,
@@ -430,11 +440,15 @@ export async function removeLine(
   return { ok: true, state: refreshed.state };
 }
 
-/** Take a payment — Cash, UPI, Card, Voucher or Credit. Starts AUTHORISED. `reference` is the voucher code (VOUCHER) or the customer reference (CREDIT). */
+/** Take a payment — Cash, UPI, Card, Voucher, Credit (udhaar), Points or
+ * Coupon. Starts AUTHORISED. CREDIT/POINTS/COUPON only against the
+ * identified customer attached to the sale (Slice 10 Part B, fail-closed;
+ * free-text credit reference retired — reference IS the customer id). */
 export async function addPayment(
   mode: TillMode,
   saleId: string,
-  input: { method: string; amount: number; reference?: string | null },
+  input: { method: string; amount: number; reference?: string | null;
+    dueDate?: string | null },
 ): Promise<TillActionResult> {
   if (!Number.isFinite(input.amount) || input.amount <= 0) {
     return { ok: false, error: 'Payment must be more than zero.' };
@@ -442,8 +456,32 @@ export async function addPayment(
   if (input.method === 'VOUCHER' && !input.reference?.trim()) {
     return { ok: false, error: 'Enter the voucher code.' };
   }
-  if (input.method === 'CREDIT' && !input.reference?.trim()) {
-    return { ok: false, error: 'Enter the customer reference for this credit sale.' };
+  if (requiresCustomer(input.method)) {
+    if (mode === 'demo') {
+      const demoState = getDemoSaleState(saleId);
+      if (!demoState?.sale.customerId) {
+        return { ok: false, error: 'Attach a customer first — credit, points and coupons need an identified customer.' };
+      }
+    } else {
+      const current = await refreshSaleState(saleId);
+      if (!current.ok || !current.state) {
+        return { ok: false, error: current.error ?? 'Could not read the sale.' };
+      }
+      const customerId = current.state.sale.customerId;
+      if (!customerId) {
+        return { ok: false, error: 'Attach a customer first — credit, points and coupons need an identified customer.' };
+      }
+      if (input.method === 'CREDIT' && input.reference?.trim() !== customerId) {
+        return { ok: false, error: 'Credit is booked against the attached customer only.' };
+      }
+      if (input.method === 'POINTS'
+        && parsePointsTenderReference(input.reference ?? null, saleId) === null) {
+        return { ok: false, error: 'Choose how many points to redeem.' };
+      }
+      if (input.method === 'COUPON' && !input.reference?.trim()) {
+        return { ok: false, error: 'Enter the coupon code.' };
+      }
+    }
   }
   if (mode === 'demo') {
     const state = addDemoPayment(saleId, input);
@@ -485,6 +523,9 @@ export async function capturePaymentAction(
   }
   const payment = before.state.payments.find((p) => p.id === paymentId);
   if (!payment) return { ok: false, error: 'Payment not found.' };
+  if (requiresCustomer(payment.method)) {
+    return { ok: false, error: 'Credit, points and coupon tenders settle against the customer when the sale completes — complete the sale to capture them.' };
+  }
   if (payment.status !== 'AUTHORISED') {
     return { ok: false, error: 'Only an authorised payment can be captured.' };
   }
@@ -581,6 +622,56 @@ export async function completeSaleAction(
   const shortfall = findAtpShortfall(before.state.lines, atpBySku, namesBySku);
   if (shortfall) {
     return { ok: false, error: atpShortfallMessage(shortfall) };
+  }
+  // Slice 10 Part B: settle customer tenders against Customer BEFORE
+  // capturing them and completing — udhaar debit (limit enforced there,
+  // fail-closed), points redeem, coupon redeem. Idempotency keys make a
+  // completion retry safe; a refusal leaves the sale draft and unpaid.
+  const customerTenders = before.state.payments.filter(
+    (p) => requiresCustomer(p.method) && p.status === 'AUTHORISED');
+  if (customerTenders.length > 0) {
+    const customerId = sale.customerId;
+    if (!customerId) {
+      return { ok: false, error: 'This sale carries a customer tender but no attached customer.' };
+    }
+    const summary = await getTillSummaryById(customerId);
+    if (!summary.live || !summary.data) {
+      return { ok: false, error: 'Could not reach the customer record — the sale cannot complete until credit/points are confirmed.' };
+    }
+    for (const tender of customerTenders) {
+      if (tender.method === 'CREDIT') {
+        const dueDays = 30;
+        const debited = await debitCredit(customerId, tender.amount, saleId,
+          dueDays, `pos-credit:${saleId}:${tender.id}`);
+        if (!debited.ok) {
+          return { ok: false, error: debited.error ?? 'Udhaar debit refused.' };
+        }
+      } else if (tender.method === 'POINTS') {
+        const points = parsePointsTenderReference(tender.reference, saleId);
+        const account = summary.data.loyaltyAccount;
+        if (points === null || !account) {
+          return { ok: false, error: 'Points tender is not readable or the customer has no loyalty account.' };
+        }
+        const redeemed = await redeemPoints(account.id, points, saleId,
+          `pos-redeem:${saleId}:${tender.id}`);
+        if (!redeemed.ok) {
+          return { ok: false, error: redeemed.error ?? 'Points redemption refused.' };
+        }
+      } else if (tender.method === 'COUPON') {
+        const redeemed = await redeemCoupon(tender.reference ?? '',
+          sale.grandTotal, customerId, saleId);
+        if (!redeemed.ok || !redeemed.data?.valid) {
+          return { ok: false, error: redeemed.data?.reason ?? redeemed.error ?? 'Coupon redemption refused.' };
+        }
+        if (Math.abs(redeemed.data.discountAmount - tender.amount) > 0.01) {
+          return { ok: false, error: `Coupon discount changed to ₹${redeemed.data.discountAmount} — remove the coupon tender and add it again.` };
+        }
+      }
+      const captured = await capturePayment(tender.id);
+      if (!captured.ok) {
+        return { ok: false, error: captured.error ?? 'Could not capture the customer tender.' };
+      }
+    }
   }
   const completed = await completeSale(saleId);
   if (!completed.ok) {
@@ -847,4 +938,117 @@ export async function cashMovementAction(
   if (mode === 'demo') return { ok: false, error: 'Drawer movements are live-only in demo.' };
   const r = await recordCashMovement({ daySessionId, movementType, amount, reason });
   return r.ok ? { ok: true } : { ok: false, error: r.error };
+}
+
+// ---------------- Slice 10 Part B customer linking ----------------
+
+export type CustomerLookupResult = {
+  ok: boolean;
+  error?: string;
+  summary?: TillSummary;
+  notFound?: boolean;
+  demo?: boolean;
+};
+
+function demoSummary(phone: string): TillSummary {
+  return {
+    customer: {
+      id: 'demo-meera', code: 'DEMO', fullName: DEMO.customer.name,
+      phone, email: null, status: 'ACTIVE', marketingConsent: true,
+      consentSource: 'DEMO', mergedIntoCustomerId: null,
+      lastPurchaseAt: null, createdAt: new Date().toISOString(),
+    },
+    loyaltyAccount: {
+      id: 'demo-loyalty', customerId: 'demo-meera',
+      pointsBalance: DEMO.customer.points, tier: null,
+      pointsDebt: 0, lifetimeEarned: DEMO.customer.points,
+    },
+    pointValueRupees: 0.25,
+    creditAccount: null,
+  };
+}
+
+/** Phone lookup at the till (D-3 phone-first identity). */
+export async function lookupCustomerAction(
+  mode: TillMode, phone: string,
+): Promise<CustomerLookupResult> {
+  const normalized = normalizePhone(phone);
+  if (!normalized) {
+    return { ok: false, error: 'Enter a valid 10-digit mobile number.' };
+  }
+  if (mode === 'demo') return { ok: true, summary: demoSummary(normalized), demo: true };
+  const result = await getTillSummaryByPhone(normalized);
+  if (result.live && result.data) return { ok: true, summary: result.data };
+  if (result.kind === 'not-found') return { ok: true, notFound: true };
+  return { ok: false, error: 'Could not reach the customer record.' };
+}
+
+/** Quick-create at the till with consent capture, then return summary. */
+export async function quickCreateCustomerAction(
+  mode: TillMode,
+  input: { phone: string; fullName?: string; marketingConsent: boolean },
+): Promise<CustomerLookupResult> {
+  const normalized = normalizePhone(input.phone);
+  if (!normalized) {
+    return { ok: false, error: 'Enter a valid 10-digit mobile number.' };
+  }
+  if (mode === 'demo') return { ok: true, summary: demoSummary(normalized), demo: true };
+  const created = await quickCreateCustomer({
+    phone: normalized,
+    fullName: input.fullName?.trim() || undefined,
+    marketingConsent: input.marketingConsent,
+    consentSource: 'TILL',
+  });
+  if (!created.ok || !created.data) {
+    // Duplicate phone: the existing customer is the identity — look up.
+    if (created.status === 409) return lookupCustomerAction(mode, normalized);
+    return { ok: false, error: created.error ?? 'Could not create the customer.' };
+  }
+  const summary = await getTillSummaryById(created.data.id);
+  if (summary.live && summary.data) return { ok: true, summary: summary.data };
+  return { ok: false, error: 'Customer created but the till summary could not be read.' };
+}
+
+/** Attach/change/clear (walk-in) the sale customer; afterCompletion is
+ * the permission-gated attach-after path for a completed walk-in sale. */
+export async function attachCustomerAction(
+  mode: TillMode,
+  saleId: string,
+  customerId: string | null,
+  customerPhone: string | null,
+  afterCompletion = false,
+): Promise<TillActionResult> {
+  if (mode === 'demo') {
+    const state = attachDemoCustomer(saleId, customerId, customerPhone);
+    if (!state) return { ok: false, error: 'The sale is no longer open.' };
+    return { ok: true, state };
+  }
+  const attached = await attachSaleCustomer(
+    saleId, { customerId, customerPhone }, afterCompletion);
+  if (!attached.ok) {
+    return { ok: false, error: attached.error ?? 'Could not attach the customer.' };
+  }
+  const refreshed = await refreshSaleState(saleId);
+  if (!refreshed.ok || !refreshed.state) {
+    return { ok: false, error: refreshed.error ?? 'Could not read the sale.' };
+  }
+  return { ok: true, state: refreshed.state };
+}
+
+/** Validate a coupon against the attached customer + bill (no mutation).
+ * Single coupon only — pricing-engine stacking is Slice 11 (S-E9.7). */
+export async function validateCouponAction(
+  mode: TillMode, code: string, billAmount: number, customerId: string,
+): Promise<{ ok: boolean; error?: string; discountAmount?: number }> {
+  if (mode === 'demo') {
+    return { ok: false, error: 'Coupons are not part of the demo till.' };
+  }
+  const result = await validateCoupon(code.trim(), billAmount, customerId);
+  if (!result.ok || !result.data) {
+    return { ok: false, error: result.error ?? 'Coupon check failed.' };
+  }
+  if (!result.data.valid) {
+    return { ok: false, error: result.data.reason ?? 'This coupon is not valid for this bill.' };
+  }
+  return { ok: true, discountAmount: result.data.discountAmount };
 }

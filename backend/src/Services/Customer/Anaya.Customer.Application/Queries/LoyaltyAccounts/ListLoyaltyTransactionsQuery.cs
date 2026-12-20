@@ -29,7 +29,8 @@ public sealed class ListLoyaltyTransactionsQueryValidator
                 or Domain.LoyaltyTransaction.Redeem
                 or Domain.LoyaltyTransaction.Adjust)
             .WithMessage("TxnType must be EARN, REDEEM or ADJUST.");
-        RuleFor(x => x.SaleId).NotEmpty().When(x => x.SaleId.HasValue);
+        RuleFor(x => x.SaleId).Must(id => id != Guid.Empty)
+            .When(x => x.SaleId.HasValue);
     }
 }
 

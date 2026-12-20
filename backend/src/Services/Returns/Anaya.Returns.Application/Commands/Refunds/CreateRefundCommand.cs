@@ -31,8 +31,9 @@ public sealed class CreateRefundCommandValidator : AbstractValidator<CreateRefun
         RuleFor(x => x.ReturnId).NotEmpty();
         RuleFor(x => x.Request.Amount).GreaterThan(0);
         RuleFor(x => x.Request.Method).Must(m => m is Domain.Refund.Cash
-                or Domain.Refund.Upi or Domain.Refund.Card or Domain.Refund.Bank)
-            .WithMessage("Method must be CASH, UPI, CARD or BANK.");
+                or Domain.Refund.Upi or Domain.Refund.Card or Domain.Refund.Bank
+                or Domain.Refund.Udhaar or Domain.Refund.Points)
+            .WithMessage("Method must be CASH, UPI, CARD, BANK, UDHAAR or POINTS.");
     }
 }
 
@@ -70,6 +71,16 @@ public sealed class CreateRefundCommandHandler
             return Result<RefundResponse>.Failure(Errors.Validation(
                 $"Refunds can only be created while the return is UNDER_INSPECTION " +
                 $"(current status: {ret.Status})."));
+        }
+
+        // Slice 10 Part B fail-closed: refund to udhaar/points only
+        // against the identified customer captured on the return.
+        if (Domain.Refund.RequiresCustomer(cmd.Request.Method)
+            && ret.CustomerId is null)
+        {
+            return Result<RefundResponse>.Failure(Errors.Validation(
+                $"{cmd.Request.Method} refund needs an identified customer " +
+                "on the return — capture the customer by phone at receipt."));
         }
 
         if (!await _inspections.ExistsAsync(i => i.ReturnId == cmd.ReturnId, ct))
