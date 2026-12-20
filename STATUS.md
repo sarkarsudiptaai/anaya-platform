@@ -388,10 +388,10 @@ remaining frontend; e-commerce build-vs-buy is not a Slice 14 gate per
 plan (still Babi's when reached). Not pushed — awaiting Babi's check-in
 approval.
 
-## Slice 14 — Integration dispatcher/adapters + remaining frontend (built 2026-12-20, not checked in)
+## Slice 14 — Integration dispatcher/adapters + remaining frontend (built 2026-12-20, checked in as `4589d259`)
 
 Slice 13 checked in as `1939f8bf`. Babi 2026-12-20: "Ok complete till
-14 make logical end." Slice 14 built locally, nothing pushed: signed
+14 make logical end." Slice 14 built and checked in as `4589d259` (107 files): signed
 webhook dispatcher (HMAC-SHA256, retry/backoff, DEAD_LETTER DLQ,
 append-only receipts, operator replay; transport config-gated, default
 off — nothing sent), typed adapters for all 7 external points
@@ -414,6 +414,106 @@ frontend tsc/Vitest 188/188/ESLint/next build green. Partials: 182 SCR
 screens remain consolidated workbenches; import appliers downstream;
 Slice 11 engine-enforcement wiring deferred (outside Slice 14 scope).
 Live proof owed on Babi's machine. Program logical end: Slices 1–14
-built; remaining = Babi decisions (e-commerce, vendor freezes, M01,
-17.8), live proof, future C# SLM agent phase. Not pushed — awaiting
-Babi's check-in approval.
+built and checked in; remaining = Babi decisions (e-commerce, vendor
+freezes, M01, 17.8), live proof, future C# SLM agent phase — see
+program close-out below.
+
+## Program close-out — Slices 1–14 (logical end, Babi 2026-12-20)
+
+Babi 2026-12-20: "Ok complete till 14 make logical end." The Anaya
+strengthening program (gap analysis + 16-epic/188-story backlog,
+2026-12-19) is closed at Slice 14. This is a logical end of the build
+program, **not a claim of 100%**: what is built, what is partial or
+deferred, and what is owed on Babi's side are named honestly below.
+All slices are build/harness-verified in the build VM (full solution
+Release 0 warnings/0 errors; Slice 14 reflection harness 41/41;
+frontend tsc/Vitest 188/188/ESLint/next build green); none of Slices
+1–14 has live proof yet — that runs on Babi's machine (see owed list).
+
+### Slice state
+
+| Slice | Scope | Commit |
+|---|---|---|
+| 1 | Inventory integration legs L1–L5 (stock moves on sale/return/transfer) | `a8b705d7` |
+| 2 | Inventory legs L6–L13 + POS RETURNED + reconciliation | `a62cd08a` |
+| 3 | POS integrity | `2a64c445` |
+| 4 | Master sync server → stores → device + device provisioning | `3d2521c9` |
+| 5 | Offline-first PWA till + ingestion | `650fd374` |
+| 6 | POS money authority (server price/tax, discount caps, serials, split tender, shift, hold/recall, drawer, blind Z) | `fc9585c1` |
+| 7 | Handheld scanning/registering with store deduction + device code layer | `ea70cc38` |
+| 8 | Inventory depth (in-transit, batches/FEFO/recall, replenishment, cycle count, reservations, weighted-average valuation) | `0af31aa1` |
+| 9 | Billing + home delivery/POD + COD/courier settlement | `848ddc98` |
+| 10 | Customer phone-first identity, loyalty, coupons, udhaar | `c0daacac` |
+| 11 | Domain-agnostic platform (settings/flags/terminology, numbering, approvals, workflows, fiscal calendar, industry templates, TaxEngine, pricing/promotion engine) | `dfe028b8` |
+| 12 | Simple traditional Finance/GST + accounting import/export point; gift-card/loyalty subledgers | `b015213f` |
+| 13 | Planning/Exceptions/Reporting/Production deterministic engines | `1939f8bf` |
+| 14 | Integration dispatcher/adapters placeholders, consumer DLQ (46 workers), offline RETURN consumer, remaining frontend (onboarding/search/audit/a11y/i18n/shell/perf); permission catalog 97 | `4589d259` |
+
+### Built vs partial/deferred (honest state)
+
+Built: the full retail cycle in code — masters, catalog/pricing,
+procurement, production, inventory (ATP, ledger, batches, valuation),
+warehouse, POS online + offline with money authority, orders, returns,
+customer/loyalty/udhaar, delivery/POD/settlement, simple Finance/GST,
+planning/exceptions/reporting engines, domain-agnostic platform
+engines, integration dispatcher + import/export pipeline — across 17
+services + gateway, PostgreSQL per service, outbox/inbox events,
+permission catalog at 97 codes.
+
+Partial / deferred, explicitly not done:
+
+- The 182-screen SCR catalogue is covered as consolidated module
+  workbenches, not 182 individual screens.
+- Slice 11 engine-enforcement wiring: several platform engines
+  (approvals, workflows, numbering, fiscal calendar, data scopes,
+  stock-policy gate, UoM/kit) exist but are not yet enforced by the
+  aggregates that should consume them.
+- Import commit stages rows + emits an event; owning-service appliers
+  (Catalog/Customer/Inventory) are the follow-on.
+- Global search is module registry + entity routing (phone/barcode/
+  document); there is no cross-entity server search index.
+- Hindi (i18n) covers shell/shop-floor strings, not every screen.
+- All 7 external integration points (payment, marketplace/OMS,
+  logistics, e-invoice/e-way, bank, SSO, import/export) are typed
+  `NOT_CONFIGURED` placeholders with fake contract tests — no vendor
+  named, frozen, or called live. Email/SMS sending is likewise a
+  placeholder; report delivery can route via webhooks only.
+- E-commerce build-vs-buy is **not frozen**: the reversible Slice 14
+  default is channel adapter only (marketplace order ingestion exists
+  from Slice 9); no storefront was built.
+- Consumer DLQ replay is RabbitMQ republish (runbook in
+  INTEGRATION_EXIT_CHECK); no in-app DLQ browser for consumer queues.
+- Held deletion: dead code `LoyaltyHelpers.cs` remains on GitHub (the
+  snapshot push route cannot delete; it still compiles).
+
+### Owed on Babi's side
+
+- CI: add `.github/workflows/ci.yml` himself or grant the GitHub App
+  workflow permission (pushes of that file are rejected 403; CI does
+  not run until then). Binary PWA icons (`icon-192.png`,
+  `icon-512.png`) likewise still local-only — add them to GitHub.
+- Live proof for Slices 1–14 on his machine: PostgreSQL DDL/EF,
+  RabbitMQ event legs + DLQ/retry queues (delete old queues once
+  before restart — inequivalent redeclare), Keycloak/claims, gateway
+  routing, scanner/camera/printer hardware, offline till cold-start
+  and ingestion, dispatcher HTTP to a real configured endpoint.
+  Permission re-seed to catalog 97 + re-login required.
+- Decisions still his: e-commerce build-vs-buy; vendor freezes for
+  the 7 integration points; M01 masters sign-off (UoM per SKU,
+  variants); 17.8 subcontracting confirmation.
+- Future phase (not started): home-grown frugal SLM + C# agents —
+  chatbot as user assistant while working (in-module, screen/task
+  context, permission-scoped), AI search over content/text as a
+  separate use case, human approval before any AI change to
+  stock/price/payment/finance. No Python.
+
+### Recommended next phase order
+
+1. Live proof + CI (run Slices 1–14 on Babi's machine, fix what
+   surfaces, get CI running).
+2. Pilot store hardening (one real store end-to-end: masters load,
+   till day loop, offline behaviour, hardware).
+3. Vendor freezes per integration point, one at a time as the pilot
+   needs them (payment and logistics first, typically).
+4. SLM agent phase (C# agents; user-assistant chatbot + AI search).
+5. E-commerce build-vs-buy decision, then build/buy accordingly.

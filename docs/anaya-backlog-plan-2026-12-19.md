@@ -115,7 +115,7 @@ No module, story, or slice is '100%' until every applicable layer below is done 
 | 11 | **Domain-agnostic platform** — BUILT 2026-12-20, not checked in. Identity-owned config/flags/labels, numbering with offline blocks+gaps, approval chains (maker-checker, ordered/parallel, delegation, SLA), versioned workflows, reference codes, tenant calendar/fiscal periods, industry templates as data (RETAIL default; GROCERY/APPAREL/PHARMA/MANUFACTURING/DISTRIBUTION seed config only), data scopes; Catalog attributes, tenant HSN overrides + rate resolution, UoM policy/conversion (RQ-08 adopted), variant matrix, media/kit/substitutes/lifecycle; Shared TaxEngine wired POS+Orders+preview; Pricing rules engine + quote/explain and POS promotion/coupon stacking (Slice 10 deferral closed); Inventory stock policy FEFO/FIFO/LIFO; Reporting tenant KPI formulas; `/app/admin` config UX. Permissions 81 → 84 (`platform.config.read/manage`, `platform.approval.act`), re-seed + re-login. Partials: consumer wiring for approvals/workflows/numbering/calendar/data-scopes/stock-gate/UoM-conversion/kit-explosion, step-level approval claims, JWT flags, POS online quote, variant barcode/roll-up, search feed/idempotent creates, scheduled KPI export, org/roles/invite + variant/UoM/barcode/device UI. See BUILD_NOTES Slice 11 + exit-check addenda. | S-E9.1–S-E9.18, S-E11.16, S-E11.17 | Tenant config/flags → numbering → approval chains → attributes → workflows → templates; full tax + pricing engines replace thin slices. | Order inside the slice matters: templates seed the other five. Retail keeps working as the seed configuration throughout. |
 | 12 | **Finance / GST posting + filing** — BUILT 2026-12-20, not checked in. D-4 FROZEN by Babi 2026-12-20: built-in GL is book of record, scoped simple/traditional — "Rio, I want to keep it simple finance module, traditional we are not building accounting here." + "We will keep integration point for accounting data for importing and exporting" (vendor-neutral CSV/JSON export, validated idempotent import + log, account mappings). Descoped: COA hierarchy, posting-rule engine, period/year-end machinery, TDS/budget modules, consolidation (minimal traditional versions only). Partials: budget PO enforcement, gift-card till validation, failed-posting repost, dunning send, portal filing, consolidated finance/GST workbenches vs SCR catalogue. Permissions 89. See BUILD_NOTES Slice 12. | S-E10.1–S-E10.14, S-E11.3, S-E11.10 | Posting templates balance per cycle; periods lock; settlement + ITC recon case breaks; GSTR generated from ledger; stored ReturnedValue cap + computed tax reversal live. | Money chain after valuation/tax truth (Slices 6, 8, 11). |
 | 13 | **Planning / Exceptions / Reporting / Production** — BUILT 2026-12-20, checked in as `1939f8bf`. Deterministic engines only. AI direction (Babi, 2026-12-20, verbatim): "We will not use python rathen we will create small agents with AI models using c#"; "We will create home grown frugal ai (SLMs)"; "We will create chatbot and AI enabled searching on content and text"; corrected "Sorry not search chatbot is user assistant while working we will build in that way" — future home-grown C# SLM agents (in-module user-assistant chatbot while working + AI search over content/text separately), no Python, no model built in Slice 13. Permissions 95. Partials: detection/actuals/audit consumers API-fed, execution appliers downstream, report delivery intent-only, 17.8 unconfirmed, consolidated Wave D workbenches. See BUILD_NOTES Slice 13. | S-E14.1–S-E14.12, S-E16.1–S-E16.4 | Forecast/replenishment engines compute; detection cases + human-gated executors; named KPIs compute from real inputs; subcontracting/MRP/costing complete. | Engines replace record-only modules once their inputs (stock, money, cases) are real. Deterministic rules only in this slice; future AI is home-grown C# SLM agents as API callers under human approval. |
-| 14 | **Integration dispatcher + adapters→config + remaining frontend waves** — BUILT 2026-12-20, not checked in (Babi: "Ok complete till 14 make logical end"; Slice 13 checked in `1939f8bf`). Signed dispatcher (HMAC, retry/backoff, DLQ, receipts, replay; config-gated transport, default off), 7 typed adapters NOT_CONFIGURED + fake contract tests (no vendor named/frozen, no live call), import/export pipeline (mapping/validation/dry-run/partial-commit/staging+event, export hash+schedule), event→webhook routing tenant-scoped, `/app/integration` admin. E-commerce build-vs-buy NOT frozen: reversible default = channel adapter, no storefront. Carry-overs closed: S-E12.1 consumer DLQ all 46 workers (retry queue+DLQ, delete old queues once), RETURN offline consumer. Frontend: onboarding/search-nav/audit/a11y/responsive-theme/i18n en+hi/shell/perf waves. Permissions 97. Partials: 182 SCR screens as consolidated workbenches, import appliers downstream, Slice 11 engine-enforcement wiring deferred (not in Slice 14 scope). See BUILD_NOTES Slice 14. | S-E15.1–S-E15.5, remaining S-E11.* | Signed dispatcher with DLQ/receipts; 7 typed adapters contract-tested vs fakes (still no live vendor); import/export pipeline; 182-screen coverage closed with a11y/i18n/perf gates. | Placeholder→config completion; adapter interfaces can be pulled forward per-slice where a cycle needs the seam (logistics Slice 9, bank/GST Slice 12). |
+| 14 | **Integration dispatcher + adapters→config + remaining frontend waves** — BUILT 2026-12-20, checked in `4589d259` (Babi: "Ok complete till 14 make logical end"; Slice 13 checked in `1939f8bf`). Signed dispatcher (HMAC, retry/backoff, DLQ, receipts, replay; config-gated transport, default off), 7 typed adapters NOT_CONFIGURED + fake contract tests (no vendor named/frozen, no live call), import/export pipeline (mapping/validation/dry-run/partial-commit/staging+event, export hash+schedule), event→webhook routing tenant-scoped, `/app/integration` admin. E-commerce build-vs-buy NOT frozen: reversible default = channel adapter, no storefront. Carry-overs closed: S-E12.1 consumer DLQ all 46 workers (retry queue+DLQ, delete old queues once), RETURN offline consumer. Frontend: onboarding/search-nav/audit/a11y/responsive-theme/i18n en+hi/shell/perf waves. Permissions 97. Partials: 182 SCR screens as consolidated workbenches, import appliers downstream, Slice 11 engine-enforcement wiring deferred (not in Slice 14 scope). See BUILD_NOTES Slice 14. | S-E15.1–S-E15.5, remaining S-E11.* | Signed dispatcher with DLQ/receipts; 7 typed adapters contract-tested vs fakes (still no live vendor); import/export pipeline; 182-screen coverage closed with a11y/i18n/perf gates. | Placeholder→config completion; adapter interfaces can be pulled forward per-slice where a cycle needs the seam (logistics Slice 9, bank/GST Slice 12). |
 
 **Parallel tracks (not slices):** E12 platform hardening runs continuously — DLQ (S-E12.1) and observability (S-E12.2) start with Slice 2 consumers, CI/exit proof (S-E12.3) with Slice 3, RS256 (S-E12.9) before any multi-tenant exposure, idempotency/event-versioning/recon (S-E12.4–S-E12.6) gate each slice's exit. No slice is 'verified' on code-read alone (§7).
 
@@ -876,3 +876,103 @@ offline/error, 401 refresh-once, 403/404/5xx distinct). Verified:
 solution Release 0/0; harness 11/11 new backend facts; frontend tsc +
 vitest 155/155 + lint + next build green. Live proof POS_EXIT_CHECK
 §10 on Babi's machine. Next: Slice 6 after check-in approval.*
+
+## Program close-out — Slices 1–14 (logical end, Babi 2026-12-20)
+
+Babi 2026-12-20: "Ok complete till 14 make logical end." The Anaya
+strengthening program (gap analysis + 16-epic/188-story backlog,
+2026-12-19) is closed at Slice 14. This is a logical end of the build
+program, **not a claim of 100%**: what is built, what is partial or
+deferred, and what is owed on Babi's side are named honestly below.
+All slices are build/harness-verified in the build VM (full solution
+Release 0 warnings/0 errors; Slice 14 reflection harness 41/41;
+frontend tsc/Vitest 188/188/ESLint/next build green); none of Slices
+1–14 has live proof yet — that runs on Babi's machine (see owed list).
+
+### Slice state
+
+| Slice | Scope | Commit |
+|---|---|---|
+| 1 | Inventory integration legs L1–L5 (stock moves on sale/return/transfer) | `a8b705d7` |
+| 2 | Inventory legs L6–L13 + POS RETURNED + reconciliation | `a62cd08a` |
+| 3 | POS integrity | `2a64c445` |
+| 4 | Master sync server → stores → device + device provisioning | `3d2521c9` |
+| 5 | Offline-first PWA till + ingestion | `650fd374` |
+| 6 | POS money authority (server price/tax, discount caps, serials, split tender, shift, hold/recall, drawer, blind Z) | `fc9585c1` |
+| 7 | Handheld scanning/registering with store deduction + device code layer | `ea70cc38` |
+| 8 | Inventory depth (in-transit, batches/FEFO/recall, replenishment, cycle count, reservations, weighted-average valuation) | `0af31aa1` |
+| 9 | Billing + home delivery/POD + COD/courier settlement | `848ddc98` |
+| 10 | Customer phone-first identity, loyalty, coupons, udhaar | `c0daacac` |
+| 11 | Domain-agnostic platform (settings/flags/terminology, numbering, approvals, workflows, fiscal calendar, industry templates, TaxEngine, pricing/promotion engine) | `dfe028b8` |
+| 12 | Simple traditional Finance/GST + accounting import/export point; gift-card/loyalty subledgers | `b015213f` |
+| 13 | Planning/Exceptions/Reporting/Production deterministic engines | `1939f8bf` |
+| 14 | Integration dispatcher/adapters placeholders, consumer DLQ (46 workers), offline RETURN consumer, remaining frontend (onboarding/search/audit/a11y/i18n/shell/perf); permission catalog 97 | `4589d259` |
+
+### Built vs partial/deferred (honest state)
+
+Built: the full retail cycle in code — masters, catalog/pricing,
+procurement, production, inventory (ATP, ledger, batches, valuation),
+warehouse, POS online + offline with money authority, orders, returns,
+customer/loyalty/udhaar, delivery/POD/settlement, simple Finance/GST,
+planning/exceptions/reporting engines, domain-agnostic platform
+engines, integration dispatcher + import/export pipeline — across 17
+services + gateway, PostgreSQL per service, outbox/inbox events,
+permission catalog at 97 codes.
+
+Partial / deferred, explicitly not done:
+
+- The 182-screen SCR catalogue is covered as consolidated module
+  workbenches, not 182 individual screens.
+- Slice 11 engine-enforcement wiring: several platform engines
+  (approvals, workflows, numbering, fiscal calendar, data scopes,
+  stock-policy gate, UoM/kit) exist but are not yet enforced by the
+  aggregates that should consume them.
+- Import commit stages rows + emits an event; owning-service appliers
+  (Catalog/Customer/Inventory) are the follow-on.
+- Global search is module registry + entity routing (phone/barcode/
+  document); there is no cross-entity server search index.
+- Hindi (i18n) covers shell/shop-floor strings, not every screen.
+- All 7 external integration points (payment, marketplace/OMS,
+  logistics, e-invoice/e-way, bank, SSO, import/export) are typed
+  `NOT_CONFIGURED` placeholders with fake contract tests — no vendor
+  named, frozen, or called live. Email/SMS sending is likewise a
+  placeholder; report delivery can route via webhooks only.
+- E-commerce build-vs-buy is **not frozen**: the reversible Slice 14
+  default is channel adapter only (marketplace order ingestion exists
+  from Slice 9); no storefront was built.
+- Consumer DLQ replay is RabbitMQ republish (runbook in
+  INTEGRATION_EXIT_CHECK); no in-app DLQ browser for consumer queues.
+- Held deletion: dead code `LoyaltyHelpers.cs` remains on GitHub (the
+  snapshot push route cannot delete; it still compiles).
+
+### Owed on Babi's side
+
+- CI: add `.github/workflows/ci.yml` himself or grant the GitHub App
+  workflow permission (pushes of that file are rejected 403; CI does
+  not run until then). Binary PWA icons (`icon-192.png`,
+  `icon-512.png`) likewise still local-only — add them to GitHub.
+- Live proof for Slices 1–14 on his machine: PostgreSQL DDL/EF,
+  RabbitMQ event legs + DLQ/retry queues (delete old queues once
+  before restart — inequivalent redeclare), Keycloak/claims, gateway
+  routing, scanner/camera/printer hardware, offline till cold-start
+  and ingestion, dispatcher HTTP to a real configured endpoint.
+  Permission re-seed to catalog 97 + re-login required.
+- Decisions still his: e-commerce build-vs-buy; vendor freezes for
+  the 7 integration points; M01 masters sign-off (UoM per SKU,
+  variants); 17.8 subcontracting confirmation.
+- Future phase (not started): home-grown frugal SLM + C# agents —
+  chatbot as user assistant while working (in-module, screen/task
+  context, permission-scoped), AI search over content/text as a
+  separate use case, human approval before any AI change to
+  stock/price/payment/finance. No Python.
+
+### Recommended next phase order
+
+1. Live proof + CI (run Slices 1–14 on Babi's machine, fix what
+   surfaces, get CI running).
+2. Pilot store hardening (one real store end-to-end: masters load,
+   till day loop, offline behaviour, hardware).
+3. Vendor freezes per integration point, one at a time as the pilot
+   needs them (payment and logistics first, typically).
+4. SLM agent phase (C# agents; user-assistant chatbot + AI search).
+5. E-commerce build-vs-buy decision, then build/buy accordingly.

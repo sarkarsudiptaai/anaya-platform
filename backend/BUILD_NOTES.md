@@ -2156,7 +2156,7 @@ Reporting owns tenant KPI definitions.
   to start Slice 14, still Babi's to freeze when reached. Vendor choices
   for the 7 integration points remain Babi's; adapters stay config/fakes.
 
-## Slice 14 — Integration dispatcher/adapters + remaining frontend (BUILT 2026-12-20, not checked in)
+## Slice 14 — Integration dispatcher/adapters + remaining frontend (BUILT 2026-12-20, checked in as `4589d259`)
 
 - **Direction (Babi, 2026-12-20):** "Ok complete till 14 make logical
   end." Slice 13 checked in as `1939f8bf`. **E-commerce build-vs-buy is
@@ -2246,4 +2246,5 @@ Reporting owns tenant KPI definitions.
 - **Logical end:** Slices 1–14 built. Remaining program items are
   Babi decisions (e-commerce build-vs-buy, vendor freezes for the 7
   points, M01 sign-off, 17.8) + live proof on his machine + the future
-  C# SLM agent phase. Not pushed — awaiting Babi's check-in approval.
+  C# SLM agent phase. Checked in as `4589d259` (107 files); program
+  close-out in STATUS.md + backlog plan (final docs commit).
