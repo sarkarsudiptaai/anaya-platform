@@ -37,11 +37,13 @@ public sealed class MatchSupplierInvoiceCommandHandler : IRequestHandler<MatchSu
     private readonly IUnitOfWork _uow;
     private readonly IOutboxWriter _outbox;
     private readonly ITenantProvider _tenant;
+    private readonly IProcurementDbContext? _db;
 
     public MatchSupplierInvoiceCommandHandler(ISupplierInvoiceRepository invoices,
         IGoodsReceiptRepository receipts, IGoodsReceiptLineRepository receiptLines,
         IPurchaseOrderLineRepository poLines, IThreeWayMatchRepository matches,
-        IUnitOfWork uow, IOutboxWriter outbox, ITenantProvider tenant)
+        IUnitOfWork uow, IOutboxWriter outbox, ITenantProvider tenant,
+        IProcurementDbContext? db = null)
     {
         _invoices = invoices;
         _receipts = receipts;
@@ -51,6 +53,7 @@ public sealed class MatchSupplierInvoiceCommandHandler : IRequestHandler<MatchSu
         _uow = uow;
         _outbox = outbox;
         _tenant = tenant;
+        _db = db;
     }
 
     public async Task<Result<ThreeWayMatchResponse>> Handle(MatchSupplierInvoiceCommand cmd, CancellationToken ct)
@@ -116,8 +119,20 @@ public sealed class MatchSupplierInvoiceCommandHandler : IRequestHandler<MatchSu
             expected += line.QtyAccepted * poLine.UnitCost;
         }
 
+        // Invoice Amount is the total including tax (Slice 12): expected is
+        // goods value + the tax stated on the supplier document.
+        expected += invoice.TaxAmount;
         var variance = invoice.Amount - expected;
-        var created = Domain.ThreeWayMatch.Create(invoice.PoId.Value, receipt.Id, invoice.Id, variance);
+        // Configurable tolerance (S-E10.14): within tolerance auto-matches
+        // with the variance kept; outside cases as MISMATCH.
+        var tolerance = _db is null ? null
+            : await _db.MatchToleranceConfigs.FirstOrDefaultAsync(ct);
+        var within = tolerance is not null
+            && tolerance.WithinTolerance(variance, expected);
+        var created = Domain.ThreeWayMatch.Create(invoice.PoId.Value, receipt.Id,
+            invoice.Id, variance, within,
+            within ? Math.Max(tolerance!.AmountTolerance,
+                expected * tolerance.PercentTolerance / 100m) : null);
         if (created.IsFailure)
         {
             return Result<ThreeWayMatchResponse>.Failure(created.Error!);

@@ -9,7 +9,8 @@ namespace Anaya.Returns.Application;
 /// — omitted means 0, and a return whose lines total 0 cannot be refunded.
 /// </summary>
 public sealed record AddReturnLineRequest(Guid SkuId, decimal QtyReturned, string Condition,
-    decimal ReturnedValue = 0m);
+    decimal ReturnedValue = 0m, decimal TaxAmount = 0m, decimal CgstAmount = 0m,
+    decimal SgstAmount = 0m, decimal IgstAmount = 0m, decimal CessAmount = 0m);
 
 public sealed record UpdateReturnLineRequest(string Condition, decimal QtyRestocked,
     decimal QtyDisposed);
@@ -33,9 +34,12 @@ public sealed record ReturnResponse(Guid Id, string ReturnNumber, string SourceT
 public sealed record ReturnLineResponse(Guid Id, Guid ReturnId, Guid SkuId,
     decimal QtyReturned, decimal QtyRestocked, decimal QtyDisposed, string Condition,
     decimal ReturnedValue,
-    DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, int Version)
+    DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, int Version,
+    decimal TaxAmount = 0m, decimal CgstAmount = 0m, decimal SgstAmount = 0m,
+    decimal IgstAmount = 0m, decimal CessAmount = 0m)
 {
     public static ReturnLineResponse From(ReturnLine e) => new(e.Id, e.ReturnId, e.SkuId,
         e.QtyReturned, e.QtyRestocked, e.QtyDisposed, e.Condition, e.ReturnedValue,
-        e.CreatedAt, e.UpdatedAt, e.Version);
+        e.CreatedAt, e.UpdatedAt, e.Version, e.TaxAmount, e.CgstAmount,
+        e.SgstAmount, e.IgstAmount, e.CessAmount);
 }

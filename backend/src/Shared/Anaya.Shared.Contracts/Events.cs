@@ -99,8 +99,15 @@ public sealed record ProcurementInvoiceMatched(Guid TenantId, Guid InvoiceId, st
 public sealed record ProcurementInvoiceMismatch(Guid TenantId, Guid InvoiceId, string InvoiceNumber,
     Guid PurchaseOrderId, Guid GoodsReceiptId, decimal VarianceAmount, DateTimeOffset OccurredAt);
 
+/// <summary>Slice 12 (S-E10.10): trailing supplier/tax/date fields let Finance
+/// create the payable and GST claim ITC without a follow-up read. Amount is the
+/// invoice total including TaxAmount. Older payloads carry nulls and the
+/// consumers case them in their failed/mismatch queues, never guess.</summary>
 public sealed record ProcurementInvoiceApproved(Guid TenantId, Guid InvoiceId, string InvoiceNumber,
-    decimal Amount, DateTimeOffset OccurredAt);
+    decimal Amount, DateTimeOffset OccurredAt, Guid? SupplierId = null,
+    decimal? TaxAmount = null, DateOnly? InvoiceDate = null,
+    string? SupplierGstin = null, decimal? CgstAmount = null,
+    decimal? SgstAmount = null, decimal? IgstAmount = null);
 
 public sealed record ProcurementSupplierReturnCompleted(Guid TenantId, Guid SupplierReturnId,
     Guid GoodsReceiptId, Guid StoreId, Guid SkuId, decimal Qty, DateTimeOffset OccurredAt);
@@ -220,8 +227,19 @@ public sealed record WarehouseStockTransferReceived(Guid TenantId, Guid Transfer
 /// <summary>Slice 10 Part A: trailing LineAmount (the charged line total)
 /// lets the Customer loyalty consumer apply excluded-SKU earn rules
 /// pro-rata; older payloads carry null and earn on the sale total.</summary>
+/// <summary>Slice 12: trailing tax snapshot per line (HSN, rate, taxable value,
+/// CGST/SGST/IGST/cess as charged) so Finance/GST post from the snapshot,
+/// never recompute or accept a caller-stated split downstream.</summary>
 public sealed record PosSaleLineItem(Guid SkuId, decimal Qty, Guid? BatchId,
-    decimal? LineAmount = null);
+    decimal? LineAmount = null, string? HsnCode = null, decimal? TaxRate = null,
+    decimal? TaxableValue = null, decimal? CgstAmount = null,
+    decimal? SgstAmount = null, decimal? IgstAmount = null,
+    decimal? CessAmount = null);
+
+/// <summary>Slice 12: one tender leg of a completed sale (method + amount as
+/// captured). Finance maps CASH to cash book, CARD/UPI/BANK to bank clearing,
+/// CREDIT to udhaar receivable, POINTS/COUPON/GIFT_CARD to their subledgers.</summary>
+public sealed record PosTenderItem(string Method, decimal Amount, string? Reference = null);
 
 public sealed record PosDaySessionOpened(Guid TenantId, Guid DaySessionId, Guid StoreId,
     Guid TillId, decimal OpeningCash, DateTimeOffset OccurredAt);
@@ -238,7 +256,11 @@ public sealed record PosDaySessionClosed(Guid TenantId, Guid DaySessionId, Guid 
 public sealed record PosSaleCompleted(Guid TenantId, Guid SaleId, string InvoiceNumber,
     Guid StoreId, Guid TillId, Guid DaySessionId, decimal GrandTotal,
     IReadOnlyList<PosSaleLineItem> Lines, DateTimeOffset OccurredAt,
-    Guid? CustomerId = null, decimal? TaxTotal = null);
+    Guid? CustomerId = null, decimal? TaxTotal = null,
+    IReadOnlyList<PosTenderItem>? Tenders = null, decimal? TaxableTotal = null,
+    decimal? CgstAmount = null, decimal? SgstAmount = null,
+    decimal? IgstAmount = null, decimal? CessAmount = null,
+    decimal? DiscountTotal = null, string? PlaceOfSupply = null);
 
 public sealed record PosSaleVoided(Guid TenantId, Guid SaleId, string InvoiceNumber,
     Guid StoreId, decimal GrandTotal, IReadOnlyList<PosSaleLineItem> Lines,
@@ -436,10 +458,16 @@ public sealed record ReturnDisposed(Guid TenantId, Guid ReturnId, string ReturnN
 /// <summary>Slice 10 Part A: trailing CustomerId lets the Customer service
 /// claw back loyalty points proportionally on a refund (the earn base is
 /// read from its own earn transaction for SourceId, never guessed).</summary>
+/// <summary>Slice 12 (S-E10.11/S-E10.12): trailing tax reversal computed in
+/// Returns from the tax snapshot stored on the return lines at receipt,
+/// pro-rated by refund amount over stored ReturnedValue — never declared by
+/// the refund caller. Null on older payloads: GST cases it, never guesses.</summary>
 public sealed record ReturnRefunded(Guid TenantId, Guid ReturnId, Guid RefundId,
     string SourceType, Guid SourceId, Guid StoreId, decimal Amount, string Method,
     IReadOnlyList<ReturnLineItem> Lines, DateTimeOffset OccurredAt,
-    Guid? CustomerId = null);
+    Guid? CustomerId = null, decimal? TaxableValue = null,
+    decimal? CgstAmount = null, decimal? SgstAmount = null,
+    decimal? IgstAmount = null, decimal? CessAmount = null);
 
 public sealed record ReturnExchanged(Guid TenantId, Guid ReturnId, Guid ExchangeId,
     string SourceType, Guid SourceId, Guid StoreId, Guid NewSkuId, decimal Qty,
@@ -902,3 +930,52 @@ public sealed record ApprovalRequested(Guid TenantId, Guid RequestId, string Doc
     string DocumentId, decimal Amount, Guid RequestedBy, DateTimeOffset OccurredAt);
 public sealed record ApprovalDecided(Guid TenantId, Guid RequestId, string DocumentType,
     string DocumentId, string Status, Guid ActorId, DateTimeOffset OccurredAt);
+
+// ---------------------------------------------------------------------------
+// Slice 12 (E10) — simple traditional finance + GST. D-4 FREEZE (Babi,
+// 2026-12-20): built-in GL in Anaya Finance is the book of record; scope
+// clarification (Babi, 2026-12-20, verbatim): "Rio, I want to keep it simple
+// finance module, traditional we are not building accounting here." So these
+// are day-book/register/subledger facts, not an accounting-product surface.
+// Export to external accounting/CA remains an export concern, not the book.
+// ---------------------------------------------------------------------------
+
+/// <summary>COGS snapshot posted by Inventory (Slice 8 WAC) for Finance's
+/// simple COGS summary/entry. CostKnown=false means unknown cost — Finance
+/// cases it in the failed-posting queue, never posts a silent zero.</summary>
+public sealed record InventoryCogsPosted(Guid TenantId, Guid CogsSnapshotId,
+    Guid SkuId, Guid StoreId, string DocumentType, Guid DocumentId,
+    decimal Qty, decimal UnitCost, decimal Amount, bool CostKnown,
+    DateTimeOffset OccurredAt);
+
+public sealed record FinanceExpenseRecorded(Guid TenantId, Guid ExpenseId,
+    string Category, decimal Amount, string Method, DateOnly ExpenseDate,
+    DateTimeOffset OccurredAt);
+
+public sealed record GiftCardIssued(Guid TenantId, Guid GiftCardId, string Code,
+    decimal Amount, DateTimeOffset OccurredAt);
+
+public sealed record GiftCardRedeemed(Guid TenantId, Guid GiftCardId, string Code,
+    decimal Amount, decimal BalanceAfter, DateTimeOffset OccurredAt);
+
+public sealed record FinancePaymentRunExecuted(Guid TenantId, Guid ProposalId,
+    Guid PayableId, decimal GrossAmount, decimal TdsAmount, decimal NetAmount,
+    DateTimeOffset OccurredAt);
+
+public sealed record FinancePostingFailed(Guid TenantId, Guid PostingFailureId,
+    string SourceType, Guid SourceId, string Reason, DateTimeOffset OccurredAt);
+
+public sealed record GstReturnGenerated(Guid TenantId, Guid GstFilingId,
+    string ReturnType, string Period, decimal OutputTax, decimal Itc,
+    decimal NetPayable, DateTimeOffset OccurredAt);
+
+public sealed record GstCreditNoteIssued(Guid TenantId, Guid CreditNoteId,
+    Guid ReturnId, decimal TaxableValue, decimal Cgst, decimal Sgst,
+    decimal Igst, string Period, DateTimeOffset OccurredAt);
+
+public sealed record ItcMismatchFound(Guid TenantId, Guid MismatchCaseId,
+    Guid? ItcClaimId, string SupplierGstin, string InvoiceNumber,
+    decimal DifferenceAmount, string Reason, DateTimeOffset OccurredAt);
+
+public sealed record GstRegistrationCreated(Guid TenantId, Guid RegistrationId,
+    string Gstin, string StateCode, string Scheme, DateTimeOffset OccurredAt);

@@ -114,7 +114,8 @@ public sealed class CreateReturnCommandHandler
         foreach (var line in request.Lines)
         {
             var createdLine = Domain.ReturnLine.Create(ret.Id, line.SkuId,
-                line.QtyReturned, line.Condition, line.ReturnedValue);
+                line.QtyReturned, line.Condition, line.ReturnedValue, line.TaxAmount,
+                    line.CgstAmount, line.SgstAmount, line.IgstAmount, line.CessAmount);
             if (createdLine.IsFailure)
             {
                 return Result<ReturnResponse>.Failure(createdLine.Error!);

@@ -22,6 +22,38 @@ public sealed class ItcClaim : IAuditable
     public Guid SupplierInvoiceId { get; private set; }
     public decimal ItcAmount { get; private set; }
     public string Status { get; private set; } = Claimed;
+    // Slice 12 matching/eligibility fields.
+    public const string Eligible = "ELIGIBLE";
+    public const string Blocked = "BLOCKED";
+    public const string Ineligible = "INELIGIBLE";
+    public string? SupplierGstin { get; private set; }
+    public string? InvoiceNumber { get; private set; }
+    public DateOnly? InvoiceDate { get; private set; }
+    public decimal Cgst { get; private set; }
+    public decimal Sgst { get; private set; }
+    public decimal Igst { get; private set; }
+    public string Eligibility { get; private set; } = Eligible;
+    public string? ReversalReason { get; private set; }
+    public string Period { get; private set; } = string.Empty;
+    /// <summary>180-day payment rule: ITC reverses if the supplier is not
+    /// paid within 180 days of the invoice date.</summary>
+    public DateOnly? ReversalDueOn => InvoiceDate?.AddDays(180);
+    public void SetDetails(string? supplierGstin, string? invoiceNumber,
+        DateOnly? invoiceDate, decimal cgst, decimal sgst, decimal igst, string period)
+    {
+        SupplierGstin = supplierGstin; InvoiceNumber = invoiceNumber;
+        InvoiceDate = invoiceDate; Cgst = cgst; Sgst = sgst; Igst = igst;
+        Period = period;
+    }
+    public Result SetEligibility(string eligibility, string? reason)
+    {
+        if (eligibility is not (Eligible or Blocked or Ineligible))
+            return Result.Failure(Errors.Validation(
+                "Eligibility must be ELIGIBLE, BLOCKED or INELIGIBLE."));
+        Eligibility = eligibility;
+        if (eligibility != Eligible) ReversalReason = reason?.Trim();
+        return Result.Success();
+    }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }
@@ -58,7 +90,9 @@ public sealed class ItcClaim : IAuditable
     }
 
     /// <summary>Reverses a claim, freeing its amount for a fresh claim.</summary>
-    public Result Reverse()
+    public Result Reverse() => Reverse(null);
+
+    public Result Reverse(string? reason)
     {
         if (Status != Claimed)
         {
@@ -67,6 +101,7 @@ public sealed class ItcClaim : IAuditable
         }
 
         Status = Reversed;
+        if (!string.IsNullOrWhiteSpace(reason)) ReversalReason = reason.Trim();
         return Result.Success();
     }
 }

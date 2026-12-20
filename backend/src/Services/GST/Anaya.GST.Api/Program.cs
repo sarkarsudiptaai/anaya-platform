@@ -84,7 +84,12 @@ builder.Services.AddSwaggerGen(options =>
 // are wired in Program.cs after the D+A surface lands. Until then only the
 // outbox relay runs. The tenant-override registration above stays in place
 // for the first consumer (§7).
+// Slice 12: GST ledger auto-posting consumers (POS/Orders/Returns/Procurement).
 builder.Services.AddHostedService<OutboxRelayWorker>();
+builder.Services.AddHostedService<GstPosSaleCompletedWorker>();
+builder.Services.AddHostedService<GstOrderInvoiceIssuedWorker>();
+builder.Services.AddHostedService<GstReturnRefundedWorker>();
+builder.Services.AddHostedService<GstProcurementInvoiceApprovedWorker>();
 builder.Services.AddHealthChecks().AddDbContextCheck<GstDbContext>("gst-db");
 
 var app = builder.Build();

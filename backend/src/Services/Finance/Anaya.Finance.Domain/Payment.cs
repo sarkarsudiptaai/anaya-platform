@@ -27,6 +27,11 @@ public sealed class Payment : IAuditable
     public string Method { get; private set; } = string.Empty;
     public DateTimeOffset PaidAt { get; private set; }
     public string? Reference { get; private set; }
+    /// <summary>Slice 12 minimal TDS deduction (descoped module): Amount is
+    /// gross applied to the payable; NetPaid is what left the bank/cash.</summary>
+    public decimal TdsAmount { get; private set; }
+    public decimal NetPaid => Amount - TdsAmount;
+    public void SetTds(decimal tdsAmount) => TdsAmount = tdsAmount;
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }

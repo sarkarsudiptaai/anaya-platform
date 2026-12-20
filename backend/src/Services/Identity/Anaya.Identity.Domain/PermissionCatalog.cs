@@ -1,7 +1,7 @@
 namespace Anaya.Identity.Domain;
 
 /// <summary>
-/// The platform permission catalog (blueprint section 8): 84 codes, seeded as one
+/// The platform permission catalog (blueprint section 8): 89 codes, seeded as one
 /// permission row per code for every new tenant, plus the four standard roles and
 /// their v1 mappings. Roles are just named bundles of these codes — a service
 /// never checks a role name, only the <c>perm</c> claims in the JWT.
@@ -118,10 +118,18 @@ public static class PermissionCatalog
     // Finance.
     public const string FinanceRead = "finance.read";
     public const string FinanceWrite = "finance.write";
+    // Slice 12 simple traditional books: period close/lock, payment
+    // approval (maker-checker checker), accounting export.
+    public const string FinancePeriodManage = "finance.period.manage";
+    public const string FinancePaymentApprove = "finance.payment.approve";
+    public const string FinanceExport = "finance.export";
 
     // GST.
     public const string GstRead = "gst.read";
     public const string GstWrite = "gst.write";
+    // Slice 12: filing a generated return, ITC matching/reversal.
+    public const string GstFile = "gst.file";
+    public const string GstItcManage = "gst.itc.manage";
 
     // Planning.
     public const string PlanningRead = "planning.read";
@@ -146,7 +154,7 @@ public static class PermissionCatalog
     public const string IntegrationRead = "integration.read";
     public const string IntegrationWrite = "integration.write";
 
-    /// <summary>All 84 codes (81 through Slice 10 + 3 Slice 11 platform).</summary>
+    /// <summary>All 89 codes (81 through Slice 10 + 3 Slice 11 platform).</summary>
     public static readonly IReadOnlyList<string> All = new[]
     {
         TenantsManage, UsersManage, RolesManage, PermissionsManage, StoresManage, ApprovalLimitsManage,
@@ -170,8 +178,9 @@ public static class PermissionCatalog
         CustomerLoyaltyRedeem, CustomerLoyaltyAdjust, CustomerMerge,
         CustomerPrivacyManage, CustomerCampaignManage, CustomerCouponRedeem,
         CustomerCreditManage, CustomerCreditTransact,
-        FinanceRead, FinanceWrite,
-        GstRead, GstWrite,
+        FinanceRead, FinanceWrite, FinancePeriodManage, FinancePaymentApprove,
+        FinanceExport,
+        GstRead, GstWrite, GstFile, GstItcManage,
         PlanningRead, PlanningWrite,
         ExceptionsRead, ExceptionsWrite,
         ReportingRead, ReportingWrite,
@@ -190,7 +199,7 @@ public static class PermissionCatalog
     public const string CashierName = "Cashier";
     public const string StockKeeperName = "Stock Keeper";
 
-    /// <summary>All 84 codes.</summary>
+    /// <summary>All 89 codes.</summary>
     public static readonly IReadOnlyList<string> OwnerPermissions = All;
 
     /// <summary>All except the four identity.*.manage codes for tenants, users, roles and permissions.</summary>

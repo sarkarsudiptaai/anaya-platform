@@ -171,3 +171,33 @@ GST publishes only and consumes nothing.
   Domain + Application projects were missing from `Anaya.sln` (the D+A
   agent did not add them and the Infra agent wrongly reported they had);
   Rio added them and re-verified the whole solution builds 0 errors.
+
+## Slice 12 addendum — GST ledger/ITC/GSTR (live proof on Babi's machine)
+
+Preconditions: run Slice 12 DDL block (13_gst) once; re-seed
+permissions (89) + re-login; GST consumer queues appear (`gst.*`, 4).
+
+1. Create registration: invalid GSTIN/checksum refused; REGULAR and
+   COMPOSITION both save; duplicate GSTIN conflicts.
+2. POS sale + order invoice → output ledger entries with HSN lines,
+   place of supply, split from snapshot; manual POS_SALE ledger entry
+   with caller-stated split refused.
+3. Supplier invoice approved → input ledger + ITC claim once; same-state
+   CGST/SGST, inter-state IGST; missing GSTIN/registration → mismatch
+   case, no guessed split; composition registration claims no ITC.
+4. Refund with tax snapshot → credit note + credit-note ledger entry;
+   refund without snapshot → mismatch case, no credit note guessed.
+5. Summary + HSN summary for period match ledger; net payable /
+   ITC carried forward correct.
+6. Generate GSTR-1 and GSTR-3B → validation notes listed (missing HSN,
+   open mismatches, composition+ITC); JSON export downloads; mark
+   filed with ARN; filed return cannot regenerate/edit.
+7. Import GSTR-2B rows (same importKey = duplicates) → run ITC match:
+   exact matches clear, amount/invoice breaks open mismatch cases,
+   unmatched 2B lines cased; resolve/accept works.
+8. Block an ITC claim → reversed with reason; claim past 180 days from
+   invoice date appears in reversal-due list.
+9. Queue e-invoice + e-way bill → provider NOT_CONFIGURED, payload
+   stored, retry increments, cancel works; nothing sent to any portal.
+10. `/app/gst` loads live per period; nav hidden without `gst.read`;
+    file/ITC actions gated by `gst.file`/`gst.itc.manage`.

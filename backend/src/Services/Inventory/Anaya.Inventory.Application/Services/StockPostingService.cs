@@ -1,5 +1,6 @@
 using Anaya.Inventory.Application.Repositories;
 using Anaya.Inventory.Domain;
+using Anaya.Shared.Contracts;
 using Anaya.Shared.Kernel;
 
 namespace Anaya.Inventory.Application.Services;
@@ -20,10 +21,13 @@ public sealed class StockPostingService
     private readonly IBatchRepository? _batches;
     private readonly IStockValuationRepository? _valuations;
     private readonly ICogsSnapshotRepository? _cogs;
+    private readonly IOutboxWriter? _outbox;
+    private readonly ITenantProvider? _tenant;
 
     public StockPostingService(IInventoryLedgerRepository ledger, IStockBalanceRepository balances,
         IBatchBalanceRepository? batchBalances = null, IBatchRepository? batches = null,
-        IStockValuationRepository? valuations = null, ICogsSnapshotRepository? cogs = null)
+        IStockValuationRepository? valuations = null, ICogsSnapshotRepository? cogs = null,
+        IOutboxWriter? outbox = null, ITenantProvider? tenant = null)
     {
         _ledger = ledger;
         _balances = balances;
@@ -31,6 +35,8 @@ public sealed class StockPostingService
         _batches = batches;
         _valuations = valuations;
         _cogs = cogs;
+        _outbox = outbox;
+        _tenant = tenant;
     }
 
     // ---- Slice 8 helpers (batch balances S-E8.3, WAC valuation S-E8.13) ----
@@ -98,6 +104,19 @@ public sealed class StockPostingService
             var snap = CogsSnapshot.Create(skuId, storeId, docType, docId, qty, unit, known);
             if (tenantId.HasValue) snap.TenantId = tenantId.Value;
             _cogs.Add(snap);
+            // Slice 12: COGS feed for Finance's simple COGS entry/summary.
+            // CostKnown=false travels with it — unknown cost is never a
+            // silent zero downstream.
+            if (_outbox is not null)
+            {
+                var tid = tenantId ?? _tenant?.TenantId ?? Guid.Empty;
+                if (tid != Guid.Empty)
+                    await _outbox.AddAsync("CogsSnapshot", snap.Id,
+                        nameof(InventoryCogsPosted),
+                        new InventoryCogsPosted(tid, snap.Id, skuId, storeId,
+                            docType, docId, qty, unit, snap.Amount, known,
+                            DateTimeOffset.UtcNow), ct);
+            }
         }
     }
 

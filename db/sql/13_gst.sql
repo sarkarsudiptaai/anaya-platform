@@ -201,3 +201,103 @@ COMMENT ON TABLE inbox_events IS 'Events received from other services, processed
 
 CREATE INDEX idx_inbox_events_tenant_id ON inbox_events (tenant_id);
 CREATE INDEX idx_inbox_events_status ON inbox_events (status);
+
+-- ============================================================================
+-- Slice 12 (S-E10.6-S-E10.9): ledger auto-posting snapshot fields,
+-- registrations, HSN lines, credit notes, GSTR-2B lines, ITC mismatch
+-- cases, filing generation/ARN, e-invoice/e-way placeholder queue.
+-- Idempotent block: run once on existing DBs.
+-- ============================================================================
+SET search_path TO gst;
+
+ALTER TABLE gst_filings ADD COLUMN IF NOT EXISTS summary_json jsonb;
+ALTER TABLE gst_filings ADD COLUMN IF NOT EXISTS validation_errors_json jsonb;
+ALTER TABLE gst_filings ADD COLUMN IF NOT EXISTS arn text;
+ALTER TABLE gst_filings ADD COLUMN IF NOT EXISTS generated_at timestamptz;
+ALTER TABLE gst_filings ADD COLUMN IF NOT EXISTS registration_gstin text;
+ALTER TABLE e_invoices ADD COLUMN IF NOT EXISTS provider_status text NOT NULL DEFAULT 'NOT_CONFIGURED';
+ALTER TABLE e_invoices ADD COLUMN IF NOT EXISTS retry_count integer NOT NULL DEFAULT 0;
+ALTER TABLE e_invoices ADD COLUMN IF NOT EXISTS cancel_deadline timestamptz;
+ALTER TABLE e_invoices ADD COLUMN IF NOT EXISTS payload_json jsonb;
+ALTER TABLE e_invoices ADD COLUMN IF NOT EXISTS provider_error text;
+ALTER TABLE e_way_bills ADD COLUMN IF NOT EXISTS provider_status text NOT NULL DEFAULT 'NOT_CONFIGURED';
+ALTER TABLE e_way_bills ADD COLUMN IF NOT EXISTS retry_count integer NOT NULL DEFAULT 0;
+ALTER TABLE e_way_bills ADD COLUMN IF NOT EXISTS cancel_deadline timestamptz;
+ALTER TABLE e_way_bills ADD COLUMN IF NOT EXISTS payload_json jsonb;
+ALTER TABLE e_way_bills ADD COLUMN IF NOT EXISTS provider_error text;
+ALTER TABLE gst_ledger_entries ADD COLUMN IF NOT EXISTS direction text NOT NULL DEFAULT 'OUTPUT';
+ALTER TABLE gst_ledger_entries ADD COLUMN IF NOT EXISTS taxable_value numeric(18,2) NOT NULL DEFAULT 0;
+ALTER TABLE gst_ledger_entries ADD COLUMN IF NOT EXISTS cess numeric(18,2) NOT NULL DEFAULT 0;
+ALTER TABLE gst_ledger_entries ADD COLUMN IF NOT EXISTS document_number text;
+ALTER TABLE gst_ledger_entries ADD COLUMN IF NOT EXISTS place_of_supply text;
+ALTER TABLE gst_ledger_entries ADD COLUMN IF NOT EXISTS counterparty_gstin text;
+ALTER TABLE gst_ledger_entries ADD COLUMN IF NOT EXISTS registration_gstin text;
+ALTER TABLE gst_ledger_entries ADD COLUMN IF NOT EXISTS scheme text NOT NULL DEFAULT 'REGULAR';
+ALTER TABLE gst_ledger_entries ADD COLUMN IF NOT EXISTS source_key text;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_gst_ledger_source_key
+    ON gst_ledger_entries (tenant_id, source_key) WHERE source_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_gst_ledger_period_dir
+    ON gst_ledger_entries (tenant_id, period, direction);
+ALTER TABLE itc_claims ADD COLUMN IF NOT EXISTS supplier_gstin text;
+ALTER TABLE itc_claims ADD COLUMN IF NOT EXISTS invoice_number text;
+ALTER TABLE itc_claims ADD COLUMN IF NOT EXISTS invoice_date date;
+ALTER TABLE itc_claims ADD COLUMN IF NOT EXISTS cgst numeric(18,2) NOT NULL DEFAULT 0;
+ALTER TABLE itc_claims ADD COLUMN IF NOT EXISTS sgst numeric(18,2) NOT NULL DEFAULT 0;
+ALTER TABLE itc_claims ADD COLUMN IF NOT EXISTS igst numeric(18,2) NOT NULL DEFAULT 0;
+ALTER TABLE itc_claims ADD COLUMN IF NOT EXISTS eligibility text NOT NULL DEFAULT 'ELIGIBLE';
+ALTER TABLE itc_claims ADD COLUMN IF NOT EXISTS reversal_reason text;
+ALTER TABLE itc_claims ADD COLUMN IF NOT EXISTS period text NOT NULL DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS gst_registrations (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, gstin text NOT NULL, state_code text NOT NULL,
+    legal_name text NOT NULL,
+    scheme text NOT NULL DEFAULT 'REGULAR' CHECK (scheme IN ('REGULAR','COMPOSITION')),
+    status text NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','INACTIVE')),
+    effective_from date NOT NULL, effective_to date, is_primary boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, gstin));
+CREATE TABLE IF NOT EXISTS gst_ledger_lines (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, ledger_entry_id uuid NOT NULL REFERENCES gst_ledger_entries (id),
+    hsn_code text, tax_rate numeric(5,2) NOT NULL DEFAULT 0, qty numeric(18,4) NOT NULL DEFAULT 0,
+    taxable_value numeric(18,2) NOT NULL DEFAULT 0, cgst numeric(18,2) NOT NULL DEFAULT 0,
+    sgst numeric(18,2) NOT NULL DEFAULT 0, igst numeric(18,2) NOT NULL DEFAULT 0,
+    cess numeric(18,2) NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1);
+CREATE INDEX IF NOT EXISTS idx_gst_ledger_lines_entry ON gst_ledger_lines (ledger_entry_id);
+CREATE TABLE IF NOT EXISTS gst_credit_notes (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, credit_note_number text NOT NULL,
+    return_id uuid NOT NULL, refund_id uuid NOT NULL,
+    taxable_value numeric(18,2) NOT NULL, cgst numeric(18,2) NOT NULL DEFAULT 0,
+    sgst numeric(18,2) NOT NULL DEFAULT 0, igst numeric(18,2) NOT NULL DEFAULT 0,
+    cess numeric(18,2) NOT NULL DEFAULT 0, period text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, refund_id), UNIQUE (tenant_id, credit_note_number));
+CREATE TABLE IF NOT EXISTS gstr2b_lines (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, period text NOT NULL, supplier_gstin text NOT NULL,
+    invoice_number text NOT NULL, invoice_date date NOT NULL,
+    taxable_value numeric(18,2) NOT NULL DEFAULT 0, cgst numeric(18,2) NOT NULL DEFAULT 0,
+    sgst numeric(18,2) NOT NULL DEFAULT 0, igst numeric(18,2) NOT NULL DEFAULT 0,
+    cess numeric(18,2) NOT NULL DEFAULT 0,
+    status text NOT NULL DEFAULT 'UNMATCHED' CHECK (status IN ('UNMATCHED','MATCHED','MISMATCH')),
+    matched_itc_claim_id uuid, import_key text,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_gstr2b_import_key
+    ON gstr2b_lines (tenant_id, import_key) WHERE import_key IS NOT NULL;
+CREATE TABLE IF NOT EXISTS itc_mismatch_cases (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, itc_claim_id uuid, gstr2b_line_id uuid,
+    supplier_gstin text NOT NULL, invoice_number text NOT NULL,
+    difference_amount numeric(18,2) NOT NULL, reason text NOT NULL,
+    status text NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','RESOLVED','ACCEPTED')),
+    resolved_by uuid, resolution_note text,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1);
+CREATE INDEX IF NOT EXISTS idx_itc_mismatch_status ON itc_mismatch_cases (tenant_id, status);

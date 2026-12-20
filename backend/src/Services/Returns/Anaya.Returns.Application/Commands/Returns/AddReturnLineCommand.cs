@@ -61,7 +61,9 @@ public sealed class AddReturnLineCommandHandler
         }
 
         var created = Domain.ReturnLine.Create(cmd.ReturnId, cmd.Request.SkuId,
-            cmd.Request.QtyReturned, cmd.Request.Condition, cmd.Request.ReturnedValue);
+            cmd.Request.QtyReturned, cmd.Request.Condition, cmd.Request.ReturnedValue,
+            cmd.Request.TaxAmount, cmd.Request.CgstAmount, cmd.Request.SgstAmount,
+            cmd.Request.IgstAmount, cmd.Request.CessAmount);
         if (created.IsFailure)
         {
             return Result<ReturnLineResponse>.Failure(created.Error!);

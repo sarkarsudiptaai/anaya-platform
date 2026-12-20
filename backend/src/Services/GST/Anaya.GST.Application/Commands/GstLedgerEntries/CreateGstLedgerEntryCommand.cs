@@ -53,6 +53,17 @@ public sealed class CreateGstLedgerEntryCommandHandler
         CreateGstLedgerEntryCommand cmd, CancellationToken ct)
     {
         var request = cmd.Request;
+        // Slice 12 (S-E10.6): real documents auto-post from their tax
+        // snapshot via consumers; a caller-stated CGST/SGST/IGST split for
+        // them is no longer accepted. Manual entries are adjustments only.
+        if (request.DocumentType.Trim().ToUpperInvariant() is
+            "POS_SALE" or "ORDER_INVOICE" or "SUPPLIER_INVOICE" or "RETURN_REFUND")
+        {
+            return Result<GstLedgerEntryResponse>.Failure(Errors.Validation(
+                $"{request.DocumentType} auto-posts from the document tax snapshot; " +
+                "caller-stated tax splits are not accepted. Use MANUAL_ADJUSTMENT " +
+                "for a genuine correction."));
+        }
 
         var created = Domain.GstLedgerEntry.Create(request.DocumentId,
             request.DocumentType, request.Cgst, request.Sgst, request.Igst,

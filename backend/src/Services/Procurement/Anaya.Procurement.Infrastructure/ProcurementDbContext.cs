@@ -34,6 +34,8 @@ public sealed class ProcurementDbContext : DbContext, IProcurementDbContext, IUn
     public DbSet<SupplierInvoice> SupplierInvoices => Set<SupplierInvoice>();
     public DbSet<ThreeWayMatch> ThreeWayMatches => Set<ThreeWayMatch>();
     public DbSet<SupplierReturn> SupplierReturns => Set<SupplierReturn>();
+    public DbSet<SupplierPriceTerm> SupplierPriceTerms => Set<SupplierPriceTerm>();
+    public DbSet<MatchToleranceConfig> MatchToleranceConfigs => Set<MatchToleranceConfig>();
     public DbSet<OutboxEvent> OutboxEvents => Set<OutboxEvent>();
     public DbSet<InboxEvent> InboxEvents => Set<InboxEvent>();
 
@@ -47,6 +49,7 @@ public sealed class ProcurementDbContext : DbContext, IProcurementDbContext, IUn
         ConfigureSupplierInvoice(modelBuilder.Entity<SupplierInvoice>());
         ConfigureThreeWayMatch(modelBuilder.Entity<ThreeWayMatch>());
         ConfigureSupplierReturn(modelBuilder.Entity<SupplierReturn>());
+        ConfigureSlice12(modelBuilder);
         ConfigureOutbox(modelBuilder.Entity<OutboxEvent>());
         ConfigureInbox(modelBuilder.Entity<InboxEvent>());
     }
@@ -115,6 +118,10 @@ public sealed class ProcurementDbContext : DbContext, IProcurementDbContext, IUn
         e.Property(x => x.ContactJson).HasColumnName("contact").HasColumnType("jsonb");
         e.Property(x => x.PaymentTerms).HasColumnName("payment_terms");
         e.Property(x => x.Status).HasColumnName("status");
+        e.Property(x => x.LeadTimeDays).HasColumnName("lead_time_days");
+        e.Property(x => x.Moq).HasColumnName("moq").HasColumnType("numeric(18,4)");
+        e.Property(x => x.Rating).HasColumnName("rating").HasColumnType("numeric(3,2)");
+        e.Property(x => x.PaymentTermsDays).HasColumnName("payment_terms_days");
         e.HasIndex(x => new { x.TenantId, x.Code }).IsUnique();
         e.HasIndex(x => x.TenantId);
     }
@@ -223,7 +230,8 @@ public sealed class ProcurementDbContext : DbContext, IProcurementDbContext, IUn
             .WithMany()
             .HasForeignKey(x => x.PoId)
             .OnDelete(DeleteBehavior.Restrict);
-        e.HasIndex(x => new { x.TenantId, x.InvoiceNumber }).IsUnique();
+        // Slice 12: duplicate guard scoped to supplier + invoice number.
+        e.HasIndex(x => new { x.TenantId, x.SupplierId, x.InvoiceNumber }).IsUnique();
         e.HasIndex(x => new { x.TenantId, x.Status });
         e.HasIndex(x => x.SupplierId);
         e.HasIndex(x => x.PoId);
@@ -239,6 +247,9 @@ public sealed class ProcurementDbContext : DbContext, IProcurementDbContext, IUn
         e.Property(x => x.Status).HasColumnName("status");
         e.Property(x => x.VarianceAmount).HasColumnName("variance_amount").HasColumnType("numeric(18,2)");
         e.Property(x => x.ResolvedBy).HasColumnName("resolved_by");
+        e.Property(x => x.AutoMatched).HasColumnName("auto_matched");
+        e.Property(x => x.ToleranceApplied).HasColumnName("tolerance_applied").HasColumnType("numeric(18,2)");
+        e.Ignore(x => x.IsResolved);
         e.HasOne<PurchaseOrder>()
             .WithMany()
             .HasForeignKey(x => x.PoId)
@@ -275,6 +286,30 @@ public sealed class ProcurementDbContext : DbContext, IProcurementDbContext, IUn
             .OnDelete(DeleteBehavior.Restrict);
         e.HasIndex(x => x.GrnId);
         e.HasIndex(x => x.TenantId);
+    }
+
+
+    private void ConfigureSlice12(ModelBuilder modelBuilder)
+    {
+        var term = modelBuilder.Entity<SupplierPriceTerm>();
+        ConfigureAuditable(term, "supplier_price_terms");
+        term.Property(x => x.SupplierId).HasColumnName("supplier_id");
+        term.Property(x => x.SkuId).HasColumnName("sku_id");
+        term.Property(x => x.UnitPrice).HasColumnName("unit_price").HasColumnType("numeric(18,2)");
+        term.Property(x => x.Moq).HasColumnName("moq").HasColumnType("numeric(18,4)");
+        term.Property(x => x.LeadTimeDays).HasColumnName("lead_time_days");
+        term.Property(x => x.EffectiveFrom).HasColumnName("effective_from");
+        term.Property(x => x.EffectiveTo).HasColumnName("effective_to");
+        term.HasOne<Supplier>().WithMany().HasForeignKey(x => x.SupplierId)
+            .OnDelete(DeleteBehavior.Restrict);
+        term.HasIndex(x => new { x.TenantId, x.SupplierId, x.SkuId });
+
+        var tolerance = modelBuilder.Entity<MatchToleranceConfig>();
+        ConfigureAuditable(tolerance, "match_tolerance_configs");
+        tolerance.Property(x => x.AmountTolerance).HasColumnName("amount_tolerance").HasColumnType("numeric(18,2)");
+        tolerance.Property(x => x.PercentTolerance).HasColumnName("percent_tolerance").HasColumnType("numeric(5,2)");
+        tolerance.Property(x => x.TaxTolerance).HasColumnName("tax_tolerance").HasColumnType("numeric(18,2)");
+        tolerance.HasIndex(x => x.TenantId).IsUnique();
     }
 
     private void ConfigureOutbox(EntityTypeBuilder<OutboxEvent> e)

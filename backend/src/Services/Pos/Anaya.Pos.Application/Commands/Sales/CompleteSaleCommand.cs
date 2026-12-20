@@ -203,8 +203,16 @@ public sealed class CompleteSaleCommandHandler
                     // BaseQty: a case barcode deducts eaches (S-E2.14).
                     // Slice 10: LineAmount + CustomerId/TaxTotal feed loyalty earn.
                     lines.Select(l => new PosSaleLineItem(l.SkuId, l.BaseQty, l.BatchId,
-                        l.LineTotal)).ToList(),
-                    DateTimeOffset.UtcNow, sale.CustomerId, sale.TaxTotal), ct);
+                        l.LineTotal, l.HsnCode, l.TaxRate, l.TaxableValue,
+                        l.CgstAmount, l.SgstAmount, l.IgstAmount, l.CessAmount)).ToList(),
+                    DateTimeOffset.UtcNow, sale.CustomerId, sale.TaxTotal,
+                    // Slice 12: tender legs + tax snapshot totals for the
+                    // simple Finance day book / GST ledger (as charged).
+                    payments.Where(x => Domain.SalePayment.CountsTowardTotal(x.Status))
+                        .Select(x => new PosTenderItem(x.Method, x.Amount, x.Reference)).ToList(),
+                    lines.Sum(l => l.TaxableValue), lines.Sum(l => l.CgstAmount),
+                    lines.Sum(l => l.SgstAmount), lines.Sum(l => l.IgstAmount),
+                    lines.Sum(l => l.CessAmount), sale.DiscountTotal), ct);
         }
 
         await _uow.SaveChangesAsync(ct);

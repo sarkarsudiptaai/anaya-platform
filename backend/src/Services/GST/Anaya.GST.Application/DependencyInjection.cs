@@ -1,3 +1,5 @@
+using Anaya.GST.Application.Books;
+using Anaya.GST.Application.Consumers;
 using Anaya.GST.Application.Cqrs;
 using FluentValidation;
 using MediatR;
@@ -21,6 +23,10 @@ public static class DependencyInjection
             cfg.RegisterServicesFromAssembly(typeof(DependencyInjection).Assembly));
         services.AddValidatorsFromAssembly(typeof(DependencyInjection).Assembly);
         services.AddTransient(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
+        // Slice 12 GST books + consumers + placeholder e-invoice provider.
+        services.AddScoped<GstBooksService>();
+        services.AddScoped<GstConsumers>();
+        services.AddSingleton<IEInvoiceProvider, NotConfiguredEInvoiceProvider>();
         return services;
     }
 }

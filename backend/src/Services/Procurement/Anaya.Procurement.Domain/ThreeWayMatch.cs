@@ -21,6 +21,10 @@ public sealed class ThreeWayMatch : IAuditable
     /// <summary>Invoice amount minus the expected amount (accepted quantities × PO unit costs). Zero means matched.</summary>
     public decimal VarianceAmount { get; private set; }
     public Guid? ResolvedBy { get; private set; }
+    /// <summary>Slice 12: matched automatically within configured tolerance
+    /// (variance kept on the record, not rewritten to zero).</summary>
+    public bool AutoMatched { get; private set; }
+    public decimal? ToleranceApplied { get; private set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }
@@ -44,7 +48,8 @@ public sealed class ThreeWayMatch : IAuditable
         Status = varianceAmount == 0 ? Matched : Mismatch;
     }
 
-    public static Result<ThreeWayMatch> Create(Guid poId, Guid grnId, Guid invoiceId, decimal varianceAmount)
+    public static Result<ThreeWayMatch> Create(Guid poId, Guid grnId, Guid invoiceId,
+        decimal varianceAmount, bool withinTolerance = false, decimal? toleranceApplied = null)
     {
         if (poId == Guid.Empty)
         {
@@ -61,7 +66,14 @@ public sealed class ThreeWayMatch : IAuditable
             return Result<ThreeWayMatch>.Failure(Errors.Validation("InvoiceId is required."));
         }
 
-        return Result<ThreeWayMatch>.Success(new ThreeWayMatch(poId, grnId, invoiceId, varianceAmount));
+        var match = new ThreeWayMatch(poId, grnId, invoiceId, varianceAmount);
+        if (withinTolerance && varianceAmount != 0)
+        {
+            match.Status = Matched;
+            match.AutoMatched = true;
+            match.ToleranceApplied = toleranceApplied;
+        }
+        return Result<ThreeWayMatch>.Success(match);
     }
 
     /// <summary>A person accepts the variance (for example a rounding or freight difference). The record keeps the mismatch status; resolution only unblocks approval.</summary>

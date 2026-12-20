@@ -30,16 +30,19 @@ public sealed class ApproveSupplierInvoiceCommandHandler : IRequestHandler<Appro
     private readonly IUnitOfWork _uow;
     private readonly IOutboxWriter _outbox;
     private readonly ITenantProvider _tenant;
+    private readonly ISupplierRepository? _suppliers;
 
     public ApproveSupplierInvoiceCommandHandler(ISupplierInvoiceRepository invoices,
         IThreeWayMatchRepository matches, IUnitOfWork uow,
-        IOutboxWriter outbox, ITenantProvider tenant)
+        IOutboxWriter outbox, ITenantProvider tenant,
+        ISupplierRepository? suppliers = null)
     {
         _invoices = invoices;
         _matches = matches;
         _uow = uow;
         _outbox = outbox;
         _tenant = tenant;
+        _suppliers = suppliers;
     }
 
     public async Task<Result<SupplierInvoiceResponse>> Handle(ApproveSupplierInvoiceCommand cmd, CancellationToken ct)
@@ -67,9 +70,16 @@ public sealed class ApproveSupplierInvoiceCommandHandler : IRequestHandler<Appro
             return Result<SupplierInvoiceResponse>.Failure(approved.Error!);
         }
 
+        // Slice 12: complete payload for Finance payable + GST ITC. Tax split
+        // is not stored on the supplier invoice, so only the total tax from
+        // the supplier document is carried; GST derives the split from the
+        // supplier GSTIN state vs registration, or cases it.
+        var supplier = _suppliers is null ? null
+            : await _suppliers.GetByIdAsync(invoice.SupplierId, ct);
         await _outbox.AddAsync("SupplierInvoice", invoice.Id, nameof(ProcurementInvoiceApproved),
             new ProcurementInvoiceApproved(_tenant.TenantId, invoice.Id, invoice.InvoiceNumber,
-                invoice.Amount, DateTimeOffset.UtcNow), ct);
+                invoice.Amount, DateTimeOffset.UtcNow, invoice.SupplierId,
+                invoice.TaxAmount, invoice.InvoiceDate, supplier?.Gstin), ct);
         await _uow.SaveChangesAsync(ct);
         return Result<SupplierInvoiceResponse>.Success(SupplierInvoiceResponse.From(invoice));
     }

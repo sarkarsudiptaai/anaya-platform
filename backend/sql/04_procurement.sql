@@ -246,3 +246,35 @@ CREATE TABLE inbox_events (
 COMMENT ON TABLE inbox_events IS 'Inbox of events received from other services. An event id is processed only once.';
 CREATE INDEX idx_inbox_events_tenant_id ON inbox_events (tenant_id);
 CREATE INDEX idx_inbox_events_status ON inbox_events (tenant_id, status);
+
+-- Slice 12 (S-E10.14): supplier terms, price terms, match tolerance.
+-- Duplicate-invoice guard rescoped to supplier + invoice number.
+-- Idempotent block: run once on existing DBs.
+SET search_path TO procurement;
+ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS lead_time_days integer;
+ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS moq numeric(18,4);
+ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS rating numeric(3,2);
+ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS payment_terms_days integer;
+ALTER TABLE three_way_matches ADD COLUMN IF NOT EXISTS auto_matched boolean NOT NULL DEFAULT false;
+ALTER TABLE three_way_matches ADD COLUMN IF NOT EXISTS tolerance_applied numeric(18,2);
+CREATE TABLE IF NOT EXISTS supplier_price_terms (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, supplier_id uuid NOT NULL REFERENCES suppliers (id),
+    sku_id uuid NOT NULL, unit_price numeric(18,2) NOT NULL, moq numeric(18,4),
+    lead_time_days integer, effective_from date NOT NULL, effective_to date,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1);
+CREATE INDEX IF NOT EXISTS idx_price_terms_supplier_sku
+    ON supplier_price_terms (tenant_id, supplier_id, sku_id);
+CREATE TABLE IF NOT EXISTS match_tolerance_configs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, amount_tolerance numeric(18,2) NOT NULL DEFAULT 0,
+    percent_tolerance numeric(5,2) NOT NULL DEFAULT 0,
+    tax_tolerance numeric(18,2) NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id));
+DROP INDEX IF EXISTS procurement."IX_supplier_invoices_tenant_id_invoice_number";
+DROP INDEX IF EXISTS procurement.idx_supplier_invoices_tenant_invoice;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_supplier_invoices_supplier_number
+    ON supplier_invoices (tenant_id, supplier_id, invoice_number);

@@ -3,10 +3,10 @@ using Anaya.Shared.Kernel;
 namespace Anaya.Finance.Domain;
 
 /// <summary>
-/// One chart-of-accounts row. Money only — no stock quantities. D-4
-/// (built-in GL vs external accounting) is deferred to Phase 6 entry, so
-/// this is structure only: the chart is seeded by the operator, and no
-/// external-accounting integration is assumed here. Code is unique per
+/// One ledger-head row. Money only — no stock quantities. D-4 FROZEN
+/// (Babi, 2026-12-20): built-in simple traditional books are the book of
+/// record; Slice 12 auto-creates flat traditional heads (no hierarchy)
+/// and external accounting connects via import/export only. Code is unique per
 /// tenant. The account type is set at creation and never changes — it is
 /// the account's nature, not an editable label. Parent is set at creation;
 /// there is no reparenting (moving an account would rewrite the history of

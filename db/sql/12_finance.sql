@@ -273,3 +273,115 @@ COMMENT ON TABLE inbox_events IS 'Events received from other services, processed
 
 CREATE INDEX idx_inbox_events_tenant_id ON inbox_events (tenant_id);
 CREATE INDEX idx_inbox_events_status ON inbox_events (status);
+
+-- ============================================================================
+-- Slice 12 (E10) — SIMPLE TRADITIONAL finance, not accounting software.
+-- D-4 FREEZE (Babi, 2026-12-20): built-in GL in Anaya Finance is the book of
+-- record. Scope (Babi verbatim): "Rio, I want to keep it simple finance
+-- module, traditional we are not building accounting here." + "We will keep
+-- integration point for accounting data for importing and exporting".
+-- Idempotent block: run once on existing DBs.
+-- ============================================================================
+SET search_path TO finance;
+
+ALTER TABLE journal_entries ADD COLUMN IF NOT EXISTS reversal_of_id uuid;
+ALTER TABLE receivables ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'B2B';
+ALTER TABLE receivables ADD COLUMN IF NOT EXISTS customer_id uuid;
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS tds_amount numeric(18,2) NOT NULL DEFAULT 0;
+ALTER TABLE settlements ADD COLUMN IF NOT EXISTS source_type text;
+ALTER TABLE settlements ADD COLUMN IF NOT EXISTS source_id uuid;
+ALTER TABLE settlements ADD COLUMN IF NOT EXISTS reference text;
+ALTER TABLE settlements ADD COLUMN IF NOT EXISTS expected_amount numeric(18,2);
+ALTER TABLE budgets ADD COLUMN IF NOT EXISTS check_mode text NOT NULL DEFAULT 'WARN';
+CREATE INDEX IF NOT EXISTS idx_settlements_source ON settlements (tenant_id, source_type, source_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_payables_tenant_invoice ON payables (tenant_id, invoice_id);
+
+CREATE TABLE IF NOT EXISTS finance_periods (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, period text NOT NULL,
+    status text NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','CLOSED','LOCKED')),
+    closed_by uuid, closed_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, period));
+CREATE TABLE IF NOT EXISTS expenses (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, category text NOT NULL, amount numeric(18,2) NOT NULL,
+    method text NOT NULL, expense_date date NOT NULL, store_id uuid,
+    note text, reference text,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1);
+CREATE INDEX IF NOT EXISTS idx_expenses_tenant_date ON expenses (tenant_id, expense_date);
+CREATE TABLE IF NOT EXISTS gift_cards (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, code text NOT NULL,
+    issued_amount numeric(18,2) NOT NULL, balance numeric(18,2) NOT NULL,
+    status text NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','EXHAUSTED','EXPIRED','CANCELLED')),
+    expires_on date, customer_id uuid,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, code));
+CREATE TABLE IF NOT EXISTS gift_card_transactions (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, gift_card_id uuid NOT NULL REFERENCES gift_cards (id),
+    kind text NOT NULL, amount numeric(18,2) NOT NULL, balance_after numeric(18,2) NOT NULL,
+    sale_id uuid, reference text,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1);
+CREATE INDEX IF NOT EXISTS idx_gift_card_tx_card ON gift_card_transactions (gift_card_id);
+CREATE TABLE IF NOT EXISTS bank_statement_lines (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, bank_account_id uuid, statement_date date NOT NULL,
+    amount numeric(18,2) NOT NULL, reference text, narration text,
+    status text NOT NULL DEFAULT 'UNMATCHED' CHECK (status IN ('UNMATCHED','MATCHED','IGNORED')),
+    matched_settlement_id uuid, matched_payment_id uuid, match_note text, import_key text,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_statement_import_key
+    ON bank_statement_lines (tenant_id, import_key) WHERE import_key IS NOT NULL;
+CREATE TABLE IF NOT EXISTS payment_proposals (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, payable_id uuid NOT NULL REFERENCES payables (id),
+    gross_amount numeric(18,2) NOT NULL, tds_amount numeric(18,2) NOT NULL DEFAULT 0,
+    method text NOT NULL DEFAULT 'BANK',
+    status text NOT NULL DEFAULT 'PROPOSED' CHECK (status IN ('PROPOSED','APPROVED','REJECTED','EXECUTED')),
+    proposed_by uuid NOT NULL, decided_by uuid, decision_note text, payment_id uuid,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS dunning_records (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, receivable_id uuid NOT NULL, channel text NOT NULL DEFAULT 'MANUAL',
+    note text NOT NULL, amount_due numeric(18,2) NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS posting_failures (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, source_type text NOT NULL, source_id uuid NOT NULL,
+    reason text NOT NULL, payload_json jsonb,
+    status text NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','RESOLVED','IGNORED')),
+    retry_count integer NOT NULL DEFAULT 0, resolved_by uuid, resolution_note text,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1);
+CREATE INDEX IF NOT EXISTS idx_posting_failures_status ON posting_failures (tenant_id, status);
+CREATE TABLE IF NOT EXISTS account_mappings (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, anaya_code text NOT NULL, external_code text NOT NULL,
+    external_name text,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, anaya_code));
+CREATE TABLE IF NOT EXISTS accounting_import_logs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, import_type text NOT NULL, idempotency_key text NOT NULL,
+    rows_received integer NOT NULL, rows_accepted integer NOT NULL,
+    rows_rejected integer NOT NULL, detail_json jsonb,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, idempotency_key));
+CREATE TABLE IF NOT EXISTS loyalty_liability_snapshots (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, outstanding_points bigint NOT NULL,
+    point_value_rupees numeric(18,4) NOT NULL, liability_rupees numeric(18,2) NOT NULL,
+    as_of timestamptz NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1);

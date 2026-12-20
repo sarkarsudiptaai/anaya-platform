@@ -39,6 +39,11 @@ public sealed class GstDbContext : DbContext, IGstDbContext, IUnitOfWork
     public DbSet<GstLedgerEntry> GstLedgerEntries => Set<GstLedgerEntry>();
     public DbSet<ItcClaim> ItcClaims => Set<ItcClaim>();
     public DbSet<Reconciliation> Reconciliations => Set<Reconciliation>();
+    public DbSet<GstRegistration> GstRegistrations => Set<GstRegistration>();
+    public DbSet<GstLedgerLine> GstLedgerLines => Set<GstLedgerLine>();
+    public DbSet<GstCreditNote> GstCreditNotes => Set<GstCreditNote>();
+    public DbSet<Gstr2bLine> Gstr2bLines => Set<Gstr2bLine>();
+    public DbSet<ItcMismatchCase> ItcMismatchCases => Set<ItcMismatchCase>();
     public DbSet<OutboxEvent> OutboxEvents => Set<OutboxEvent>();
     public DbSet<InboxEvent> InboxEvents => Set<InboxEvent>();
 
@@ -50,6 +55,7 @@ public sealed class GstDbContext : DbContext, IGstDbContext, IUnitOfWork
         ConfigureGstLedgerEntry(modelBuilder.Entity<GstLedgerEntry>());
         ConfigureItcClaim(modelBuilder.Entity<ItcClaim>());
         ConfigureReconciliation(modelBuilder.Entity<Reconciliation>());
+        ConfigureSlice12(modelBuilder);
         ConfigureOutbox(modelBuilder.Entity<OutboxEvent>());
         ConfigureInbox(modelBuilder.Entity<InboxEvent>());
     }
@@ -123,6 +129,11 @@ public sealed class GstDbContext : DbContext, IGstDbContext, IUnitOfWork
         e.Property(x => x.Period).HasColumnName("period");
         e.Property(x => x.Status).HasColumnName("status");
         e.Property(x => x.FiledAt).HasColumnName("filed_at");
+        e.Property(x => x.SummaryJson).HasColumnName("summary_json").HasColumnType("jsonb");
+        e.Property(x => x.ValidationErrorsJson).HasColumnName("validation_errors_json").HasColumnType("jsonb");
+        e.Property(x => x.Arn).HasColumnName("arn");
+        e.Property(x => x.GeneratedAt).HasColumnName("generated_at");
+        e.Property(x => x.RegistrationGstin).HasColumnName("registration_gstin");
         // DDL: (return_type, period) UNIQUE per tenant.
         e.HasIndex(x => new { x.TenantId, x.ReturnType, x.Period }).IsUnique();
         e.HasIndex(x => x.TenantId);
@@ -137,7 +148,12 @@ public sealed class GstDbContext : DbContext, IGstDbContext, IUnitOfWork
         e.Property(x => x.AckNumber).HasColumnName("ack_number");
         e.Property(x => x.AckDate).HasColumnName("ack_date");
         e.Property(x => x.Status).HasColumnName("status");
-        // DDL: irn UNIQUE per tenant (nullable — several rows may carry no IRN).
+        e.Property(x => x.ProviderStatus).HasColumnName("provider_status");
+        e.Property(x => x.RetryCount).HasColumnName("retry_count");
+        e.Property(x => x.CancelDeadline).HasColumnName("cancel_deadline");
+        e.Property(x => x.PayloadJson).HasColumnName("payload_json").HasColumnType("jsonb");
+        e.Property(x => x.ProviderError).HasColumnName("provider_error");
+                // DDL: irn UNIQUE per tenant (nullable — several rows may carry no IRN).
         e.HasIndex(x => new { x.TenantId, x.Irn }).IsUnique();
         e.HasIndex(x => x.TenantId);
         e.HasIndex(x => x.InvoiceId);
@@ -153,7 +169,12 @@ public sealed class GstDbContext : DbContext, IGstDbContext, IUnitOfWork
         e.Property(x => x.ValidFrom).HasColumnName("valid_from");
         e.Property(x => x.ValidTo).HasColumnName("valid_to");
         e.Property(x => x.Status).HasColumnName("status");
-        // DDL: ewb_number UNIQUE per tenant (nullable — several rows may carry none).
+        e.Property(x => x.ProviderStatus).HasColumnName("provider_status");
+        e.Property(x => x.RetryCount).HasColumnName("retry_count");
+        e.Property(x => x.CancelDeadline).HasColumnName("cancel_deadline");
+        e.Property(x => x.PayloadJson).HasColumnName("payload_json").HasColumnType("jsonb");
+        e.Property(x => x.ProviderError).HasColumnName("provider_error");
+                // DDL: ewb_number UNIQUE per tenant (nullable — several rows may carry none).
         e.HasIndex(x => new { x.TenantId, x.EwbNumber }).IsUnique();
         e.HasIndex(x => x.TenantId);
         e.HasIndex(x => x.DocumentId);
@@ -169,6 +190,19 @@ public sealed class GstDbContext : DbContext, IGstDbContext, IUnitOfWork
         e.Property(x => x.Igst).HasColumnName("igst").HasColumnType("numeric(18,2)");
         e.Property(x => x.ItcClaimed).HasColumnName("itc_claimed").HasColumnType("numeric(18,2)");
         e.Property(x => x.Period).HasColumnName("period");
+        e.Property(x => x.Direction).HasColumnName("direction");
+        e.Property(x => x.TaxableValue).HasColumnName("taxable_value").HasColumnType("numeric(18,2)");
+        e.Property(x => x.Cess).HasColumnName("cess").HasColumnType("numeric(18,2)");
+        e.Property(x => x.DocumentNumber).HasColumnName("document_number");
+        e.Property(x => x.PlaceOfSupply).HasColumnName("place_of_supply");
+        e.Property(x => x.CounterpartyGstin).HasColumnName("counterparty_gstin");
+        e.Property(x => x.RegistrationGstin).HasColumnName("registration_gstin");
+        e.Property(x => x.Scheme).HasColumnName("scheme");
+        e.Property(x => x.SourceKey).HasColumnName("source_key");
+        e.Ignore(x => x.TotalTax);
+        e.HasIndex(x => new { x.TenantId, x.SourceKey }).IsUnique()
+            .HasFilter("source_key IS NOT NULL");
+        e.HasIndex(x => new { x.TenantId, x.Period, x.Direction });
         e.HasIndex(x => x.TenantId);
         e.HasIndex(x => x.DocumentId);
     }
@@ -180,6 +214,16 @@ public sealed class GstDbContext : DbContext, IGstDbContext, IUnitOfWork
         e.Property(x => x.SupplierInvoiceId).HasColumnName("supplier_invoice_id");
         e.Property(x => x.ItcAmount).HasColumnName("itc_amount").HasColumnType("numeric(18,2)");
         e.Property(x => x.Status).HasColumnName("status");
+        e.Property(x => x.SupplierGstin).HasColumnName("supplier_gstin");
+        e.Property(x => x.InvoiceNumber).HasColumnName("invoice_number");
+        e.Property(x => x.InvoiceDate).HasColumnName("invoice_date");
+        e.Property(x => x.Cgst).HasColumnName("cgst").HasColumnType("numeric(18,2)");
+        e.Property(x => x.Sgst).HasColumnName("sgst").HasColumnType("numeric(18,2)");
+        e.Property(x => x.Igst).HasColumnName("igst").HasColumnType("numeric(18,2)");
+        e.Property(x => x.Eligibility).HasColumnName("eligibility");
+        e.Property(x => x.ReversalReason).HasColumnName("reversal_reason");
+        e.Property(x => x.Period).HasColumnName("period");
+        e.Ignore(x => x.ReversalDueOn);
         e.HasIndex(x => x.TenantId);
         e.HasIndex(x => x.SupplierInvoiceId);
     }
@@ -197,6 +241,89 @@ public sealed class GstDbContext : DbContext, IGstDbContext, IUnitOfWork
         e.Property(x => x.DifferenceAmount).HasColumnName("difference_amount").HasColumnType("numeric(18,2)");
         e.Property(x => x.ResolvedBy).HasColumnName("resolved_by");
         e.HasIndex(x => x.TenantId);
+    }
+
+    // Slice 12 (sql/13 Slice 12 block).
+    private void ConfigureSlice12(ModelBuilder modelBuilder)
+    {
+        var reg = modelBuilder.Entity<GstRegistration>();
+        ConfigureAuditable(reg, "gst_registrations", tb =>
+        {
+            tb.HasCheckConstraint("CK_GstRegistrations_Scheme", "scheme IN ('REGULAR', 'COMPOSITION')");
+            tb.HasCheckConstraint("CK_GstRegistrations_Status", "status IN ('ACTIVE', 'INACTIVE')");
+        });
+        reg.Property(x => x.Gstin).HasColumnName("gstin");
+        reg.Property(x => x.StateCode).HasColumnName("state_code");
+        reg.Property(x => x.LegalName).HasColumnName("legal_name");
+        reg.Property(x => x.Scheme).HasColumnName("scheme");
+        reg.Property(x => x.Status).HasColumnName("status");
+        reg.Property(x => x.EffectiveFrom).HasColumnName("effective_from");
+        reg.Property(x => x.EffectiveTo).HasColumnName("effective_to");
+        reg.Property(x => x.IsPrimary).HasColumnName("is_primary");
+        reg.HasIndex(x => new { x.TenantId, x.Gstin }).IsUnique();
+
+        var line = modelBuilder.Entity<GstLedgerLine>();
+        ConfigureAuditable(line, "gst_ledger_lines");
+        line.Property(x => x.LedgerEntryId).HasColumnName("ledger_entry_id");
+        line.Property(x => x.HsnCode).HasColumnName("hsn_code");
+        line.Property(x => x.TaxRate).HasColumnName("tax_rate").HasColumnType("numeric(5,2)");
+        line.Property(x => x.Qty).HasColumnName("qty").HasColumnType("numeric(18,4)");
+        line.Property(x => x.TaxableValue).HasColumnName("taxable_value").HasColumnType("numeric(18,2)");
+        line.Property(x => x.Cgst).HasColumnName("cgst").HasColumnType("numeric(18,2)");
+        line.Property(x => x.Sgst).HasColumnName("sgst").HasColumnType("numeric(18,2)");
+        line.Property(x => x.Igst).HasColumnName("igst").HasColumnType("numeric(18,2)");
+        line.Property(x => x.Cess).HasColumnName("cess").HasColumnType("numeric(18,2)");
+        line.HasOne<GstLedgerEntry>().WithMany().HasForeignKey(x => x.LedgerEntryId)
+            .OnDelete(DeleteBehavior.Restrict);
+        line.HasIndex(x => x.LedgerEntryId);
+
+        var note = modelBuilder.Entity<GstCreditNote>();
+        ConfigureAuditable(note, "gst_credit_notes");
+        note.Property(x => x.CreditNoteNumber).HasColumnName("credit_note_number");
+        note.Property(x => x.ReturnId).HasColumnName("return_id");
+        note.Property(x => x.RefundId).HasColumnName("refund_id");
+        note.Property(x => x.TaxableValue).HasColumnName("taxable_value").HasColumnType("numeric(18,2)");
+        note.Property(x => x.Cgst).HasColumnName("cgst").HasColumnType("numeric(18,2)");
+        note.Property(x => x.Sgst).HasColumnName("sgst").HasColumnType("numeric(18,2)");
+        note.Property(x => x.Igst).HasColumnName("igst").HasColumnType("numeric(18,2)");
+        note.Property(x => x.Cess).HasColumnName("cess").HasColumnType("numeric(18,2)");
+        note.Property(x => x.Period).HasColumnName("period");
+        note.HasIndex(x => new { x.TenantId, x.RefundId }).IsUnique();
+        note.HasIndex(x => new { x.TenantId, x.CreditNoteNumber }).IsUnique();
+
+        var b2 = modelBuilder.Entity<Gstr2bLine>();
+        ConfigureAuditable(b2, "gstr2b_lines", tb =>
+            tb.HasCheckConstraint("CK_Gstr2bLines_Status", "status IN ('UNMATCHED', 'MATCHED', 'MISMATCH')"));
+        b2.Property(x => x.Period).HasColumnName("period");
+        b2.Property(x => x.SupplierGstin).HasColumnName("supplier_gstin");
+        b2.Property(x => x.InvoiceNumber).HasColumnName("invoice_number");
+        b2.Property(x => x.InvoiceDate).HasColumnName("invoice_date");
+        b2.Property(x => x.TaxableValue).HasColumnName("taxable_value").HasColumnType("numeric(18,2)");
+        b2.Property(x => x.Cgst).HasColumnName("cgst").HasColumnType("numeric(18,2)");
+        b2.Property(x => x.Sgst).HasColumnName("sgst").HasColumnType("numeric(18,2)");
+        b2.Property(x => x.Igst).HasColumnName("igst").HasColumnType("numeric(18,2)");
+        b2.Property(x => x.Cess).HasColumnName("cess").HasColumnType("numeric(18,2)");
+        b2.Ignore(x => x.TotalTax);
+        b2.Property(x => x.Status).HasColumnName("status");
+        b2.Property(x => x.MatchedItcClaimId).HasColumnName("matched_itc_claim_id");
+        b2.Property(x => x.ImportKey).HasColumnName("import_key");
+        b2.HasIndex(x => new { x.TenantId, x.ImportKey }).IsUnique()
+            .HasFilter("import_key IS NOT NULL");
+        b2.HasIndex(x => new { x.TenantId, x.Period, x.Status });
+
+        var mismatch = modelBuilder.Entity<ItcMismatchCase>();
+        ConfigureAuditable(mismatch, "itc_mismatch_cases", tb =>
+            tb.HasCheckConstraint("CK_ItcMismatchCases_Status", "status IN ('OPEN', 'RESOLVED', 'ACCEPTED')"));
+        mismatch.Property(x => x.ItcClaimId).HasColumnName("itc_claim_id");
+        mismatch.Property(x => x.Gstr2bLineId).HasColumnName("gstr2b_line_id");
+        mismatch.Property(x => x.SupplierGstin).HasColumnName("supplier_gstin");
+        mismatch.Property(x => x.InvoiceNumber).HasColumnName("invoice_number");
+        mismatch.Property(x => x.DifferenceAmount).HasColumnName("difference_amount").HasColumnType("numeric(18,2)");
+        mismatch.Property(x => x.Reason).HasColumnName("reason");
+        mismatch.Property(x => x.Status).HasColumnName("status");
+        mismatch.Property(x => x.ResolvedBy).HasColumnName("resolved_by");
+        mismatch.Property(x => x.ResolutionNote).HasColumnName("resolution_note");
+        mismatch.HasIndex(x => new { x.TenantId, x.Status });
     }
 
     private void ConfigureOutbox(EntityTypeBuilder<OutboxEvent> e)

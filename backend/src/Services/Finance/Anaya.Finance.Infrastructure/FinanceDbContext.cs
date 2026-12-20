@@ -44,6 +44,17 @@ public sealed class FinanceDbContext : DbContext, IFinanceDbContext, IUnitOfWork
     public DbSet<Settlement> Settlements => Set<Settlement>();
     public DbSet<BankAccount> BankAccounts => Set<BankAccount>();
     public DbSet<Budget> Budgets => Set<Budget>();
+    public DbSet<FinancePeriod> FinancePeriods => Set<FinancePeriod>();
+    public DbSet<Expense> Expenses => Set<Expense>();
+    public DbSet<GiftCard> GiftCards => Set<GiftCard>();
+    public DbSet<GiftCardTransaction> GiftCardTransactions => Set<GiftCardTransaction>();
+    public DbSet<BankStatementLine> BankStatementLines => Set<BankStatementLine>();
+    public DbSet<PaymentProposal> PaymentProposals => Set<PaymentProposal>();
+    public DbSet<DunningRecord> DunningRecords => Set<DunningRecord>();
+    public DbSet<PostingFailure> PostingFailures => Set<PostingFailure>();
+    public DbSet<AccountMapping> AccountMappings => Set<AccountMapping>();
+    public DbSet<AccountingImportLog> AccountingImportLogs => Set<AccountingImportLog>();
+    public DbSet<LoyaltyLiabilitySnapshot> LoyaltyLiabilitySnapshots => Set<LoyaltyLiabilitySnapshot>();
     public DbSet<OutboxEvent> OutboxEvents => Set<OutboxEvent>();
     public DbSet<InboxEvent> InboxEvents => Set<InboxEvent>();
 
@@ -58,6 +69,7 @@ public sealed class FinanceDbContext : DbContext, IFinanceDbContext, IUnitOfWork
         ConfigureSettlement(modelBuilder.Entity<Settlement>());
         ConfigureBankAccount(modelBuilder.Entity<BankAccount>());
         ConfigureBudget(modelBuilder.Entity<Budget>());
+        ConfigureSlice12(modelBuilder);
         ConfigureOutbox(modelBuilder.Entity<OutboxEvent>());
         ConfigureInbox(modelBuilder.Entity<InboxEvent>());
     }
@@ -154,6 +166,7 @@ public sealed class FinanceDbContext : DbContext, IFinanceDbContext, IUnitOfWork
         e.Property(x => x.Status).HasColumnName("status");
         e.Property(x => x.Narration).HasColumnName("narration");
         e.Property(x => x.IdempotencyKey).HasColumnName("idempotency_key");
+        e.Property(x => x.ReversalOfId).HasColumnName("reversal_of_id");
         // DDL: entry_number UNIQUE per tenant; idempotency_key globally UNIQUE.
         e.HasIndex(x => new { x.TenantId, x.EntryNumber }).IsUnique();
         e.HasIndex(x => x.IdempotencyKey).IsUnique();
@@ -210,6 +223,8 @@ public sealed class FinanceDbContext : DbContext, IFinanceDbContext, IUnitOfWork
         e.Property(x => x.Amount).HasColumnName("amount").HasColumnType("numeric(18,2)");
         e.Property(x => x.DueDate).HasColumnName("due_date");
         e.Property(x => x.Status).HasColumnName("status");
+        e.Property(x => x.Kind).HasColumnName("kind");
+        e.Property(x => x.CustomerId).HasColumnName("customer_id");
         e.HasIndex(x => x.TenantId);
         e.HasIndex(x => x.B2bCustomerId);
         e.HasIndex(x => x.OrderId);
@@ -234,6 +249,8 @@ public sealed class FinanceDbContext : DbContext, IFinanceDbContext, IUnitOfWork
         e.Property(x => x.Method).HasColumnName("method");
         e.Property(x => x.PaidAt).HasColumnName("paid_at");
         e.Property(x => x.Reference).HasColumnName("reference");
+        e.Property(x => x.TdsAmount).HasColumnName("tds_amount").HasColumnType("numeric(18,2)");
+        e.Ignore(x => x.NetPaid);
         e.HasOne<Payable>()
             .WithMany()
             .HasForeignKey(x => x.PayableId)
@@ -256,6 +273,12 @@ public sealed class FinanceDbContext : DbContext, IFinanceDbContext, IUnitOfWork
         e.Property(x => x.Amount).HasColumnName("amount").HasColumnType("numeric(18,2)");
         e.Property(x => x.Status).HasColumnName("status");
         e.Property(x => x.Reconciled).HasColumnName("reconciled");
+        e.Property(x => x.SourceType).HasColumnName("source_type");
+        e.Property(x => x.SourceId).HasColumnName("source_id");
+        e.Property(x => x.Reference).HasColumnName("reference");
+        e.Property(x => x.ExpectedAmount).HasColumnName("expected_amount").HasColumnType("numeric(18,2)");
+        e.Ignore(x => x.ShortageAmount);
+        e.HasIndex(x => new { x.TenantId, x.SourceType, x.SourceId });
         e.HasIndex(x => x.TenantId);
     }
 
@@ -278,7 +301,134 @@ public sealed class FinanceDbContext : DbContext, IFinanceDbContext, IUnitOfWork
         e.Property(x => x.Module).HasColumnName("module");
         e.Property(x => x.Amount).HasColumnName("amount").HasColumnType("numeric(18,2)");
         e.Property(x => x.Status).HasColumnName("status");
+        e.Property(x => x.CheckMode).HasColumnName("check_mode");
         e.HasIndex(x => x.TenantId);
+    }
+
+    // Slice 12 simple traditional books (sql/12 Slice 12 block).
+    private void ConfigureSlice12(ModelBuilder modelBuilder)
+    {
+        var period = modelBuilder.Entity<FinancePeriod>();
+        ConfigureAuditable(period, "finance_periods", tb =>
+            tb.HasCheckConstraint("CK_FinancePeriods_Status", "status IN ('OPEN', 'CLOSED', 'LOCKED')"));
+        period.Property(x => x.Period).HasColumnName("period");
+        period.Property(x => x.Status).HasColumnName("status");
+        period.Property(x => x.ClosedBy).HasColumnName("closed_by");
+        period.Property(x => x.ClosedAt).HasColumnName("closed_at");
+        period.HasIndex(x => new { x.TenantId, x.Period }).IsUnique();
+
+        var expense = modelBuilder.Entity<Expense>();
+        ConfigureAuditable(expense, "expenses");
+        expense.Property(x => x.Category).HasColumnName("category");
+        expense.Property(x => x.Amount).HasColumnName("amount").HasColumnType("numeric(18,2)");
+        expense.Property(x => x.Method).HasColumnName("method");
+        expense.Property(x => x.ExpenseDate).HasColumnName("expense_date");
+        expense.Property(x => x.StoreId).HasColumnName("store_id");
+        expense.Property(x => x.Note).HasColumnName("note");
+        expense.Property(x => x.Reference).HasColumnName("reference");
+        expense.HasIndex(x => new { x.TenantId, x.ExpenseDate });
+
+        var card = modelBuilder.Entity<GiftCard>();
+        ConfigureAuditable(card, "gift_cards", tb =>
+            tb.HasCheckConstraint("CK_GiftCards_Status", "status IN ('ACTIVE', 'EXHAUSTED', 'EXPIRED', 'CANCELLED')"));
+        card.Property(x => x.Code).HasColumnName("code");
+        card.Property(x => x.IssuedAmount).HasColumnName("issued_amount").HasColumnType("numeric(18,2)");
+        card.Property(x => x.Balance).HasColumnName("balance").HasColumnType("numeric(18,2)");
+        card.Property(x => x.Status).HasColumnName("status");
+        card.Property(x => x.ExpiresOn).HasColumnName("expires_on");
+        card.Property(x => x.CustomerId).HasColumnName("customer_id");
+        card.HasIndex(x => new { x.TenantId, x.Code }).IsUnique();
+
+        var cardTx = modelBuilder.Entity<GiftCardTransaction>();
+        ConfigureAuditable(cardTx, "gift_card_transactions");
+        cardTx.Property(x => x.GiftCardId).HasColumnName("gift_card_id");
+        cardTx.Property(x => x.Kind).HasColumnName("kind");
+        cardTx.Property(x => x.Amount).HasColumnName("amount").HasColumnType("numeric(18,2)");
+        cardTx.Property(x => x.BalanceAfter).HasColumnName("balance_after").HasColumnType("numeric(18,2)");
+        cardTx.Property(x => x.SaleId).HasColumnName("sale_id");
+        cardTx.Property(x => x.Reference).HasColumnName("reference");
+        cardTx.HasOne<GiftCard>().WithMany().HasForeignKey(x => x.GiftCardId)
+            .OnDelete(DeleteBehavior.Restrict);
+        cardTx.HasIndex(x => x.GiftCardId);
+
+        var stmt = modelBuilder.Entity<BankStatementLine>();
+        ConfigureAuditable(stmt, "bank_statement_lines", tb =>
+            tb.HasCheckConstraint("CK_BankStatementLines_Status", "status IN ('UNMATCHED', 'MATCHED', 'IGNORED')"));
+        stmt.Property(x => x.BankAccountId).HasColumnName("bank_account_id");
+        stmt.Property(x => x.StatementDate).HasColumnName("statement_date");
+        stmt.Property(x => x.Amount).HasColumnName("amount").HasColumnType("numeric(18,2)");
+        stmt.Property(x => x.Reference).HasColumnName("reference");
+        stmt.Property(x => x.Narration).HasColumnName("narration");
+        stmt.Property(x => x.Status).HasColumnName("status");
+        stmt.Property(x => x.MatchedSettlementId).HasColumnName("matched_settlement_id");
+        stmt.Property(x => x.MatchedPaymentId).HasColumnName("matched_payment_id");
+        stmt.Property(x => x.MatchNote).HasColumnName("match_note");
+        stmt.Property(x => x.ImportKey).HasColumnName("import_key");
+        stmt.HasIndex(x => new { x.TenantId, x.ImportKey }).IsUnique()
+            .HasFilter("import_key IS NOT NULL");
+        stmt.HasIndex(x => new { x.TenantId, x.Status });
+
+        var proposal = modelBuilder.Entity<PaymentProposal>();
+        ConfigureAuditable(proposal, "payment_proposals", tb =>
+            tb.HasCheckConstraint("CK_PaymentProposals_Status", "status IN ('PROPOSED', 'APPROVED', 'REJECTED', 'EXECUTED')"));
+        proposal.Property(x => x.PayableId).HasColumnName("payable_id");
+        proposal.Property(x => x.GrossAmount).HasColumnName("gross_amount").HasColumnType("numeric(18,2)");
+        proposal.Property(x => x.TdsAmount).HasColumnName("tds_amount").HasColumnType("numeric(18,2)");
+        proposal.Ignore(x => x.NetAmount);
+        proposal.Property(x => x.Method).HasColumnName("method");
+        proposal.Property(x => x.Status).HasColumnName("status");
+        proposal.Property(x => x.ProposedBy).HasColumnName("proposed_by");
+        proposal.Property(x => x.DecidedBy).HasColumnName("decided_by");
+        proposal.Property(x => x.DecisionNote).HasColumnName("decision_note");
+        proposal.Property(x => x.PaymentId).HasColumnName("payment_id");
+        proposal.HasOne<Payable>().WithMany().HasForeignKey(x => x.PayableId)
+            .OnDelete(DeleteBehavior.Restrict);
+        proposal.HasIndex(x => new { x.TenantId, x.Status });
+
+        var dunning = modelBuilder.Entity<DunningRecord>();
+        ConfigureAuditable(dunning, "dunning_records");
+        dunning.Property(x => x.ReceivableId).HasColumnName("receivable_id");
+        dunning.Property(x => x.Channel).HasColumnName("channel");
+        dunning.Property(x => x.Note).HasColumnName("note");
+        dunning.Property(x => x.AmountDue).HasColumnName("amount_due").HasColumnType("numeric(18,2)");
+        dunning.HasIndex(x => x.ReceivableId);
+
+        var failure = modelBuilder.Entity<PostingFailure>();
+        ConfigureAuditable(failure, "posting_failures", tb =>
+            tb.HasCheckConstraint("CK_PostingFailures_Status", "status IN ('OPEN', 'RESOLVED', 'IGNORED')"));
+        failure.Property(x => x.SourceType).HasColumnName("source_type");
+        failure.Property(x => x.SourceId).HasColumnName("source_id");
+        failure.Property(x => x.Reason).HasColumnName("reason");
+        failure.Property(x => x.PayloadJson).HasColumnName("payload_json").HasColumnType("jsonb");
+        failure.Property(x => x.Status).HasColumnName("status");
+        failure.Property(x => x.RetryCount).HasColumnName("retry_count");
+        failure.Property(x => x.ResolvedBy).HasColumnName("resolved_by");
+        failure.Property(x => x.ResolutionNote).HasColumnName("resolution_note");
+        failure.HasIndex(x => new { x.TenantId, x.Status });
+
+        var mapping = modelBuilder.Entity<AccountMapping>();
+        ConfigureAuditable(mapping, "account_mappings");
+        mapping.Property(x => x.AnayaCode).HasColumnName("anaya_code");
+        mapping.Property(x => x.ExternalCode).HasColumnName("external_code");
+        mapping.Property(x => x.ExternalName).HasColumnName("external_name");
+        mapping.HasIndex(x => new { x.TenantId, x.AnayaCode }).IsUnique();
+
+        var importLog = modelBuilder.Entity<AccountingImportLog>();
+        ConfigureAuditable(importLog, "accounting_import_logs");
+        importLog.Property(x => x.ImportType).HasColumnName("import_type");
+        importLog.Property(x => x.IdempotencyKey).HasColumnName("idempotency_key");
+        importLog.Property(x => x.RowsReceived).HasColumnName("rows_received");
+        importLog.Property(x => x.RowsAccepted).HasColumnName("rows_accepted");
+        importLog.Property(x => x.RowsRejected).HasColumnName("rows_rejected");
+        importLog.Property(x => x.DetailJson).HasColumnName("detail_json").HasColumnType("jsonb");
+        importLog.HasIndex(x => new { x.TenantId, x.IdempotencyKey }).IsUnique();
+
+        var loyalty = modelBuilder.Entity<LoyaltyLiabilitySnapshot>();
+        ConfigureAuditable(loyalty, "loyalty_liability_snapshots");
+        loyalty.Property(x => x.OutstandingPoints).HasColumnName("outstanding_points");
+        loyalty.Property(x => x.PointValueRupees).HasColumnName("point_value_rupees").HasColumnType("numeric(18,4)");
+        loyalty.Property(x => x.LiabilityRupees).HasColumnName("liability_rupees").HasColumnType("numeric(18,2)");
+        loyalty.Property(x => x.AsOf).HasColumnName("as_of");
     }
 
     private void ConfigureOutbox(EntityTypeBuilder<OutboxEvent> e)

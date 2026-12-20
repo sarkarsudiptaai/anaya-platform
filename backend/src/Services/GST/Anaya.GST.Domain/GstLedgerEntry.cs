@@ -24,6 +24,30 @@ public sealed class GstLedgerEntry : IAuditable
     public decimal Igst { get; private set; }
     public decimal ItcClaimed { get; private set; }
     public string Period { get; private set; } = string.Empty;
+    // Slice 12 auto-posting snapshot fields.
+    public const string Output = "OUTPUT";
+    public const string Input = "INPUT";
+    public const string CreditNoteDirection = "CREDIT_NOTE";
+    public string Direction { get; private set; } = Output;
+    public decimal TaxableValue { get; private set; }
+    public decimal Cess { get; private set; }
+    public string? DocumentNumber { get; private set; }
+    public string? PlaceOfSupply { get; private set; }
+    public string? CounterpartyGstin { get; private set; }
+    public string? RegistrationGstin { get; private set; }
+    public string Scheme { get; private set; } = "REGULAR";
+    /// <summary>Idempotency key for auto-posted entries (source document).</summary>
+    public string? SourceKey { get; private set; }
+    public decimal TotalTax => Cgst + Sgst + Igst + Cess;
+    public void SetSnapshot(string direction, decimal taxableValue, decimal cess,
+        string? documentNumber, string? placeOfSupply, string? counterpartyGstin,
+        string? registrationGstin, string scheme, string? sourceKey)
+    {
+        Direction = direction; TaxableValue = taxableValue; Cess = cess;
+        DocumentNumber = documentNumber; PlaceOfSupply = placeOfSupply;
+        CounterpartyGstin = counterpartyGstin; RegistrationGstin = registrationGstin;
+        Scheme = scheme; SourceKey = sourceKey;
+    }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }

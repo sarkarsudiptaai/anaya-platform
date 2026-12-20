@@ -21,6 +21,18 @@ public sealed class Budget : IAuditable
     public string Module { get; private set; } = string.Empty;
     public decimal Amount { get; private set; }
     public string Status { get; private set; } = Draft;
+    // Slice 12 minimal budget check (S-E10.5 descoped): WARN or BLOCK when a
+    // check (PO/expense) would exceed the approved amount. No budget module.
+    public const string Warn = "WARN";
+    public const string Block = "BLOCK";
+    public string CheckMode { get; private set; } = Warn;
+    public Result SetCheckMode(string mode)
+    {
+        if (mode is not (Warn or Block))
+            return Result.Failure(Errors.Validation("CheckMode must be WARN or BLOCK."));
+        CheckMode = mode;
+        return Result.Success();
+    }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }

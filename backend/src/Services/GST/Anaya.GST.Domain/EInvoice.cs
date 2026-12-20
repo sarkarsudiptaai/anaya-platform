@@ -24,6 +24,25 @@ public sealed class EInvoice : IAuditable
     public string? AckNumber { get; private set; }
     public DateTimeOffset? AckDate { get; private set; }
     public string Status { get; private set; } = Generated;
+    // Slice 12 placeholder provider seam: NOT_CONFIGURED until a vendor is
+    // frozen; queue/retry/cancel-window fields only, no portal behaviour.
+    public const string ProviderNotConfigured = "NOT_CONFIGURED";
+    public const string ProviderQueued = "QUEUED";
+    public const string ProviderIssued = "ISSUED";
+    public const string ProviderFailed = "FAILED";
+    public string ProviderStatus { get; private set; } = ProviderNotConfigured;
+    public int RetryCount { get; private set; }
+    public DateTimeOffset? CancelDeadline { get; private set; }
+    public string? PayloadJson { get; private set; }
+    public string? ProviderError { get; private set; }
+    public void SetProvider(string status, string? payloadJson, string? error,
+        DateTimeOffset? cancelDeadline)
+    {
+        ProviderStatus = status; PayloadJson = payloadJson;
+        ProviderError = error; CancelDeadline = cancelDeadline;
+    }
+    public void RecordRetry() => RetryCount++;
+
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }

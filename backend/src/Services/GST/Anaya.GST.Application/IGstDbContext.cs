@@ -18,6 +18,12 @@ public interface IGstDbContext
     DbSet<GstLedgerEntry> GstLedgerEntries { get; }
     DbSet<ItcClaim> ItcClaims { get; }
     DbSet<Reconciliation> Reconciliations { get; }
+    // Slice 12.
+    DbSet<GstRegistration> GstRegistrations { get; }
+    DbSet<GstLedgerLine> GstLedgerLines { get; }
+    DbSet<GstCreditNote> GstCreditNotes { get; }
+    DbSet<Gstr2bLine> Gstr2bLines { get; }
+    DbSet<ItcMismatchCase> ItcMismatchCases { get; }
     DbSet<OutboxEvent> OutboxEvents { get; }
     DbSet<InboxEvent> InboxEvents { get; }
 

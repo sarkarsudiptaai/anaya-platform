@@ -1956,3 +1956,102 @@ Reporting owns tenant KPI definitions.
   Slice 12 row). GST ledger/ITC/settlement/read-model work can proceed
   without it; journal schema, chart of accounts, account determination
   and period-lock enforcement cannot be frozen without it.
+
+## Slice 12 — Finance / GST (BUILT 2026-12-20, not checked in)
+
+- **D-4 FREEZE (Babi, 2026-12-20): built-in GL in Anaya Finance is the
+  book of record.** Export to external accounting/CA is an export
+  concern, not the book. E-invoice/e-way vendor freeze still separate
+  (placeholder only). E-commerce build-vs-buy and AI timing not assumed.
+- **Scope clarification (Babi verbatim, 2026-12-20):** "Rio, I want to
+  keep it simple finance module, traditional we are not building
+  accounting here." Applied: simple traditional books — day book/cash
+  book, sales/purchase registers, receivables (udhaar/B2B), supplier
+  payables, expense entry, simple cash/bank reconciliation, GST
+  summary from snapshots, COD/courier settlement queues, gift-card +
+  loyalty-liability subledgers (deferred from Slice 10), COGS summary
+  from Slice 8 snapshots. **Descoped:** complex chart-of-accounts
+  hierarchy (flat traditional ledger heads only), elaborate
+  posting-rule engine (fixed readable templates), period-close/year-end
+  machinery (monthly OPEN/CLOSED/LOCKED + carry-forward summary only),
+  TDS module (minimal deduction field/leg), budget module (WARN/BLOCK
+  check API only), multi-entity consolidation, P&L/BS accounting
+  statements (simple summary instead). Existing journal basics kept:
+  balanced, posted immutable, reversal is a new entry.
+- **Accounting integration point (Babi verbatim, 2026-12-20):** "We
+  will keep integration point for accounting data for importing and
+  exporting". Vendor-neutral CSV/JSON export datasets (day-book,
+  sales/purchase registers, receipts, payments, expenses, receivables,
+  payables, gst-summary) at `GET /finance/api/books/export/{dataset}`;
+  import types opening-balances / account-mappings /
+  payment-confirmations / receipt-confirmations at
+  `POST /finance/api/books/import/{type}` with validation, batch
+  idempotency key (replay does not re-post) and import log with
+  per-row accept/reject reasons; account-mapping config aligns Anaya
+  ledger codes to external codes on export. No external package named.
+- **Stories:** S-E10.1 minimal templates + failed-posting queue;
+  S-E10.2 minimal periods; S-E10.3 statement import/auto-match/
+  unmatched queue; S-E10.4 AP/AR ageing + dunning log (no message
+  sent) + maker-checker payment proposals + minimal TDS; S-E10.5
+  budget check WARN/BLOCK API (PO synchronous enforcement partial);
+  S-E10.6 GST ledger auto-posting from POS/Order/supplier-invoice/
+  refund snapshots with HSN lines, manual caller-stated splits refused
+  for real documents; S-E10.7 GSTR-1/3B generation, validation, JSON
+  export, ARN tracking, e-invoice/e-way NOT_CONFIGURED placeholder
+  queue; S-E10.8 GSTR-2B import, ITC matching (GSTIN + normalised
+  invoice + ₹1 tolerance), eligibility/blocked reversal, 180-day due
+  list, mismatch cases; S-E10.9 GST registrations + GSTIN checksum +
+  composition/regular (composition claims no ITC); S-E10.10 supplier
+  invoice approved → payable once + ITC, duplicate guard scoped
+  supplier+invoice; S-E10.11 refund money legs (Finance settlement +
+  GST credit note; loyalty clawback already Slice 10); S-E10.12 refund
+  cap on stored ReturnedValue + pro-rata tax reversal from stored
+  snapshot (missing snapshot cases, never guessed); S-E10.13 POS
+  day-close settlement + variance + GST invoice register; S-E10.14
+  supplier terms/price terms/PO suggestion + configurable 3-way
+  tolerance auto-match (variance retained); S-E11.3/S-E11.10
+  consolidated `/app/finance` + `/app/gst` workbenches (not 21
+  separate SCR screens — flagged partial vs screen catalogue).
+- **Consumers (new):** Finance 13 queues (POS sale/void, order
+  invoice, GRN, supplier invoice, refund, day-close, COD, courier
+  settlement, udhaar debit/repay, loyalty liability, COGS); GST 4
+  queues (POS sale, order invoice, refund, supplier invoice). All
+  inbox-idempotent; unpostable items case visibly (unknown COGS never
+  silent-zero, missing tender/tax snapshot never guessed, closed
+  period refused). POS publishers now carry tender + tax snapshots;
+  Returns lines store tax snapshot; Inventory publishes COGS posted.
+- **Permissions 84 → 89:** `finance.period.manage`,
+  `finance.payment.approve`, `finance.export`, `gst.file`,
+  `gst.itc.manage`. Owner/Store Manager inherit; Cashier/Stock Keeper
+  unchanged. **Re-seed + re-login required.**
+- **DDL:** idempotent Slice 12 blocks in `12_finance.sql` (11 new
+  tables + extended columns), `13_gst.sql` (5 new tables + extended
+  columns), `04_procurement.sql` (terms/tolerance + duplicate-index
+  rescope), `10_returns.sql` (return-line tax snapshot); all 4 SQL
+  copies md5-identical, run once on existing DBs. Check existing
+  duplicates before new unique indexes (payables per invoice,
+  supplier invoices per supplier+number, GST ledger source key).
+- **Verification:** full `Anaya.sln` Release 0 warnings/0 errors
+  (real path); harness 44/44 executing templates/periods/gift
+  cards/proposals/ageing/statement/CSV/GSTIN/ITC matcher/summary/
+  placeholder/tolerance/permissions; tests in code (Finance/GST/
+  Procurement Slice12Tests, Identity catalog 89). Frontend:
+  `tsc --noEmit` clean, Vitest 180/180 (4 new), ESLint clean on
+  touched files, `next build` green incl. `/app/finance`, `/app/gst`.
+  `dotnet test` cannot run in this VM. Not verified live: Postgres
+  DDL/EF translation, RabbitMQ queues/routing/tenant override/
+  redelivery, gateway routing, permission re-seed, browser pages,
+  statement/2B file shapes from real sources, e-invoice/e-way vendor
+  (NOT_CONFIGURED by design). Live proof: FINANCE/GST exit check
+  Slice 12 addenda.
+- **Partials flagged:** budget check not yet called synchronously by
+  PO creation; gift-card POS tender not validated against gift-card
+  ledger at till; failed-posting retry is manual resolve (no repost
+  action); statement unmatch/ignore + e-way retry/cancel are
+  domain/service-level without dedicated endpoints; dunning sends no
+  message; GSTR portal filing/2B fetch external (ARN/import recorded);
+  frontend consolidated workbenches vs SCR-116…136 catalogue.
+- **Slice 13 readiness:** Planning/Exceptions/Reporting/Production
+  (S-E14.*, S-E16.*) can start on deterministic rules. Babi decision
+  at start: AI timing — Python AI layer now or deterministic engines
+  only (not assumed); RQ-06/RQ-08/17.8 confirmations if still open.

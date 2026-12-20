@@ -26,6 +26,16 @@ public sealed class Receivable : IAuditable
     public decimal Amount { get; private set; }
     public DateOnly DueDate { get; private set; }
     public string Status { get; private set; } = Open;
+    // Slice 12: UDHAAR (retail customer credit) vs B2B; CustomerId is the
+    // phone-first retail customer for udhaar, plain uuid across services.
+    public const string KindB2b = "B2B";
+    public const string KindUdhaar = "UDHAAR";
+    public string Kind { get; private set; } = KindB2b;
+    public Guid? CustomerId { get; private set; }
+    public void SetKind(string kind, Guid? customerId)
+    {
+        Kind = kind; CustomerId = customerId;
+    }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }

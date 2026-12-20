@@ -25,6 +25,20 @@ public sealed class Settlement : IAuditable
     public decimal Amount { get; private set; }
     public string Status { get; private set; } = Draft;
     public bool Reconciled { get; private set; }
+    // Slice 12 settlement queue: where the settlement came from (POS day
+    // close, COD, courier, card/UPI batch) and what was expected vs received.
+    public string? SourceType { get; private set; }
+    public Guid? SourceId { get; private set; }
+    public string? Reference { get; private set; }
+    public decimal? ExpectedAmount { get; private set; }
+    public decimal ShortageAmount => ExpectedAmount.HasValue
+        ? Math.Max(0m, ExpectedAmount.Value - Amount) : 0m;
+    public void SetSource(string? sourceType, Guid? sourceId, string? reference,
+        decimal? expectedAmount)
+    {
+        SourceType = sourceType; SourceId = sourceId;
+        Reference = reference?.Trim(); ExpectedAmount = expectedAmount;
+    }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }
@@ -57,9 +71,9 @@ public sealed class Settlement : IAuditable
             return Result<Settlement>.Failure(Errors.Validation("Method is required."));
         }
 
-        if (amount <= 0)
+        if (amount < 0)
         {
-            return Result<Settlement>.Failure(Errors.Validation("Amount must be positive."));
+            return Result<Settlement>.Failure(Errors.Validation("Amount cannot be negative."));
         }
 
         return Result<Settlement>.Success(new Settlement(settlementDate, method.Trim(),

@@ -1,4 +1,7 @@
+using Anaya.Finance.Application.Books;
+using Anaya.Finance.Application.Consumers;
 using Anaya.Finance.Application.Cqrs;
+using Anaya.Finance.Application.Services;
 using FluentValidation;
 using MediatR;
 using Microsoft.Extensions.DependencyInjection;
@@ -21,6 +24,10 @@ public static class DependencyInjection
             cfg.RegisterServicesFromAssembly(typeof(DependencyInjection).Assembly));
         services.AddValidatorsFromAssembly(typeof(DependencyInjection).Assembly);
         services.AddTransient(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
+        // Slice 12 simple traditional books.
+        services.AddScoped<FinancePostingService>();
+        services.AddScoped<FinanceConsumers>();
+        services.AddScoped<BooksService>();
         return services;
     }
 }

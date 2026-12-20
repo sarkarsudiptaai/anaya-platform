@@ -29,6 +29,9 @@ public sealed class JournalEntry : IAuditable
     public string Status { get; private set; } = Draft;
     public string? Narration { get; private set; }
     public string? IdempotencyKey { get; private set; }
+    /// <summary>Slice 12: when this entry reverses another, its id.</summary>
+    public Guid? ReversalOfId { get; private set; }
+    public void SetReversalOf(Guid originalId) => ReversalOfId = originalId;
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }

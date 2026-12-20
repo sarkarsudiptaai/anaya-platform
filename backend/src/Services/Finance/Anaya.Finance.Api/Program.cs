@@ -79,18 +79,26 @@ builder.Services.AddSwaggerGen(options =>
     });
 });
 
-// No event consumers in this service: Finance owns the money side and
-// publishes its own events (GlAccountCreated, JournalEntryPosted/Reversed,
-// PayableCreated, ReceivableCreated, PaymentRecorded, SettlementCompleted,
-// BankAccountCreated, BudgetApproved). It consumes nothing — the money legs
-// arrive through this API by operator/system calls, not by inbound events:
-// a consumer on Procurement's InvoiceMatched, Orders' OrderConfirmed or
-// POS's PosSaleCompleted would need the posting rules (which GL accounts
-// each event hits), and the chart of accounts is structure only until the
-// Phase 6 freeze, so no consumer is invented here (see the Events.cs
-// contract comment). The tenant-override registration above stays in place
-// for the first future consumer (§7).
+// Slice 12: Finance consumes the money cycles (POS sale/void, order
+// invoice, GRN, supplier invoice, refund, day close, COD/courier, udhaar,
+// loyalty liability, COGS) into the simple traditional books. D-4 freeze
+// (Babi, 2026-12-20): built-in GL is the book of record, kept simple and
+// traditional — not accounting software. Failed postings case in the
+// visible queue instead of nacking forever.
 builder.Services.AddHostedService<OutboxRelayWorker>();
+builder.Services.AddHostedService<FinancePosSaleCompletedWorker>();
+builder.Services.AddHostedService<FinancePosSaleVoidedWorker>();
+builder.Services.AddHostedService<FinanceOrderInvoiceIssuedWorker>();
+builder.Services.AddHostedService<FinanceProcurementGoodsReceivedWorker>();
+builder.Services.AddHostedService<FinanceProcurementInvoiceApprovedWorker>();
+builder.Services.AddHostedService<FinanceReturnRefundedWorker>();
+builder.Services.AddHostedService<FinancePosDaySessionClosedWorker>();
+builder.Services.AddHostedService<FinanceOrderCodCollectedWorker>();
+builder.Services.AddHostedService<FinanceCourierSettlementApprovedWorker>();
+builder.Services.AddHostedService<FinanceCustomerCreditDebitedWorker>();
+builder.Services.AddHostedService<FinanceCustomerCreditRepaidWorker>();
+builder.Services.AddHostedService<FinanceLoyaltyLiabilityReportedWorker>();
+builder.Services.AddHostedService<FinanceInventoryCogsPostedWorker>();
 builder.Services.AddHealthChecks().AddDbContextCheck<FinanceDbContext>("finance-db");
 
 var app = builder.Build();

@@ -491,8 +491,14 @@ public sealed class IngestOfflineBatchCommandHandler
                 sale.StoreId, sale.TillId, sale.DaySessionId ?? Guid.Empty,
                 sale.GrandTotal,
                 finalLines.Select(l => new PosSaleLineItem(l.SkuId, l.Qty,
-                    l.BatchId, l.LineTotal)).ToList(), now,
-                sale.CustomerId, sale.TaxTotal), ct);
+                    l.BatchId, l.LineTotal, l.HsnCode, l.TaxRate, l.TaxableValue,
+                    l.CgstAmount, l.SgstAmount, l.IgstAmount, l.CessAmount)).ToList(), now,
+                sale.CustomerId, sale.TaxTotal,
+                finalPayments.Where(x => SalePayment.CountsTowardTotal(x.Status))
+                    .Select(x => new PosTenderItem(x.Method, x.Amount, x.Reference)).ToList(),
+                finalLines.Sum(l => l.TaxableValue), finalLines.Sum(l => l.CgstAmount),
+                finalLines.Sum(l => l.SgstAmount), finalLines.Sum(l => l.IgstAmount),
+                finalLines.Sum(l => l.CessAmount), sale.DiscountTotal), ct);
 
         try
         {

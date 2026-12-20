@@ -33,6 +33,14 @@ public sealed class ReturnLine : IAuditable
     public decimal QtyDisposed { get; private set; }
     /// <summary>Stored price snapshot for this line's returned goods (line total).</summary>
     public decimal ReturnedValue { get; private set; }
+    /// <summary>Slice 12 tax snapshot from the source document at receipt
+    /// (tax included in ReturnedValue, split as charged). Refund tax reversal
+    /// is computed from this snapshot, pro-rated — never caller-declared.</summary>
+    public decimal TaxAmount { get; private set; }
+    public decimal CgstAmount { get; private set; }
+    public decimal SgstAmount { get; private set; }
+    public decimal IgstAmount { get; private set; }
+    public decimal CessAmount { get; private set; }
     public string Condition { get; private set; } = Good;
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
@@ -46,7 +54,8 @@ public sealed class ReturnLine : IAuditable
     }
 
     private ReturnLine(Guid returnId, Guid skuId, decimal qtyReturned, string condition,
-        decimal returnedValue)
+        decimal returnedValue, decimal taxAmount, decimal cgst, decimal sgst,
+        decimal igst, decimal cess)
     {
         Id = Guid.NewGuid();
         ReturnId = returnId;
@@ -54,10 +63,14 @@ public sealed class ReturnLine : IAuditable
         QtyReturned = qtyReturned;
         Condition = condition;
         ReturnedValue = returnedValue;
+        TaxAmount = taxAmount; CgstAmount = cgst; SgstAmount = sgst;
+        IgstAmount = igst; CessAmount = cess;
     }
 
     public static Result<ReturnLine> Create(Guid returnId, Guid skuId, decimal qtyReturned,
-        string condition, decimal returnedValue = 0m)
+        string condition, decimal returnedValue = 0m, decimal taxAmount = 0m,
+        decimal cgstAmount = 0m, decimal sgstAmount = 0m, decimal igstAmount = 0m,
+        decimal cessAmount = 0m)
     {
         if (returnId == Guid.Empty)
         {
@@ -87,8 +100,13 @@ public sealed class ReturnLine : IAuditable
                 "ReturnedValue cannot be negative."));
         }
 
+        if (taxAmount < 0 || cgstAmount < 0 || sgstAmount < 0 || igstAmount < 0 || cessAmount < 0)
+            return Result<ReturnLine>.Failure(Errors.Validation("Tax snapshot amounts cannot be negative."));
+        if (taxAmount > returnedValue && returnedValue > 0)
+            return Result<ReturnLine>.Failure(Errors.Validation(
+                "Tax snapshot cannot exceed the returned value it was charged in."));
         return Result<ReturnLine>.Success(new ReturnLine(returnId, skuId, qtyReturned,
-            condition, returnedValue));
+            condition, returnedValue, taxAmount, cgstAmount, sgstAmount, igstAmount, cessAmount));
     }
 
     /// <summary>

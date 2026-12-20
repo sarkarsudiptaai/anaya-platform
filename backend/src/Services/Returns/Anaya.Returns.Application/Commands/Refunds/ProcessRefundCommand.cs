@@ -104,11 +104,25 @@ public sealed class ProcessRefundCommandHandler
             return Result<RefundResponse>.Failure(marked.Error!);
         }
 
+        // Slice 12: tax reversal computed from the stored line tax snapshot,
+        // pro-rated by this refund over the stored returned value. No tax
+        // snapshot recorded -> nulls, and GST cases it (never guesses).
+        var storedValue = ReturnHelpers.StoredReturnedValue(lines);
+        var ratio = storedValue > 0 ? refund.Amount / storedValue : 0m;
+        decimal? Prorate(decimal snapshot) => lines.Sum(l => l.TaxAmount) > 0
+            ? Math.Round(snapshot * ratio, 2, MidpointRounding.AwayFromZero) : null;
+        var cgst = Prorate(lines.Sum(l => l.CgstAmount));
+        var sgst = Prorate(lines.Sum(l => l.SgstAmount));
+        var igst = Prorate(lines.Sum(l => l.IgstAmount));
+        var cess = Prorate(lines.Sum(l => l.CessAmount));
+        var taxTotal = Prorate(lines.Sum(l => l.TaxAmount));
         await _outbox.AddAsync("Return", ret.Id, nameof(ReturnRefunded),
             new ReturnRefunded(_tenant.TenantId, ret.Id, refund.Id, ret.SourceType,
                 ret.SourceId, storeId.Value, refund.Amount, refund.Method,
                 ReturnHelpers.ToLineItems(lines), DateTimeOffset.UtcNow,
-                ret.CustomerId), ct);
+                ret.CustomerId,
+                taxTotal.HasValue ? refund.Amount - taxTotal.Value : null,
+                cgst, sgst, igst, cess), ct);
 
         await _uow.SaveChangesAsync(ct);
         return Result<RefundResponse>.Success(RefundResponse.From(refund));

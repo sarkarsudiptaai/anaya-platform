@@ -192,3 +192,13 @@ ALTER TABLE refunds DROP CONSTRAINT IF EXISTS refunds_method_check;
 ALTER TABLE refunds DROP CONSTRAINT IF EXISTS "CK_Refunds_Method";
 ALTER TABLE refunds ADD CONSTRAINT refunds_method_check
     CHECK (method IN ('CASH','UPI','CARD','BANK','UDHAAR','POINTS'));
+
+-- Slice 12 (S-E10.11/S-E10.12): tax snapshot on return lines so refund tax
+-- reversal is computed from the stored snapshot, never caller-declared.
+-- Idempotent block: run once on existing DBs.
+SET search_path TO returns;
+ALTER TABLE return_lines ADD COLUMN IF NOT EXISTS tax_amount numeric(18,2) NOT NULL DEFAULT 0;
+ALTER TABLE return_lines ADD COLUMN IF NOT EXISTS cgst_amount numeric(18,2) NOT NULL DEFAULT 0;
+ALTER TABLE return_lines ADD COLUMN IF NOT EXISTS sgst_amount numeric(18,2) NOT NULL DEFAULT 0;
+ALTER TABLE return_lines ADD COLUMN IF NOT EXISTS igst_amount numeric(18,2) NOT NULL DEFAULT 0;
+ALTER TABLE return_lines ADD COLUMN IF NOT EXISTS cess_amount numeric(18,2) NOT NULL DEFAULT 0;

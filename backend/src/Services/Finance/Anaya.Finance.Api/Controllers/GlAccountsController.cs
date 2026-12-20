@@ -14,8 +14,8 @@ namespace Anaya.Finance.Api.Controllers;
 /// ACTIVE ⇄ INACTIVE; delete is guarded (an account with postings cannot
 /// be deleted — 409). Code is unique per tenant, and a duplicate code
 /// returns 409. The account type is set at creation and never changes, and
-/// there is no reparenting. D-4 (built-in GL vs external accounting) is
-/// deferred to Phase 5/6 entry — the chart is structure only.
+/// there is no reparenting. D-4 frozen 2026-12-20: simple traditional
+/// books, flat heads auto-created by Slice 12 posting templates.
 /// </summary>
 [Route("api/gl-accounts")]
 public sealed class GlAccountsController : ApiControllerBase

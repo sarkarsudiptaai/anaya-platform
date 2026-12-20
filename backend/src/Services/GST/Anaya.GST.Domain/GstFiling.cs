@@ -25,6 +25,28 @@ public sealed class GstFiling : IAuditable
     public string Period { get; private set; } = string.Empty;
     public string Status { get; private set; } = Draft;
     public DateTimeOffset? FiledAt { get; private set; }
+    // Slice 12 generation: summary + validation from the ledger, ARN after
+    // filing on the portal (recorded, portal itself is a placeholder).
+    public string? SummaryJson { get; private set; }
+    public string? ValidationErrorsJson { get; private set; }
+    public string? Arn { get; private set; }
+    public DateTimeOffset? GeneratedAt { get; private set; }
+    public string? RegistrationGstin { get; private set; }
+    public void SetGenerated(string summaryJson, string? validationErrorsJson,
+        string? registrationGstin)
+    {
+        SummaryJson = summaryJson; ValidationErrorsJson = validationErrorsJson;
+        RegistrationGstin = registrationGstin; GeneratedAt = DateTimeOffset.UtcNow;
+    }
+    public Result SetArn(string arn)
+    {
+        if (Status != Filed)
+            return Result.Failure(Errors.Validation("ARN can only be recorded after filing."));
+        if (string.IsNullOrWhiteSpace(arn))
+            return Result.Failure(Errors.Validation("ARN is required."));
+        Arn = arn.Trim();
+        return Result.Success();
+    }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }

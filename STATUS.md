@@ -334,3 +334,29 @@ exit-check addenda. Next: Slice 12 Finance/GST — needs Babi's D-4
 decision (built-in GL vs external accounting) before posting design
 freezes; GST ledger/ITC/settlement/read-model work can proceed without
 it. Not pushed — awaiting Babi's check-in approval.
+
+## Slice 12 — Finance/GST simple traditional books (built 2026-12-20, not checked in)
+
+D-4 FROZEN by Babi 2026-12-20: built-in GL in Anaya Finance is the
+book of record — scoped simple/traditional in his words: "Rio, I want
+to keep it simple finance module, traditional we are not building
+accounting here." Plus: "We will keep integration point for accounting
+data for importing and exporting" — vendor-neutral CSV/JSON export
+(registers, receipts/payments, GST summary, receivables/payables,
+expenses), validated idempotent import (opening balances, account
+mappings, payment/receipt confirmations) with per-row import log, and
+account-mapping config. Day book/cash book, sales/purchase registers,
+AP/AR ageing, expenses, bank reconciliation, settlement queues, gift
+cards, loyalty liability, COGS from snapshots; GST ledger auto-posting
+from snapshots, HSN summary, registrations, GSTR-1/3B generation +
+ARN, GSTR-2B ITC matching, e-invoice/e-way NOT_CONFIGURED placeholder
+queues. Descoped: COA hierarchy, posting-rule engine, period/year-end
+machinery, TDS/budget modules, consolidation. `/app/finance` +
+`/app/gst` workbenches. Permissions 84 → 89 — re-seed + re-login. DDL
+blocks in 04/10/12/13 SQL, all 4 copies md5-identical, run once. Full
+solution Release 0/0, harness 44/44, frontend tsc/Vitest 180/180/
+ESLint/next build green. Partials + live-proof list: BUILD_NOTES
+Slice 12 + FINANCE/GST exit-check addenda. Next: Slice 13 Planning/
+Exceptions/Reporting/Production — Babi decision at start: AI timing
+(Python layer now vs deterministic only), RQ-06/RQ-08/17.8 if open.
+Not pushed — awaiting Babi's check-in approval.

@@ -21,6 +21,18 @@ public interface IFinanceDbContext
     DbSet<Settlement> Settlements { get; }
     DbSet<BankAccount> BankAccounts { get; }
     DbSet<Budget> Budgets { get; }
+    // Slice 12 simple traditional books.
+    DbSet<FinancePeriod> FinancePeriods { get; }
+    DbSet<Expense> Expenses { get; }
+    DbSet<GiftCard> GiftCards { get; }
+    DbSet<GiftCardTransaction> GiftCardTransactions { get; }
+    DbSet<BankStatementLine> BankStatementLines { get; }
+    DbSet<PaymentProposal> PaymentProposals { get; }
+    DbSet<DunningRecord> DunningRecords { get; }
+    DbSet<PostingFailure> PostingFailures { get; }
+    DbSet<AccountMapping> AccountMappings { get; }
+    DbSet<AccountingImportLog> AccountingImportLogs { get; }
+    DbSet<LoyaltyLiabilitySnapshot> LoyaltyLiabilitySnapshots { get; }
     DbSet<OutboxEvent> OutboxEvents { get; }
     DbSet<InboxEvent> InboxEvents { get; }
 

@@ -17,6 +17,22 @@ public sealed class Supplier : IAuditable
     public string? ContactJson { get; private set; }
     public string? PaymentTerms { get; private set; }
     public string Status { get; private set; } = Active;
+    // Slice 12 supplier terms (S-E10.14).
+    public int? LeadTimeDays { get; private set; }
+    public decimal? Moq { get; private set; }
+    public decimal? Rating { get; private set; }
+    public int? PaymentTermsDays { get; private set; }
+    public Result SetTerms(int? leadTimeDays, decimal? moq, decimal? rating,
+        int? paymentTermsDays)
+    {
+        if (leadTimeDays is < 0 || moq is < 0 || paymentTermsDays is < 0)
+            return Result.Failure(Errors.Validation("Terms cannot be negative."));
+        if (rating is < 0 or > 5)
+            return Result.Failure(Errors.Validation("Rating must be between 0 and 5."));
+        LeadTimeDays = leadTimeDays; Moq = moq; Rating = rating;
+        PaymentTermsDays = paymentTermsDays;
+        return Result.Success();
+    }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }

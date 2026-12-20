@@ -142,6 +142,11 @@ public sealed class ReturnsDbContext : DbContext, IReturnsDbContext, IUnitOfWork
         e.Property(x => x.QtyDisposed).HasColumnName("qty_disposed").HasColumnType("numeric(18,4)");
         // Stored ReturnedValue snapshot (D-A9, 2026-12-19): the refund cap.
         e.Property(x => x.ReturnedValue).HasColumnName("returned_value").HasColumnType("numeric(18,2)");
+        e.Property(x => x.TaxAmount).HasColumnName("tax_amount").HasColumnType("numeric(18,2)");
+        e.Property(x => x.CgstAmount).HasColumnName("cgst_amount").HasColumnType("numeric(18,2)");
+        e.Property(x => x.SgstAmount).HasColumnName("sgst_amount").HasColumnType("numeric(18,2)");
+        e.Property(x => x.IgstAmount).HasColumnName("igst_amount").HasColumnType("numeric(18,2)");
+        e.Property(x => x.CessAmount).HasColumnName("cess_amount").HasColumnType("numeric(18,2)");
         e.Property(x => x.Condition).HasColumnName("condition");
         e.HasOne<Return>()
             .WithMany()

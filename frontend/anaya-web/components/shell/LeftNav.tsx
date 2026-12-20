@@ -73,6 +73,13 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    heading: "Money",
+    items: [
+      { label: "Finance books", href: "/app/finance", permission: "finance.read" },
+      { label: "GST & ITC", href: "/app/gst", permission: "gst.read" },
+    ],
+  },
+  {
     heading: "Data & Insight",
     items: [
       { label: "Catalog", href: "/app/catalog", permission: "catalog.read" },

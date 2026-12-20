@@ -20,6 +20,8 @@ public interface IProcurementDbContext
     DbSet<SupplierInvoice> SupplierInvoices { get; }
     DbSet<ThreeWayMatch> ThreeWayMatches { get; }
     DbSet<SupplierReturn> SupplierReturns { get; }
+    DbSet<SupplierPriceTerm> SupplierPriceTerms { get; }
+    DbSet<MatchToleranceConfig> MatchToleranceConfigs { get; }
     DbSet<OutboxEvent> OutboxEvents { get; }
     DbSet<InboxEvent> InboxEvents { get; }
 

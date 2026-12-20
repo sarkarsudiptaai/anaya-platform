@@ -844,7 +844,10 @@ public sealed class DomainTests
     [Fact]
     public void Settlement_Create_ZeroAmount_Fails()
     {
-        Settlement.Create(new DateOnly(2026, 12, 4), "BANK", 0m).IsFailure.Should().BeTrue();
+        // Slice 12: zero is a fully-short courier/COD settlement (expected
+        // amount carries the shortage); negative still fails.
+        Settlement.Create(new DateOnly(2026, 12, 4), "BANK", 0m).IsSuccess.Should().BeTrue();
+        Settlement.Create(new DateOnly(2026, 12, 4), "BANK", -1m).IsFailure.Should().BeTrue();
     }
 
     [Fact]

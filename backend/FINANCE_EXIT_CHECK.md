@@ -187,3 +187,40 @@ and consumes nothing.
   `IHasCreatedAt` interfaces are the established pattern — every
   service's Domain defines them identically (the Shared Kernel carries
   no audit interfaces). Finance follows it; there is nothing to fix.
+
+## Slice 12 addendum — simple traditional books (live proof on Babi's machine)
+
+Preconditions: run Slice 12 DDL blocks (12_finance/04_procurement/
+10_returns) once; re-seed permissions (89) + re-login; Finance consumer
+queues appear on RabbitMQ (`finance.*`, 13 queues).
+
+1. POS sale (split cash/UPI/udhaar) → day book balanced entry, sales
+   register row, cash/bank/udhaar legs; redelivery does not double-post.
+2. GRN with unit cost → Inventory/Purchase entry; GRN without cost →
+   failed-posting queue entry, no guessed value.
+3. Supplier invoice matched/approved → payable once (duplicate approval
+   no second payable), purchase register + GST input leg.
+4. Refund → sales-returns + GST reversal entry, settlement queue item.
+5. POS day close with variance → settlement item + cash-variance entry.
+6. COD collected short + courier settlement approved → queue items,
+   bank/shortage/charge entry balances, shortage visible.
+7. Udhaar debit (non-POS) + repay FIFO across receivables; excess
+   repayment cased, not booked as income.
+8. Loyalty liability report → snapshot + delta entry; COGS known →
+   COGS/Inventory entry, COGS unknown → failed-posting case.
+9. Expense entry + gift card issue/partial redeem/exhaust; over-redeem
+   refused; summary cards move.
+10. Period close → back-dated posting refused/cased; reopen works;
+    lock is terminal.
+11. Statement import (same importKey twice = duplicates skipped) →
+    auto-match exact reference/amount; ambiguous stays unmatched.
+12. Payment proposal: maker cannot approve own; checker approves;
+    execute posts net + TDS payable; payable reduces by gross.
+13. Budget check WARN allows with message, BLOCK refuses over-budget.
+14. Export sales-register CSV + gst-summary JSON download; mapped
+    account codes appear. Import opening-balances twice with same
+    idempotency key → second is replay, balances unchanged; import log
+    shows per-row accept/reject. Payment/receipt confirmations apply
+    once per reference.
+15. `/app/finance` loads live (no demo figures when backend stopped);
+    nav hidden without `finance.read`; approve/export actions gated.

@@ -52,9 +52,13 @@ public sealed class CreateSupplierInvoiceCommandHandler : IRequestHandler<Create
             return Result<SupplierInvoiceResponse>.Failure(Errors.Validation("Purchase order does not exist."));
         }
 
-        if (await _invoices.ExistsAsync(i => i.InvoiceNumber == request.InvoiceNumber, ct))
+        // Slice 12 duplicate guard (S-E10.10): same supplier + invoice number
+        // is a duplicate; the same number from another supplier is not.
+        if (await _invoices.ExistsAsync(i => i.SupplierId == request.SupplierId
+                && i.InvoiceNumber == request.InvoiceNumber, ct))
         {
-            return Result<SupplierInvoiceResponse>.Failure(Errors.Conflict($"Invoice number '{request.InvoiceNumber}' already exists."));
+            return Result<SupplierInvoiceResponse>.Failure(Errors.Conflict(
+                $"Supplier invoice '{request.InvoiceNumber}' already exists for this supplier."));
         }
 
         var created = Domain.SupplierInvoice.Create(request.InvoiceNumber, request.SupplierId,
