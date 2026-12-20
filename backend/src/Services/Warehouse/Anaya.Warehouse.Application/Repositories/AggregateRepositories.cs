@@ -33,3 +33,12 @@ public interface IStockTransferRepository : IRepository<StockTransfer>
 public interface IStockTransferLineRepository : IRepository<StockTransferLine>
 {
 }
+
+public interface ILocationBalanceRepository : IRepository<LocationBalance>
+{
+    Task<LocationBalance?> GetAsync(Guid warehouseId, Guid locationId, Guid skuId, CancellationToken ct = default);
+}
+
+public interface IShortPickExceptionRepository : IRepository<ShortPickException>
+{
+}

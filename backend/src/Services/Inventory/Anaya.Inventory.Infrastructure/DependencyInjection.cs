@@ -49,6 +49,10 @@ public static class DependencyInjection
         services.AddScoped<ICycleCountRepository, CycleCountRepository>();
         services.AddScoped<ICycleCountLineRepository, CycleCountLineRepository>();
         services.AddScoped<IReasonCodeRepository, ReasonCodeRepository>();
+        services.AddScoped<IBatchBalanceRepository, BatchBalanceRepository>();
+        services.AddScoped<IStockValuationRepository, StockValuationRepository>();
+        services.AddScoped<ICogsSnapshotRepository, CogsSnapshotRepository>();
+        services.AddScoped<IAllocationPolicyRepository, AllocationPolicyRepository>();
         services.AddScoped<IInboxStore, EfInboxStore>();
         services.AddScoped<IOutboxWriter, OutboxWriter>();
         return services;

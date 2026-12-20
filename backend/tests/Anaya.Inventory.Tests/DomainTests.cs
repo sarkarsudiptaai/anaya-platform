@@ -549,7 +549,7 @@ public sealed class DomainTests
         allocation.Approve().IsSuccess.Should().BeTrue();
         allocation.Approve().IsFailure.Should().BeTrue();
         allocation.Complete().IsSuccess.Should().BeTrue();
-        allocation.Status.Should().Be(StockAllocation.Completed);
+        allocation.Status.Should().Be(StockAllocation.Dispatched); // Slice 8: complete = dispatch
         allocation.Cancel().IsFailure.Should().BeTrue();
     }
 

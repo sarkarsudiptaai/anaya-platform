@@ -17,7 +17,7 @@ namespace Anaya.Inventory.Application.Commands.CycleCounts;
 /// whose negative variance would take physical stock below zero fails the
 /// whole posting — nothing is saved.
 /// </summary>
-public sealed record PostCycleCountCommand(Guid CycleCountId) : ICommand<CycleCountResponse>;
+public sealed record PostCycleCountCommand(Guid CycleCountId, Guid? PostedBy = null) : ICommand<CycleCountResponse>;
 
 public sealed class PostCycleCountCommandValidator : AbstractValidator<PostCycleCountCommand>
 {
@@ -56,7 +56,7 @@ public sealed class PostCycleCountCommandHandler : IRequestHandler<PostCycleCoun
             return Result<CycleCountResponse>.Failure(Errors.NotFound("CycleCount"));
         }
 
-        var posted = count.Post();
+        var posted = count.Post(cmd.PostedBy);
         if (posted.IsFailure)
         {
             return Result<CycleCountResponse>.Failure(posted.Error!);
@@ -76,6 +76,15 @@ public sealed class PostCycleCountCommandHandler : IRequestHandler<PostCycleCoun
                 break;
             pageNumber++;
         }
+        // S-E8.6 variance approval / SoD: out-of-tolerance variance cannot be
+        // posted by the person who counted it.
+        if (cmd.PostedBy.HasValue && count.CountedBy.HasValue
+            && cmd.PostedBy.Value == count.CountedBy.Value
+            && allLines.Any(l => l.IsOutOfTolerance))
+        {
+            return Result<CycleCountResponse>.Failure(Errors.Validation(
+                "Out-of-tolerance cycle-count variance needs a poster other than the counter (segregation of duties)."));
+        }
         foreach (var line in allLines)
         {
             // The variance is counted − system. The database mirrors it in
@@ -88,7 +97,7 @@ public sealed class PostCycleCountCommandHandler : IRequestHandler<PostCycleCoun
             }
 
             var row = await _posting.PostAdjustmentAsync(line.SkuId, count.StoreId,
-                "CYCLE_COUNT", count.Id, null, variance, null, null, null, ct);
+                "CYCLE_COUNT", count.Id, null, variance, null, line.BatchId, null, ct);
             if (row.IsFailure)
             {
                 return Result<CycleCountResponse>.Failure(row.Error!);

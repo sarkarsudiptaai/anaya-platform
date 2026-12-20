@@ -35,6 +35,10 @@ public static class PermissionCatalog
     // Inventory.
     public const string InventoryRead = "inventory.read";
     public const string InventoryWrite = "inventory.write";
+    // Slice 8 inventory depth.
+    public const string InventoryAdjustApproveHigh = "inventory.adjust.approve.high";
+    public const string InventoryRecallManage = "inventory.recall.manage";
+    public const string InventoryValuationRead = "inventory.valuation.read";
 
     // Warehouse.
     public const string WarehouseRead = "warehouse.read";
@@ -120,7 +124,8 @@ public static class PermissionCatalog
         PricingRead, PricingWrite,
         ProcurementRead, ProcurementWrite,
         ProductionRead, ProductionWrite,
-        InventoryRead, InventoryWrite,
+        InventoryRead, InventoryWrite, InventoryAdjustApproveHigh, InventoryRecallManage,
+        InventoryValuationRead,
         WarehouseRead, WarehouseWrite,
         PosRead, PosWrite, PosSell, PosDayOpen, PosDayClose, PosDayCloseOverride,
         PosDayReopen, PosVoid, PosVoidApprove, PosDiscountOverride, PosRefund,
@@ -170,7 +175,7 @@ public static class PermissionCatalog
 
     public static readonly IReadOnlyList<string> StockKeeperPermissions = new[]
     {
-        InventoryRead, InventoryWrite, WarehouseRead, WarehouseWrite, CatalogRead, ProcurementRead, ProductionRead,
+        InventoryRead, InventoryWrite, InventoryValuationRead, WarehouseRead, WarehouseWrite, CatalogRead, ProcurementRead, ProductionRead,
         PosHandheldRead, PosHandheldManage, PosLabelPrint,
     };
 

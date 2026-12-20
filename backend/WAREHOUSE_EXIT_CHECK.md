@@ -222,3 +222,12 @@ exactly or nothing dispatches (null = legacy unscanned dispatch,
 still allowed — reversible policy). Consumer queue
 `warehouse.pos-offline-document`: PICK_CONFIRM accumulates lines and
 starts the pick; completion/short-pick sign-off stays human.
+
+## Slice 8 addendum — location balances + work (2026-12-20, NOT live-proven)
+Run Slice 8 block in `sql/07_warehouse.sql` once. Verify:
+putaway completion raises `GET /api/work/location-balances?warehouseId&skuId&storePhysicalQty`
+(location total vs store physical variance); pick completion deducts and
+short picks appear in `GET /api/work/short-pick-exceptions` (resolve with
+recount/reallocate/accept-short); `POST /api/work/generate-putaway`
+(GRN lines → draft + suggested locations, duplicate GRN 409) and
+`POST /api/work/generate-pick` (order lines → draft pick).

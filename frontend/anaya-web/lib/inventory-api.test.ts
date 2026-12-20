@@ -178,3 +178,18 @@ describe('getAllStockBalances', () => {
     expect(result).toEqual({ live: false, status: 0, kind: 'unreachable', data: null });
   });
 });
+
+import { getBatchBalances, getInTransit, getValuation } from './inventory-api';
+describe('slice 8 stock depth', () => {
+  it('reads batch balances, in-transit and valuation', async () => {
+    const fetchMock = stubFetch([
+      jsonResponse(200, [{ id: 'b1', batchCode: 'EARLY', qty: 5 }]),
+      jsonResponse(200, [{ skuId: 's1', inTransitQty: 2 }]),
+      jsonResponse(200, { skuStoreCount: 1, totalQty: 5, totalValue: 500, lines: [] }),
+    ]);
+    expect((await getBatchBalances('store-1')).live).toBe(true);
+    expect((await getInTransit('store-1')).data?.[0].inTransitQty).toBe(2);
+    expect((await getValuation()).data?.totalValue).toBe(500);
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/inventory/api/stock-depth/batch-balances');
+  });
+});

@@ -1,4 +1,5 @@
 using Anaya.Inventory.Application;
+using Anaya.Inventory.Application.Commands.Depth;
 using Anaya.Inventory.Application.Commands.Reservations;
 using Anaya.Inventory.Application.Queries.Reservations;
 using Anaya.Shared.Kernel;
@@ -78,6 +79,13 @@ public sealed class ReservationsController : ApiControllerBase
         var result = await _sender.Send(new ReleaseReservationCommand(id), ct);
         return ToActionResult(result);
     }
+
+    [HttpPost("{id:guid}/partial-release")]
+    [RequirePermission("inventory.write")]
+    public async Task<ActionResult<StockReservationResponse>> PartialRelease(Guid id,
+        [FromBody] PartialReleaseReservationRequest request, CancellationToken ct)
+        => ToActionResult(await _sender.Send(
+            new PartialReleaseReservationCommand(id, request.Qty), ct));
 
     [HttpPost("expire")]
     [RequirePermission("inventory.write")]

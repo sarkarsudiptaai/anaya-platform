@@ -34,8 +34,13 @@ public sealed class StockReservation : IAuditable
     public decimal Qty { get; private set; }
     /// <summary>Quantity already consumed by partial dispatches (L5).</summary>
     public decimal QtyConsumed { get; private set; }
+    /// <summary>Slice 8 (S-E8.8): quantity partially released back to available.</summary>
+    public decimal QtyReleased { get; private set; }
     /// <summary>Hold still outstanding: Qty − QtyConsumed. Release/expire lift this, never Qty.</summary>
-    public decimal RemainingQty => Qty - QtyConsumed;
+    public decimal RemainingQty => Qty - QtyConsumed - QtyReleased;
+    /// <summary>Adopted TTL policy (reversible): POS minutes, OMS a day, B2B three days.</summary>
+    public static TimeSpan DefaultTtl(string sourceType) => sourceType switch
+    { Pos => TimeSpan.FromMinutes(30), Oms => TimeSpan.FromHours(24), _ => TimeSpan.FromHours(72) };
     public string Status { get; private set; } = Active;
     public DateTimeOffset? ExpiresAt { get; private set; }
     public DateTimeOffset CreatedAt { get; set; }
@@ -146,6 +151,17 @@ public sealed class StockReservation : IAuditable
             Status = Consumed;
         }
 
+        return Result.Success();
+    }
+
+    /// <summary>Partial release (S-E8.8): remainder stays ACTIVE until zero.</summary>
+    public Result ReleasePartial(decimal qty)
+    {
+        if (Status != Active) return Result.Failure(Errors.Validation("Only an ACTIVE reservation can be partially released."));
+        if (qty <= 0 || qty > RemainingQty) return Result.Failure(Errors.Validation(
+            $"Cannot release {qty}: only {RemainingQty} remains held."));
+        QtyReleased += qty;
+        if (RemainingQty == 0) Status = Released;
         return Result.Success();
     }
 

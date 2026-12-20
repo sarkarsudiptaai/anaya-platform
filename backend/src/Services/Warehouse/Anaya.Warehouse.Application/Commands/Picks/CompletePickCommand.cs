@@ -32,15 +32,21 @@ public sealed class CompletePickCommandHandler
     private readonly IUnitOfWork _uow;
     private readonly IOutboxWriter _outbox;
     private readonly ITenantProvider _tenant;
+    private readonly ILocationBalanceRepository? _locationBalances;
+    private readonly IShortPickExceptionRepository? _shortPicks;
 
     public CompletePickCommandHandler(IPickRepository picks, IPickLineRepository lines,
-        IUnitOfWork uow, IOutboxWriter outbox, ITenantProvider tenant)
+        IUnitOfWork uow, IOutboxWriter outbox, ITenantProvider tenant,
+        ILocationBalanceRepository? locationBalances = null,
+        IShortPickExceptionRepository? shortPicks = null)
     {
         _picks = picks;
         _lines = lines;
         _uow = uow;
         _outbox = outbox;
         _tenant = tenant;
+        _locationBalances = locationBalances;
+        _shortPicks = shortPicks;
     }
 
     public async Task<Result<PickResponse>> Handle(CompletePickCommand cmd, CancellationToken ct)
@@ -55,6 +61,40 @@ public sealed class CompletePickCommandHandler
         {
             return Result<PickResponse>.Failure(Errors.Validation(
                 "A pick with no lines cannot be completed."));
+        }
+
+        // S-E8.10: location balances fall; short picks become exceptions
+        // (count/reallocate trigger), never silently absorbed. A location
+        // with no balance row (pre-Slice-8 stock) deducts nothing but the
+        // shortfall against ordered still cases.
+        {
+            var page = 1;
+            while (true)
+            {
+                var rows = await _lines.ListAsync(l => l.PickId == cmd.PickId,
+                    new PaginationParams(page, 100), ct);
+                foreach (var line in rows.Items)
+                {
+                    if (_locationBalances is not null)
+                    {
+                        var bal = await _locationBalances.GetAsync(
+                            pick.WarehouseId, line.LocationId, line.SkuId, ct);
+                        if (bal is not null)
+                        {
+                            var deducted = bal.Deduct(Math.Min(line.QtyPicked, bal.Qty));
+                            if (deducted.IsFailure && bal.Qty > 0)
+                                return Result<PickResponse>.Failure(deducted.Error!);
+                        }
+                    }
+                    if (line.IsShortPick && _shortPicks is not null)
+                    {
+                        _shortPicks.Add(Domain.ShortPickException.Create(pick.Id,
+                            line.SkuId, line.LocationId, line.QtyOrdered!.Value, line.QtyPicked));
+                    }
+                }
+                if (rows.Items.Count == 0 || page * 100 >= rows.Total) break;
+                page++;
+            }
         }
 
         var completed = pick.Complete();

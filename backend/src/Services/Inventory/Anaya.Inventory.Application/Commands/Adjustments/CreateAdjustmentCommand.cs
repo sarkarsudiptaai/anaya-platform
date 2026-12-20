@@ -12,7 +12,7 @@ namespace Anaya.Inventory.Application.Commands.Adjustments;
 /// adjustment is approved and posted — creation changes no balance and writes
 /// no ledger row.
 /// </summary>
-public sealed record CreateAdjustmentCommand(CreateAdjustmentRequest Request)
+public sealed record CreateAdjustmentCommand(CreateAdjustmentRequest Request, Guid? CreatedBy = null)
     : ICommand<StockAdjustmentResponse>;
 
 public sealed class CreateAdjustmentCommandValidator : AbstractValidator<CreateAdjustmentCommand>
@@ -52,12 +52,13 @@ public sealed class CreateAdjustmentCommandHandler : IRequestHandler<CreateAdjus
         }
 
         var created = Domain.StockAdjustment.Create(request.SkuId, request.StoreId,
-            request.QtyDelta, request.ReasonCode);
+            request.QtyDelta, request.ReasonCode, request.BatchId);
         if (created.IsFailure)
         {
             return Result<StockAdjustmentResponse>.Failure(created.Error!);
         }
 
+        created.Value!.CreatedBy = cmd.CreatedBy;
         _adjustments.Add(created.Value!);
         await _uow.SaveChangesAsync(ct);
         return Result<StockAdjustmentResponse>.Success(StockAdjustmentResponse.From(created.Value!));

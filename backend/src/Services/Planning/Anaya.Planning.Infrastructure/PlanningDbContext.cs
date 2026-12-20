@@ -43,6 +43,7 @@ public sealed class PlanningDbContext : DbContext, IPlanningDbContext, IUnitOfWo
     public DbSet<ReplenishmentSuggestion> ReplenishmentSuggestions => Set<ReplenishmentSuggestion>();
     public DbSet<OtbBudget> OtbBudgets => Set<OtbBudget>();
     public DbSet<Assortment> Assortments => Set<Assortment>();
+    public DbSet<ReplenishmentParameter> ReplenishmentParameters => Set<ReplenishmentParameter>();
     public DbSet<OutboxEvent> OutboxEvents => Set<OutboxEvent>();
     public DbSet<InboxEvent> InboxEvents => Set<InboxEvent>();
 
@@ -54,6 +55,7 @@ public sealed class PlanningDbContext : DbContext, IPlanningDbContext, IUnitOfWo
         ConfigureReplenishmentSuggestion(modelBuilder.Entity<ReplenishmentSuggestion>());
         ConfigureOtbBudget(modelBuilder.Entity<OtbBudget>());
         ConfigureAssortment(modelBuilder.Entity<Assortment>());
+        ConfigureReplenishmentParameter(modelBuilder.Entity<ReplenishmentParameter>());
         ConfigureOutbox(modelBuilder.Entity<OutboxEvent>());
         ConfigureInbox(modelBuilder.Entity<InboxEvent>());
     }
@@ -173,11 +175,36 @@ public sealed class PlanningDbContext : DbContext, IPlanningDbContext, IUnitOfWo
         e.Property(x => x.Reason).HasColumnName("reason");
         e.Property(x => x.Status).HasColumnName("status");
         e.Property(x => x.ApprovedBy).HasColumnName("approved_by");
+        e.Property(x => x.SourceKind).HasColumnName("source_kind");
+        e.Property(x => x.SupplierId).HasColumnName("supplier_id");
+        e.Property(x => x.FromStoreId).HasColumnName("from_store_id");
+        e.Property(x => x.ParameterId).HasColumnName("parameter_id");
+        e.Property(x => x.LinkedDocumentId).HasColumnName("linked_document_id");
+        e.Property(x => x.AtpAtSignal).HasColumnName("atp_at_signal").HasColumnType("numeric(18,4)");
+        e.Property(x => x.InTransitAtSignal).HasColumnName("in_transit_at_signal").HasColumnType("numeric(18,4)");
         e.HasIndex(x => x.TenantId);
         e.HasIndex(x => x.SkuId);
         e.HasIndex(x => x.StoreId);
     }
 
+    private void ConfigureReplenishmentParameter(EntityTypeBuilder<ReplenishmentParameter> e)
+    {
+        ConfigureAuditable(e, "replenishment_parameters", tb =>
+            tb.HasCheckConstraint("CK_ReplenishmentParameters_SourceKind", "source_kind IN ('PO', 'TRANSFER')"));
+        e.Property(x => x.SkuId).HasColumnName("sku_id");
+        e.Property(x => x.StoreId).HasColumnName("store_id");
+        e.Property(x => x.ReorderPointQty).HasColumnName("reorder_point_qty").HasColumnType("numeric(18,4)");
+        e.Property(x => x.MinQty).HasColumnName("min_qty").HasColumnType("numeric(18,4)");
+        e.Property(x => x.MaxQty).HasColumnName("max_qty").HasColumnType("numeric(18,4)");
+        e.Property(x => x.SafetyStockQty).HasColumnName("safety_stock_qty").HasColumnType("numeric(18,4)");
+        e.Property(x => x.LeadTimeDays).HasColumnName("lead_time_days");
+        e.Property(x => x.PresentationQty).HasColumnName("presentation_qty").HasColumnType("numeric(18,4)");
+        e.Property(x => x.SourceKind).HasColumnName("source_kind");
+        e.Property(x => x.SupplierId).HasColumnName("supplier_id");
+        e.Property(x => x.FromStoreId).HasColumnName("from_store_id");
+        e.Property(x => x.IsActive).HasColumnName("is_active");
+        e.HasIndex(x => new { x.TenantId, x.SkuId, x.StoreId }).IsUnique();
+    }
     private void ConfigureOtbBudget(EntityTypeBuilder<OtbBudget> e)
     {
         ConfigureAuditable(e, "otb_budgets");

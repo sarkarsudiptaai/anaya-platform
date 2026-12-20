@@ -48,7 +48,7 @@ public sealed class ProcurementGoodsReceivedHandler
 
             var row = await _posting.PostInAsync(line.SkuId, evt.StoreId, "GRN",
                 evt.GoodsReceiptId, evt.GrnNumber, line.QtyAccepted, null, line.BatchId,
-                null, ct, evt.TenantId);
+                null, ct, evt.TenantId, unitCost: line.UnitCost);
             if (row.IsFailure)
             {
                 return Result.Failure(row.Error!);

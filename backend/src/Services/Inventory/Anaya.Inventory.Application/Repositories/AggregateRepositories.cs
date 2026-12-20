@@ -4,6 +4,7 @@ namespace Anaya.Inventory.Application.Repositories;
 
 public interface IBatchRepository : IRepository<Batch>
 {
+    Task<Batch?> GetForTenantAsync(Guid tenantId, Guid batchId, CancellationToken ct = default);
 }
 
 public interface IInventoryLedgerRepository : IRepository<InventoryLedger>
@@ -53,4 +54,23 @@ public interface ICycleCountLineRepository : IRepository<CycleCountLine>
 
 public interface IReasonCodeRepository : IRepository<ReasonCode>
 {
+}
+
+public interface IBatchBalanceRepository : IRepository<BatchBalance>
+{
+    Task<BatchBalance?> GetAsync(Guid skuId, Guid storeId, Guid batchId, CancellationToken ct = default);
+    Task<BatchBalance?> GetForTenantAsync(Guid tenantId, Guid skuId, Guid storeId, Guid batchId, CancellationToken ct = default);
+}
+public interface IStockValuationRepository : IRepository<StockValuation>
+{
+    Task<StockValuation?> GetAsync(Guid skuId, Guid storeId, CancellationToken ct = default);
+    Task<StockValuation?> GetForTenantAsync(Guid tenantId, Guid skuId, Guid storeId, CancellationToken ct = default);
+}
+public interface ICogsSnapshotRepository : IRepository<CogsSnapshot> { }
+public interface IAllocationPolicyRepository : IRepository<AllocationPolicy> { }
+
+/// <summary>S-E8.8: cross-tenant expiry sweep source (worker has no ambient tenant).</summary>
+public interface IExpiredReservationSweep
+{
+    Task<IReadOnlyList<StockReservation>> ListExpiredAllTenantsAsync(DateTimeOffset now, CancellationToken ct = default);
 }

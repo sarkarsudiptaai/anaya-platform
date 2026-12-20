@@ -178,3 +178,14 @@ Planning publishes only and consumes nothing.
 - **Verification note:** the Tests agent's report said "35 routes" for
   the Api surface — that counts operations, not paths; verified on disk:
   **20 paths / 35 operations**.
+
+## Slice 8 addendum — replenishment (2026-12-20, NOT live-proven)
+Run Slice 8 block in `sql/14_planning.sql` once. Verify:
+`POST /api/replenishment-suggestions/parameters` upserts SKU×store params
+(ROP/min/max/safety/lead/presentation, PO or TRANSFER source);
+`POST /api/replenishment-suggestions/evaluate-signal` with ATP/in-transit/
+avg-daily-demand snapshot triggers before ATP=0, creates one PENDING
+suggestion with linkage (supplier/from-store, ATP at signal), repeat
+evaluation returns alreadyPending. Human approve retained; mark-ordered
+accepts linkedDocumentId (draft PO/transfer creation downstream is not
+built — see BUILD_NOTES Slice 8 partials).

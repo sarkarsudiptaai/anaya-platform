@@ -1765,6 +1765,11 @@ internal sealed class FakeReplenishmentSuggestionRepository : InMemoryRepository
     }
 }
 
+internal sealed class FakeReplenishmentParameterRepository : InMemoryRepository<ReplenishmentParameter>,
+    IReplenishmentParameterRepository
+{
+    public FakeReplenishmentParameterRepository(List<ReplenishmentParameter> store) : base(store) { }
+}
 internal sealed class FakeOtbBudgetRepository : InMemoryRepository<OtbBudget>,
     IOtbBudgetRepository
 {

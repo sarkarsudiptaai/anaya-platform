@@ -33,6 +33,8 @@ public sealed class StockBalance : IAuditable
     public decimal ReservedQty { get; private set; }
     public decimal AllocatedQty { get; private set; }
     public decimal QuarantinedQty { get; private set; }
+    /// <summary>Slice 8 (S-E8.2): dispatched to this store, not yet received. Never in ATP.</summary>
+    public decimal InTransitQty { get; private set; }
     /// <summary>Database-generated: physical − reserved − allocated − quarantined. Never set in code.</summary>
     public decimal AvailableQty { get; private set; }
     public DateTimeOffset CreatedAt { get; set; }
@@ -232,6 +234,26 @@ public sealed class StockBalance : IAuditable
         AllocatedQty -= qty;
         PhysicalQty -= qty;
         return Result.Success();
+    }
+
+    public Result AddInTransit(decimal qty)
+    {
+        if (qty <= 0) return Result.Failure(Errors.Validation("Qty must be greater than zero."));
+        InTransitQty += qty; return Result.Success();
+    }
+    /// <summary>Receipt confirmation: in-transit converts to physical (caller posts ledger).</summary>
+    public Result ReceiveFromTransit(decimal qty)
+    {
+        if (qty <= 0) return Result.Failure(Errors.Validation("Qty must be greater than zero."));
+        if (qty > InTransitQty) return Result.Failure(Errors.Validation(
+            $"Cannot receive {qty} from transit: only {InTransitQty} is in transit to this store."));
+        InTransitQty -= qty; PhysicalQty += qty; return Result.Success();
+    }
+    /// <summary>Variance write-off of short/over in-transit remainder (approved variance).</summary>
+    public Result WriteOffInTransit(decimal qty)
+    {
+        if (qty <= 0 || qty > InTransitQty) return Result.Failure(Errors.Validation("Cannot write off more than in-transit qty."));
+        InTransitQty -= qty; return Result.Success();
     }
 
     /// <summary>Holds stock aside for inspection (returned or damaged goods).</summary>

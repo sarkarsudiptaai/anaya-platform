@@ -29,6 +29,10 @@ public sealed class StockAdjustment : IAuditable
     public string ReasonCode { get; private set; } = string.Empty;
     public string Status { get; private set; } = Draft;
     public Guid? ApprovedBy { get; private set; }
+    public Guid? BatchId { get; private set; }
+    /// <summary>Adopted tier threshold (reversible): |qty| at/above needs high-tier approver.</summary>
+    public const decimal HighTierQtyThreshold = 100m;
+    public bool RequiresHighTierApproval => Math.Abs(QtyDelta) >= HighTierQtyThreshold;
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }
@@ -50,7 +54,7 @@ public sealed class StockAdjustment : IAuditable
     }
 
     public static Result<StockAdjustment> Create(Guid skuId, Guid storeId, decimal qtyDelta,
-        string reasonCode)
+        string reasonCode, Guid? batchId = null)
     {
         if (skuId == Guid.Empty)
         {
@@ -73,8 +77,9 @@ public sealed class StockAdjustment : IAuditable
             return Result<StockAdjustment>.Failure(Errors.Validation("ReasonCode is required."));
         }
 
-        return Result<StockAdjustment>.Success(new StockAdjustment(skuId, storeId,
-            qtyDelta, reasonCode.Trim()));
+        var created = new StockAdjustment(skuId, storeId, qtyDelta, reasonCode.Trim());
+        created.BatchId = batchId;
+        return Result<StockAdjustment>.Success(created);
     }
 
     public Result SubmitForApproval()
@@ -89,8 +94,13 @@ public sealed class StockAdjustment : IAuditable
         return Result.Success();
     }
 
-    public Result Approve(Guid approvedBy)
+    public Result Approve(Guid approvedBy, bool hasHighTierApproval = false)
     {
+        if (CreatedBy.HasValue && CreatedBy.Value == approvedBy)
+            return Result.Failure(Errors.Validation("Creator cannot approve their own stock adjustment (segregation of duties)."));
+        if (RequiresHighTierApproval && !hasHighTierApproval)
+            return Result.Failure(Errors.Validation(
+                $"Adjustment of {QtyDelta} needs a high-tier approver (inventory.adjust.approve.high)."));
         if (Status != PendingApproval)
         {
             return Result.Failure(Errors.Validation(

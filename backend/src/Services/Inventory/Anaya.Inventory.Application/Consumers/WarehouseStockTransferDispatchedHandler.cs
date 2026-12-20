@@ -14,8 +14,8 @@ namespace Anaya.Inventory.Application.Consumers;
 /// Warehouse TransferId, document number the transfer number; duplicate
 /// SKUs aggregated into one row per SKU). From dispatch until receipt the
 /// goods are in neither store's available stock: that gap is genuine
-/// in-transit stock, deliberately not modelled as an Inventory balance
-/// here (an in-transit bucket is a later story); the ledger pair
+/// in-transit stock, modelled since Slice 8 as the destination balance's in-transit bucket
+/// (S-E8.2, never in ATP); the ledger pair
 /// TRANSFER/TransferId TRANSFER_OUT here and TRANSFER_IN at L13 is the trace. Stock
 /// reserved/allocated/quarantined for another channel is never taken, so
 /// a dispatch that would break a hold fails and the worker nacks/requeues.
@@ -107,6 +107,10 @@ public sealed class WarehouseStockTransferDispatchedHandler
             {
                 return Result.Failure(row.Error!);
             }
+            // S-E8.2: goods now sit in destination in-transit bucket (not ATP).
+            var transit = await _posting.AddInTransitAsync(line.SkuId, evt.ToStoreId,
+                line.Qty, ct, evt.TenantId);
+            if (transit.IsFailure) return Result.Failure(transit.Error!);
         }
 
         await _uow.SaveChangesAsync(ct);

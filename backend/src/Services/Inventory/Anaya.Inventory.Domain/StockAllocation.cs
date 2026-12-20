@@ -16,7 +16,10 @@ public sealed class StockAllocation : IAuditable
 {
     public const string Draft = "DRAFT";
     public const string Approved = "APPROVED";
-    public const string Completed = "COMPLETED";
+    public const string Completed = "COMPLETED"; // legacy terminal, pre-Slice-8 rows
+    public const string Dispatched = "DISPATCHED";
+    public const string PartiallyReceived = "PARTIALLY_RECEIVED";
+    public const string Received = "RECEIVED";
     public const string Cancelled = "CANCELLED";
 
     public Guid Id { get; private set; }
@@ -31,6 +34,11 @@ public sealed class StockAllocation : IAuditable
     public decimal Qty { get; private set; }
     public string Status { get; private set; } = Draft;
     public string? AtpRuleRef { get; private set; }
+    public decimal QtyDispatched { get; private set; }
+    public decimal QtyReceived { get; private set; }
+    public decimal VarianceQty { get; private set; }
+    public DateTimeOffset? DispatchedAt { get; private set; }
+    public DateTimeOffset? ReceivedAt { get; private set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }
@@ -94,21 +102,36 @@ public sealed class StockAllocation : IAuditable
         return Result.Success();
     }
 
-    public Result Complete()
+    /// <summary>Slice 8 (S-E8.1): dispatch ships into in-transit; destination
+    /// cannot sell it until receipt is confirmed. Replaces teleport-complete.</summary>
+    public Result Dispatch(DateTimeOffset now)
     {
         if (Status != Approved)
-        {
             return Result.Failure(Errors.Validation(
-                $"Only an APPROVED allocation can be completed (current status: {Status})."));
-        }
-
+                $"Only an APPROVED allocation can be dispatched (current status: {Status})."));
         if (!ToStoreId.HasValue)
-        {
             return Result.Failure(Errors.Validation(
-                "An allocation with no destination store cannot complete — it is a channel earmark."));
-        }
+                "An allocation with no destination store cannot dispatch — it is a channel earmark."));
+        QtyDispatched = Qty; DispatchedAt = now; Status = Dispatched;
+        return Result.Success();
+    }
+    /// <summary>Legacy name kept for callers/tests: now means dispatch.</summary>
+    public Result Complete() => Dispatch(DateTimeOffset.UtcNow);
 
-        Status = Completed;
+    /// <summary>Store confirms receipt of qty (cumulative). Short receipt stays
+    /// PARTIALLY_RECEIVED with the remainder in transit; over-receipt rejected.</summary>
+    public Result ConfirmReceipt(decimal qty, DateTimeOffset now)
+    {
+        if (Status is not (Dispatched or PartiallyReceived))
+            return Result.Failure(Errors.Validation(
+                $"Only a DISPATCHED allocation can confirm receipt (current status: {Status})."));
+        if (qty <= 0) return Result.Failure(Errors.Validation("Qty must be greater than zero."));
+        if (QtyReceived + qty > QtyDispatched)
+            return Result.Failure(Errors.Validation(
+                $"Over-receipt: dispatched {QtyDispatched}, already received {QtyReceived}, cannot receive {qty} more."));
+        QtyReceived += qty; ReceivedAt = now;
+        VarianceQty = QtyDispatched - QtyReceived;
+        Status = QtyReceived == QtyDispatched ? Received : PartiallyReceived;
         return Result.Success();
     }
 

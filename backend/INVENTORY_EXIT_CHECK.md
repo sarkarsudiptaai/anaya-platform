@@ -514,3 +514,35 @@ cycle count with server-snapshotted system qty (blind) and does NOT
 auto-post variance — review `GET /api/cycle-counts/{id}/recount-queue`
 (tolerance max(2, 5%)) and post as a person. Offline SCAN_DEDUCT
 oversell fails the whole document; nothing goes negative.
+
+## Slice 8 addendum — inventory depth (2026-12-20, NOT live-proven)
+
+Run the Slice 8 DDL block at the end of `sql/06_inventory.sql` once on
+existing DBs (batch_balances backfill from batch-tagged ledger, adjustments
+excluded — verify), re-seed permissions (catalog 63 → 66:
+`inventory.adjust.approve.high`, `inventory.recall.manage`,
+`inventory.valuation.read`) and re-login. Then verify:
+1. Allocation dispatch (`POST /api/allocations/{id}/dispatch`, legacy
+   `/complete` same): source physical falls, destination physical/ATP stay
+   0, `GET /api/stock-depth/in-transit` shows the qty. Confirm receipt
+   8 of 10 (`POST /api/allocations/{id}/confirm-receipt`): PARTIALLY_RECEIVED,
+   variance 2, destination physical 8, in-transit 2. Over-receipt rejected.
+   Full receipt → RECEIVED + InventoryTransferCompleted.
+2. Warehouse transfer dispatch/receipt (L12/L13): in-transit rises at
+   destination on dispatch, falls on receipt; short remainder stays visible.
+3. Batch balances: GRN with batch → `GET /api/stock-depth/batch-balances`;
+   `GET /api/stock-depth/fefo?skuId&storeId&qty` picks earliest expiry;
+   expired/recalled batch issue rejected; `POST /api/batches/{id}/recall`
+   (inventory.recall.manage) quarantines batch stock at every store (ATP
+   falls); `GET /api/stock-depth/batches/{id}/recall-trace` lists movements.
+4. Valuation: GRN at unit cost 100 then 200 (equal qty) →
+   `GET /api/stock-depth/valuation` WAC 150; sale → `GET /api/stock-depth/cogs`
+   snapshot at 150/unit, costKnown true. Unknown-cost stock snapshots
+   costKnown false, never silent zero truth.
+5. Reservation partial release (`POST /api/reservations/{id}/partial-release`);
+   default TTL POS 30m/OMS 24h/B2B 72h; expiry worker sweeps every 15 min.
+6. Adjustment SoD: creator cannot approve; |qty| ≥ 100 needs
+   inventory.adjust.approve.high. Cycle count: recount endpoint, poster ≠
+   counter when variance out of tolerance.
+7. Allocation policy: create policies, `POST /api/stock-depth/allocation-evaluate`
+   splits scarce ATP by channel priority with safety-stock floor.

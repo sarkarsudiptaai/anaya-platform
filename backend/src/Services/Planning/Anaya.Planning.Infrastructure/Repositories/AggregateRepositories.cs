@@ -40,6 +40,10 @@ public sealed class ReplenishmentSuggestionRepository : EfRepository<Replenishme
     }
 }
 
+public sealed class ReplenishmentParameterRepository : EfRepository<ReplenishmentParameter>, IReplenishmentParameterRepository
+{
+    public ReplenishmentParameterRepository(PlanningDbContext db) : base(db) { }
+}
 /// <summary>Aggregate repository for OtbBudgets.</summary>
 public sealed class OtbBudgetRepository : EfRepository<OtbBudget>, IOtbBudgetRepository
 {

@@ -83,6 +83,7 @@ public sealed class AddCycleCountLineCommandHandler : IRequestHandler<AddCycleCo
             return Result<CycleCountLineResponse>.Failure(created.Error!);
         }
 
+        created.Value!.SetBatch(cmd.Request.BatchId);
         _lines.Add(created.Value!);
         await _uow.SaveChangesAsync(ct);
         return Result<CycleCountLineResponse>.Success(CycleCountLineResponse.From(created.Value!));

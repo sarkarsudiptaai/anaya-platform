@@ -223,3 +223,23 @@ CREATE INDEX idx_inbox_events_status ON inbox_events (tenant_id, status);
 -- tote/carton identity. Existing databases: run once.
 ALTER TABLE pick_lines ADD COLUMN IF NOT EXISTS qty_ordered numeric(18,4);
 ALTER TABLE pick_lines ADD COLUMN IF NOT EXISTS carton_code text;
+
+-- Slice 8 (2026-12-20): location balances + short-pick exceptions. Run once on existing DBs.
+CREATE TABLE IF NOT EXISTS location_balances (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, warehouse_id uuid NOT NULL, location_id uuid NOT NULL, sku_id uuid NOT NULL,
+    qty numeric(18,4) NOT NULL DEFAULT 0 CHECK (qty >= 0),
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, warehouse_id, location_id, sku_id)
+);
+CREATE TABLE IF NOT EXISTS short_pick_exceptions (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, pick_id uuid NOT NULL, sku_id uuid NOT NULL, location_id uuid NOT NULL,
+    qty_ordered numeric(18,4) NOT NULL, qty_picked numeric(18,4) NOT NULL,
+    status text NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','RESOLVED')),
+    resolution text,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_short_pick_exceptions_status ON short_pick_exceptions (tenant_id, status);

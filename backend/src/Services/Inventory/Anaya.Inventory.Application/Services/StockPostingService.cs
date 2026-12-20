@@ -16,12 +16,112 @@ public sealed class StockPostingService
 {
     private readonly IInventoryLedgerRepository _ledger;
     private readonly IStockBalanceRepository _balances;
+    private readonly IBatchBalanceRepository? _batchBalances;
+    private readonly IBatchRepository? _batches;
+    private readonly IStockValuationRepository? _valuations;
+    private readonly ICogsSnapshotRepository? _cogs;
 
-    public StockPostingService(IInventoryLedgerRepository ledger, IStockBalanceRepository balances)
+    public StockPostingService(IInventoryLedgerRepository ledger, IStockBalanceRepository balances,
+        IBatchBalanceRepository? batchBalances = null, IBatchRepository? batches = null,
+        IStockValuationRepository? valuations = null, ICogsSnapshotRepository? cogs = null)
     {
         _ledger = ledger;
         _balances = balances;
+        _batchBalances = batchBalances;
+        _batches = batches;
+        _valuations = valuations;
+        _cogs = cogs;
     }
+
+    // ---- Slice 8 helpers (batch balances S-E8.3, WAC valuation S-E8.13) ----
+    private async Task<Result<BatchBalance?>> GetOrCreateBatchBalanceAsync(Guid skuId, Guid storeId,
+        Guid batchId, CancellationToken ct, Guid? tenantId)
+    {
+        if (_batchBalances is null) return Result<BatchBalance?>.Success(null);
+        var existing = tenantId.HasValue
+            ? await _batchBalances.GetForTenantAsync(tenantId.Value, skuId, storeId, batchId, ct)
+            : await _batchBalances.GetAsync(skuId, storeId, batchId, ct);
+        if (existing is not null) return Result<BatchBalance?>.Success(existing);
+        var created = BatchBalance.Create(skuId, storeId, batchId);
+        if (created.IsFailure) return Result<BatchBalance?>.Failure(created.Error!);
+        if (tenantId.HasValue) created.Value!.TenantId = tenantId.Value;
+        _batchBalances.Add(created.Value!);
+        return Result<BatchBalance?>.Success(created.Value);
+    }
+
+    private async Task<Result> ValidateBatchSellableAsync(Guid batchId, Guid? tenantId, CancellationToken ct)
+    {
+        if (_batches is null) return Result.Success();
+        var batch = tenantId.HasValue
+            ? await _batches.GetForTenantAsync(tenantId.Value, batchId, ct)
+            : await _batches.GetByIdAsync(batchId, ct);
+        if (batch is null) return Result.Failure(Errors.Validation($"Batch {batchId} does not exist."));
+        if (batch.Status != Batch.Active)
+            return Result.Failure(Errors.Validation($"Batch {batch.BatchCode} is {batch.Status} and cannot be issued/sold."));
+        if (batch.ExpiryDate.HasValue && batch.ExpiryDate.Value < DateOnly.FromDateTime(DateTime.UtcNow))
+            return Result.Failure(Errors.Validation($"Batch {batch.BatchCode} expired {batch.ExpiryDate} and cannot be issued/sold."));
+        return Result.Success();
+    }
+
+    private async Task<Result<StockValuation?>> GetOrCreateValuationAsync(Guid skuId, Guid storeId,
+        CancellationToken ct, Guid? tenantId)
+    {
+        if (_valuations is null) return Result<StockValuation?>.Success(null);
+        var existing = tenantId.HasValue
+            ? await _valuations.GetForTenantAsync(tenantId.Value, skuId, storeId, ct)
+            : await _valuations.GetAsync(skuId, storeId, ct);
+        if (existing is not null) return Result<StockValuation?>.Success(existing);
+        var created = StockValuation.Create(skuId, storeId);
+        if (created.IsFailure) return Result<StockValuation?>.Failure(created.Error!);
+        if (tenantId.HasValue) created.Value!.TenantId = tenantId.Value;
+        _valuations.Add(created.Value!);
+        return Result<StockValuation?>.Success(created.Value);
+    }
+
+    private async Task ApplyValuationInAsync(Guid skuId, Guid storeId, decimal qty,
+        decimal? unitCost, CancellationToken ct, Guid? tenantId)
+    {
+        var v = await GetOrCreateValuationAsync(skuId, storeId, ct, tenantId);
+        if (v.Value is not null) v.Value.Receive(qty, unitCost);
+    }
+
+    private async Task ApplyValuationOutAsync(Guid skuId, Guid storeId, string docType,
+        Guid docId, decimal qty, CancellationToken ct, Guid? tenantId, bool recordCogs = true)
+    {
+        var v = await GetOrCreateValuationAsync(skuId, storeId, ct, tenantId);
+        if (v.Value is null) return;
+        var known = v.Value.WeightedAverageCost > 0;
+        var unit = v.Value.WeightedAverageCost;
+        v.Value.Issue(qty);
+        if (recordCogs && _cogs is not null)
+        {
+            var snap = CogsSnapshot.Create(skuId, storeId, docType, docId, qty, unit, known);
+            if (tenantId.HasValue) snap.TenantId = tenantId.Value;
+            _cogs.Add(snap);
+        }
+    }
+
+    /// <summary>S-E8.2: dispatched goods enter destination in-transit (not ATP).</summary>
+    public async Task<Result> AddInTransitAsync(Guid skuId, Guid toStoreId, decimal qty,
+        CancellationToken ct, Guid? tenantId = null)
+    {
+        var balance = await GetOrCreateBalanceAsync(skuId, toStoreId, ct, tenantId);
+        if (balance.IsFailure) return Result.Failure(balance.Error!);
+        return balance.Value!.AddInTransit(qty);
+    }
+
+    /// <summary>S-E8.2: receipt converts in-transit to physical up to what is
+    /// in transit; any excess (receipt without dispatch record) still posts
+    /// physical via PostIn by caller — here only the bucket is reduced.</summary>
+    public async Task<Result> ReduceInTransitAsync(Guid skuId, Guid toStoreId, decimal qty,
+        CancellationToken ct, Guid? tenantId = null)
+    {
+        var balance = await GetOrCreateBalanceAsync(skuId, toStoreId, ct, tenantId);
+        if (balance.IsFailure) return Result.Failure(balance.Error!);
+        var reduce = Math.Min(qty, balance.Value!.InTransitQty);
+        return reduce <= 0 ? Result.Success() : balance.Value.WriteOffInTransit(reduce);
+    }
+
 
     /// <summary>
     /// Gets the balance for a (SKU, store) pair, creating the zero row on first movement.
@@ -98,7 +198,7 @@ public sealed class StockPostingService
     public async Task<Result<InventoryLedger>> PostInAsync(Guid skuId, Guid storeId,
         string documentType, Guid documentId, string? documentNumber, decimal qty,
         Guid? uomId, Guid? batchId, string? idempotencyKey, CancellationToken ct,
-        Guid? tenantId = null, string? movementType = null)
+        Guid? tenantId = null, string? movementType = null, decimal? unitCost = null)
     {
         var created = InventoryLedger.Create(skuId, storeId, documentType, documentId,
             documentNumber, movementType ?? InventoryLedger.In, qty, uomId, batchId, idempotencyKey);
@@ -123,6 +223,14 @@ public sealed class StockPostingService
         {
             return Result<InventoryLedger>.Failure(received.Error!);
         }
+        if (batchId.HasValue)
+        {
+            var bb = await GetOrCreateBatchBalanceAsync(skuId, storeId, batchId.Value, ct, tenantId);
+            if (bb.IsFailure) return Result<InventoryLedger>.Failure(bb.Error!);
+            var br = bb.Value?.Receive(qty);
+            if (br is { IsFailure: true }) return Result<InventoryLedger>.Failure(br.Error!);
+        }
+        await ApplyValuationInAsync(skuId, storeId, qty, unitCost, ct, tenantId);
 
         _ledger.Add(created.Value!);
         return created;
@@ -159,11 +267,27 @@ public sealed class StockPostingService
             return Result<InventoryLedger>.Failure(balance.Error!);
         }
 
+        BatchBalance? batchBalance = null;
+        if (batchId.HasValue)
+        {
+            var sellable = await ValidateBatchSellableAsync(batchId.Value, tenantId, ct);
+            if (sellable.IsFailure) return Result<InventoryLedger>.Failure(sellable.Error!);
+            var bb = await GetOrCreateBatchBalanceAsync(skuId, storeId, batchId.Value, ct, tenantId);
+            if (bb.IsFailure) return Result<InventoryLedger>.Failure(bb.Error!);
+            batchBalance = bb.Value;
+            if (batchBalance is not null && qty > batchBalance.AvailableQty)
+                return Result<InventoryLedger>.Failure(Errors.Validation(
+                    $"Cannot issue {qty} from batch: only {batchBalance.AvailableQty} available in batch balance."));
+        }
         var issued = balance.Value!.Issue(qty);
         if (issued.IsFailure)
         {
             return Result<InventoryLedger>.Failure(issued.Error!);
         }
+        var batchIssued = batchBalance?.Issue(qty);
+        if (batchIssued is { IsFailure: true }) return Result<InventoryLedger>.Failure(batchIssued.Error!);
+        await ApplyValuationOutAsync(skuId, storeId, documentType, documentId, qty, ct, tenantId,
+            recordCogs: movementType != InventoryLedger.TransferOut);
 
         _ledger.Add(created.Value!);
         return created;
@@ -203,6 +327,15 @@ public sealed class StockPostingService
         {
             return Result<InventoryLedger>.Failure(adjusted.Error!);
         }
+        if (batchId.HasValue)
+        {
+            var bb = await GetOrCreateBatchBalanceAsync(skuId, storeId, batchId.Value, ct, tenantId);
+            if (bb.IsFailure) return Result<InventoryLedger>.Failure(bb.Error!);
+            var br = bb.Value?.Adjust(qtyDelta);
+            if (br is { IsFailure: true }) return Result<InventoryLedger>.Failure(br.Error!);
+        }
+        if (qtyDelta > 0) await ApplyValuationInAsync(skuId, storeId, qtyDelta, null, ct, tenantId);
+        else await ApplyValuationOutAsync(skuId, storeId, documentType, documentId, -qtyDelta, ct, tenantId);
 
         _ledger.Add(created.Value!);
         return created;

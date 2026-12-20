@@ -28,11 +28,16 @@ public sealed class UpdateBatchStatusCommandHandler : IRequestHandler<UpdateBatc
 {
     private readonly IBatchRepository _batches;
     private readonly IUnitOfWork _uow;
+    private readonly IBatchBalanceRepository? _batchBalances;
+    private readonly IStockBalanceRepository? _balances;
 
-    public UpdateBatchStatusCommandHandler(IBatchRepository batches, IUnitOfWork uow)
+    public UpdateBatchStatusCommandHandler(IBatchRepository batches, IUnitOfWork uow,
+        IBatchBalanceRepository? batchBalances = null, IStockBalanceRepository? balances = null)
     {
         _batches = batches;
         _uow = uow;
+        _batchBalances = batchBalances;
+        _balances = balances;
     }
 
     public async Task<Result<BatchResponse>> Handle(UpdateBatchStatusCommand cmd, CancellationToken ct)
@@ -47,6 +52,32 @@ public sealed class UpdateBatchStatusCommandHandler : IRequestHandler<UpdateBatc
         if (marked.IsFailure)
         {
             return Result<BatchResponse>.Failure(marked.Error!);
+        }
+
+        // S-E8.3 recall/expiry propagation: every available batch unit at every
+        // store moves to quarantine (batch balance + store balance bucket), so
+        // ATP drops everywhere immediately. DISPOSED is a record-only end state.
+        if (cmd.Request.Status is Domain.Batch.Recalled or Domain.Batch.Expired
+            && _batchBalances is not null && _balances is not null)
+        {
+            var page = 1;
+            while (true)
+            {
+                var rows = await _batchBalances.ListAsync(b => b.BatchId == batch.Id,
+                    new PaginationParams(page, 100), ct);
+                foreach (var row in rows.Items)
+                {
+                    var held = row.QuarantineAllAvailable();
+                    if (held <= 0) continue;
+                    var balance = await _balances.GetBySkuStoreAsync(row.SkuId, row.StoreId, ct);
+                    // Quarantine() guards against available; batch qty is part of
+                    // physical, but holds may already cover some — cap at available.
+                    var cap = Math.Min(held, balance?.Available() ?? 0m);
+                    if (balance is not null && cap > 0) balance.Quarantine(cap);
+                }
+                if (rows.Items.Count == 0 || page * 100 >= rows.Total) break;
+                page++;
+            }
         }
 
         await _uow.SaveChangesAsync(ct);

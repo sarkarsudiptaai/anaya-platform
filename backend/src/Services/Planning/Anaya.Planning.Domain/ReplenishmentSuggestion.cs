@@ -27,6 +27,20 @@ public sealed class ReplenishmentSuggestion : IAuditable
     public string? Reason { get; private set; }
     public string Status { get; private set; } = Pending;
     public Guid? ApprovedBy { get; private set; }
+    // Slice 8 linkage (S-E8.5): where the approved suggestion should land.
+    public string SourceKind { get; private set; } = "PO";
+    public Guid? SupplierId { get; private set; }
+    public Guid? FromStoreId { get; private set; }
+    public Guid? ParameterId { get; private set; }
+    public Guid? LinkedDocumentId { get; private set; }
+    public decimal? AtpAtSignal { get; private set; }
+    public decimal? InTransitAtSignal { get; private set; }
+    public void SetLinkage(string sourceKind, Guid? supplierId, Guid? fromStoreId,
+        Guid? parameterId, decimal? atp, decimal? inTransit)
+    {
+        SourceKind = sourceKind; SupplierId = supplierId; FromStoreId = fromStoreId;
+        ParameterId = parameterId; AtpAtSignal = atp; InTransitAtSignal = inTransit;
+    }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }
@@ -107,8 +121,9 @@ public sealed class ReplenishmentSuggestion : IAuditable
     }
 
     /// <summary>Records that the follow-on purchase order was created. The suggestion itself never orders stock.</summary>
-    public Result MarkOrdered()
+    public Result MarkOrdered(Guid? linkedDocumentId = null)
     {
+        LinkedDocumentId = linkedDocumentId ?? LinkedDocumentId;
         if (Status != Approved)
         {
             return Result.Failure(Errors.Validation(

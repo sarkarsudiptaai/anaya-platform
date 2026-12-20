@@ -258,3 +258,71 @@ CREATE TABLE inbox_events (
 COMMENT ON TABLE inbox_events IS 'Inbox of events received from other services. An event id is processed only once.';
 CREATE INDEX idx_inbox_events_tenant_id ON inbox_events (tenant_id);
 CREATE INDEX idx_inbox_events_status ON inbox_events (tenant_id, status);
+
+-- ============================================================
+-- Slice 8 (2026-12-20) inventory depth — run once on existing DBs.
+-- Fresh DBs: this block is part of the file. ALTERs are idempotent-ish
+-- (IF NOT EXISTS); new tables CREATE IF NOT EXISTS.
+-- ============================================================
+ALTER TABLE stock_balances ADD COLUMN IF NOT EXISTS in_transit_qty numeric(18,4) NOT NULL DEFAULT 0;
+ALTER TABLE stock_allocations DROP CONSTRAINT IF EXISTS stock_allocations_status_check;
+ALTER TABLE stock_allocations ADD CONSTRAINT stock_allocations_status_check
+    CHECK (status IN ('DRAFT','APPROVED','COMPLETED','CANCELLED','DISPATCHED','PARTIALLY_RECEIVED','RECEIVED'));
+ALTER TABLE stock_allocations ADD COLUMN IF NOT EXISTS qty_dispatched numeric(18,4) NOT NULL DEFAULT 0;
+ALTER TABLE stock_allocations ADD COLUMN IF NOT EXISTS qty_received numeric(18,4) NOT NULL DEFAULT 0;
+ALTER TABLE stock_allocations ADD COLUMN IF NOT EXISTS variance_qty numeric(18,4) NOT NULL DEFAULT 0;
+ALTER TABLE stock_allocations ADD COLUMN IF NOT EXISTS dispatched_at timestamptz;
+ALTER TABLE stock_allocations ADD COLUMN IF NOT EXISTS received_at timestamptz;
+ALTER TABLE stock_reservations ADD COLUMN IF NOT EXISTS qty_released numeric(18,4) NOT NULL DEFAULT 0;
+ALTER TABLE stock_adjustments ADD COLUMN IF NOT EXISTS batch_id uuid;
+ALTER TABLE cycle_counts ADD COLUMN IF NOT EXISTS posted_by uuid;
+ALTER TABLE cycle_count_lines ADD COLUMN IF NOT EXISTS batch_id uuid;
+ALTER TABLE cycle_count_lines ADD COLUMN IF NOT EXISTS recount_count integer NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS batch_balances (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, sku_id uuid NOT NULL, store_id uuid NOT NULL, batch_id uuid NOT NULL,
+    qty numeric(18,4) NOT NULL DEFAULT 0 CHECK (qty >= 0),
+    quarantined_qty numeric(18,4) NOT NULL DEFAULT 0 CHECK (quarantined_qty >= 0 AND quarantined_qty <= qty),
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, sku_id, store_id, batch_id)
+);
+CREATE INDEX IF NOT EXISTS idx_batch_balances_batch ON batch_balances (batch_id);
+-- Backfill batch balances from batch-tagged ledger (net IN/TRANSFER_IN - OUT/TRANSFER_OUT +/- ADJUSTMENT qty sign unknown: adjustments excluded, verify manually).
+INSERT INTO batch_balances (tenant_id, sku_id, store_id, batch_id, qty)
+SELECT tenant_id, sku_id, store_id, batch_id,
+       SUM(CASE WHEN movement_type IN ('IN','TRANSFER_IN') THEN qty ELSE -qty END)
+FROM inventory_ledger WHERE batch_id IS NOT NULL AND movement_type <> 'ADJUSTMENT'
+GROUP BY tenant_id, sku_id, store_id, batch_id
+HAVING SUM(CASE WHEN movement_type IN ('IN','TRANSFER_IN') THEN qty ELSE -qty END) > 0
+ON CONFLICT (tenant_id, sku_id, store_id, batch_id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS stock_valuations (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, sku_id uuid NOT NULL, store_id uuid NOT NULL,
+    qty_on_hand numeric(18,4) NOT NULL DEFAULT 0,
+    weighted_average_cost numeric(18,4) NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, sku_id, store_id)
+);
+CREATE TABLE IF NOT EXISTS cogs_snapshots (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, sku_id uuid NOT NULL, store_id uuid NOT NULL,
+    document_type text NOT NULL, document_id uuid NOT NULL,
+    qty numeric(18,4) NOT NULL, unit_cost numeric(18,4) NOT NULL, amount numeric(18,4) NOT NULL,
+    cost_known boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_cogs_snapshots_sku_store ON cogs_snapshots (sku_id, store_id);
+CREATE TABLE IF NOT EXISTS allocation_policies (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, channel text NOT NULL, store_id uuid,
+    channel_priority integer NOT NULL DEFAULT 1,
+    safety_stock_qty numeric(18,4) NOT NULL DEFAULT 0,
+    allow_over_allocation boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_allocation_policies_tenant_channel ON allocation_policies (tenant_id, channel, store_id);

@@ -32,16 +32,18 @@ public sealed class CompletePutawayCommandHandler
     private readonly IUnitOfWork _uow;
     private readonly IOutboxWriter _outbox;
     private readonly ITenantProvider _tenant;
+    private readonly ILocationBalanceRepository? _locationBalances;
 
     public CompletePutawayCommandHandler(IPutawayRepository putaways,
         IPutawayLineRepository lines, IUnitOfWork uow, IOutboxWriter outbox,
-        ITenantProvider tenant)
+        ITenantProvider tenant, ILocationBalanceRepository? locationBalances = null)
     {
         _putaways = putaways;
         _lines = lines;
         _uow = uow;
         _outbox = outbox;
         _tenant = tenant;
+        _locationBalances = locationBalances;
     }
 
     public async Task<Result<PutawayResponse>> Handle(CompletePutawayCommand cmd,
@@ -57,6 +59,35 @@ public sealed class CompletePutawayCommandHandler
         {
             return Result<PutawayResponse>.Failure(Errors.Validation(
                 "A putaway with no lines cannot be completed."));
+        }
+
+        // S-E8.10: location balances rise on putaway completion.
+        if (_locationBalances is not null)
+        {
+            var page = 1;
+            while (true)
+            {
+                var rows = await _lines.ListAsync(l => l.PutawayId == cmd.PutawayId,
+                    new PaginationParams(page, 100), ct);
+                foreach (var line in rows.Items)
+                {
+                    var bal = await _locationBalances.GetAsync(
+                        putaway.WarehouseId, line.LocationId, line.SkuId, ct);
+                    if (bal is null)
+                    {
+                        var createdBal = Domain.LocationBalance.Create(
+                            putaway.WarehouseId, line.LocationId, line.SkuId);
+                        if (createdBal.IsFailure)
+                            return Result<PutawayResponse>.Failure(createdBal.Error!);
+                        bal = createdBal.Value!;
+                        _locationBalances.Add(bal);
+                    }
+                    var added = bal.Add(line.Qty);
+                    if (added.IsFailure) return Result<PutawayResponse>.Failure(added.Error!);
+                }
+                if (rows.Items.Count == 0 || page * 100 >= rows.Total) break;
+                page++;
+            }
         }
 
         var completed = putaway.Complete();

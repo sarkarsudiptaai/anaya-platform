@@ -64,7 +64,8 @@ public sealed class CreateReservationCommandHandler : IRequestHandler<CreateRese
         }
 
         var created = Domain.StockReservation.Create(request.SkuId, request.StoreId,
-            request.SourceType, request.SourceId, request.Qty, request.ExpiresAt);
+            request.SourceType, request.SourceId, request.Qty,
+            request.ExpiresAt ?? DateTimeOffset.UtcNow.Add(Domain.StockReservation.DefaultTtl(request.SourceType)));
         if (created.IsFailure)
         {
             return Result<StockReservationResponse>.Failure(created.Error!);

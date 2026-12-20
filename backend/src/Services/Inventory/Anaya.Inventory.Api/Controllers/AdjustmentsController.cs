@@ -50,7 +50,9 @@ public sealed class AdjustmentsController : ApiControllerBase
     public async Task<ActionResult<StockAdjustmentResponse>> Create(
         [FromBody] CreateAdjustmentRequest request, CancellationToken ct)
     {
-        var result = await _sender.Send(new CreateAdjustmentCommand(request), ct);
+        var creator = CurrentUserId();
+        var result = await _sender.Send(new CreateAdjustmentCommand(request,
+            creator.IsSuccess ? creator.Value : null), ct);
         if (result.IsFailure)
         {
             return ToActionResult(result);
@@ -77,7 +79,10 @@ public sealed class AdjustmentsController : ApiControllerBase
             return ToActionResult(approver);
         }
 
-        var result = await _sender.Send(new ApproveAdjustmentCommand(id, approver.Value), ct);
+        var highTier = User.Claims.Any(c => c.Type == "perm"
+            && c.Value == "inventory.adjust.approve.high");
+        var result = await _sender.Send(
+            new ApproveAdjustmentCommand(id, approver.Value, highTier), ct);
         return ToActionResult(result);
     }
 

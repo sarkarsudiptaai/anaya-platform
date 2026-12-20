@@ -36,9 +36,38 @@ public sealed class ExpireReservationsCommandHandler : IRequestHandler<ExpireRes
     public async Task<Result<int>> Handle(ExpireReservationsCommand cmd, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
-        var due = await _reservations.ListAsync(r => r.Status == Domain.StockReservation.Active
-                && r.ExpiresAt != null && r.ExpiresAt <= now,
-            new PaginationParams(1, 100), ct);
+        if (_reservations is IExpiredReservationSweep sweep)
+        {
+            var allDue = await sweep.ListExpiredAllTenantsAsync(now, ct);
+            var count = 0;
+            foreach (var reservation in allDue)
+            {
+                if (reservation.Expire().IsFailure) continue;
+                var bal = await _balances.GetBySkuStoreForTenantAsync(
+                    reservation.TenantId, reservation.SkuId, reservation.StoreId, ct);
+                if (bal is null || bal.ReleaseReserved(reservation.RemainingQty).IsFailure) continue;
+                await _outbox.AddAsync("StockReservation", reservation.Id,
+                    nameof(InventoryReservationReleased),
+                    new InventoryReservationReleased(reservation.TenantId, reservation.Id,
+                        reservation.SkuId, reservation.StoreId, reservation.RemainingQty,
+                        DateTimeOffset.UtcNow), ct);
+                count++;
+            }
+            if (count > 0) await _uow.SaveChangesAsync(ct);
+            return Result<int>.Success(count);
+        }
+        var dueItems = new List<Domain.StockReservation>();
+        var page = 1;
+        while (true)
+        {
+            var duePage = await _reservations.ListAsync(r => r.Status == Domain.StockReservation.Active
+                    && r.ExpiresAt != null && r.ExpiresAt <= now,
+                new PaginationParams(page, 100), ct);
+            dueItems.AddRange(duePage.Items);
+            if (dueItems.Count >= duePage.Total || duePage.Items.Count == 0) break;
+            page++;
+        }
+        var due = new PagedResult<Domain.StockReservation>(dueItems, 1, Math.Max(1, dueItems.Count), dueItems.Count);
 
         var expired = 0;
         foreach (var reservation in due.Items)

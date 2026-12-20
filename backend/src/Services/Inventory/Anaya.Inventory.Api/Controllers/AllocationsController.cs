@@ -1,5 +1,6 @@
 using Anaya.Inventory.Application;
 using Anaya.Inventory.Application.Commands.Allocations;
+using Anaya.Inventory.Application.Commands.Depth;
 using Anaya.Inventory.Application.Queries.Allocations;
 using Anaya.Shared.Kernel;
 using Anaya.Shared.Security;
@@ -75,6 +76,19 @@ public sealed class AllocationsController : ApiControllerBase
         var result = await _sender.Send(new CompleteAllocationCommand(id), ct);
         return ToActionResult(result);
     }
+
+    /// <summary>Slice 8: dispatch = /complete semantics; receipt confirmation below.</summary>
+    [HttpPost("{id:guid}/dispatch")]
+    [RequirePermission("inventory.write")]
+    public async Task<ActionResult<StockAllocationResponse>> Dispatch(Guid id, CancellationToken ct)
+        => ToActionResult(await _sender.Send(new CompleteAllocationCommand(id), ct));
+
+    [HttpPost("{id:guid}/confirm-receipt")]
+    [RequirePermission("inventory.write")]
+    public async Task<ActionResult<StockAllocationResponse>> ConfirmReceipt(Guid id,
+        [FromBody] ConfirmAllocationReceiptRequest request, CancellationToken ct)
+        => ToActionResult(await _sender.Send(
+            new ConfirmAllocationReceiptCommand(id, request.QtyReceived), ct));
 
     [HttpPost("{id:guid}/cancel")]
     [RequirePermission("inventory.write")]

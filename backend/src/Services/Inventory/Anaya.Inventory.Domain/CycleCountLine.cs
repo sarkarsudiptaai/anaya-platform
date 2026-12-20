@@ -19,6 +19,9 @@ public sealed class CycleCountLine : IAuditable
     public Guid SkuId { get; private set; }
     public decimal SystemQty { get; private set; }
     public decimal CountedQty { get; private set; }
+    public Guid? BatchId { get; private set; }
+    public int RecountCount { get; private set; }
+    public bool IsOutOfTolerance => Math.Abs(CountedQty - SystemQty) > Math.Max(2m, SystemQty * 0.05m);
     /// <summary>Database-generated: counted − system. Never set in code.</summary>
     public decimal VarianceQty { get; private set; }
     public DateTimeOffset CreatedAt { get; set; }
@@ -79,6 +82,8 @@ public sealed class CycleCountLine : IAuditable
         }
 
         CountedQty = countedQty;
+        RecountCount++;
         return Result.Success();
     }
+    public void SetBatch(Guid? batchId) => BatchId = batchId;
 }

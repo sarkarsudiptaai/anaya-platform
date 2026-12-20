@@ -1877,6 +1877,16 @@ internal sealed class FakeStockTransferLineRepository : InMemoryRepository<Stock
     }
 }
 
+internal sealed class FakeLocationBalanceRepository : InMemoryRepository<LocationBalance>, ILocationBalanceRepository
+{
+    public FakeLocationBalanceRepository(List<LocationBalance> store) : base(store) { }
+    public Task<LocationBalance?> GetAsync(Guid warehouseId, Guid locationId, Guid skuId, CancellationToken ct = default)
+        => Task.FromResult(Items.FirstOrDefault(b => b.WarehouseId == warehouseId && b.LocationId == locationId && b.SkuId == skuId));
+}
+internal sealed class FakeShortPickExceptionRepository : InMemoryRepository<ShortPickException>, IShortPickExceptionRepository
+{
+    public FakeShortPickExceptionRepository(List<ShortPickException> store) : base(store) { }
+}
 internal sealed class FakeUnitOfWork : IUnitOfWork
 {
     public int SaveChangesCalls { get; private set; }

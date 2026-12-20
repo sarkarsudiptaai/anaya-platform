@@ -4,7 +4,7 @@ namespace Anaya.Inventory.Application;
 
 public sealed record CreateCycleCountRequest(Guid StoreId, DateOnly CountDate, Guid? CountedBy);
 
-public sealed record AddCycleCountLineRequest(Guid SkuId, decimal SystemQty, decimal CountedQty);
+public sealed record AddCycleCountLineRequest(Guid SkuId, decimal SystemQty, decimal CountedQty, Guid? BatchId = null);
 
 public sealed record CycleCountResponse(Guid Id, Guid StoreId, DateOnly CountDate,
     string Status, Guid? CountedBy, DateTimeOffset CreatedAt)

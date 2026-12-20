@@ -3,7 +3,7 @@ using Anaya.Inventory.Domain;
 namespace Anaya.Inventory.Application;
 
 public sealed record CreateAdjustmentRequest(Guid SkuId, Guid StoreId, decimal QtyDelta,
-    string ReasonCode);
+    string ReasonCode, Guid? BatchId = null);
 
 public sealed record StockAdjustmentResponse(Guid Id, Guid SkuId, Guid StoreId,
     decimal QtyDelta, string ReasonCode, string Status, Guid? ApprovedBy,

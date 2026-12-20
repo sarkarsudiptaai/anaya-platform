@@ -48,6 +48,8 @@ public static class DependencyInjection
         services.AddScoped<IPickLineRepository, PickLineRepository>();
         services.AddScoped<IStockTransferRepository, StockTransferRepository>();
         services.AddScoped<IStockTransferLineRepository, StockTransferLineRepository>();
+        services.AddScoped<ILocationBalanceRepository, LocationBalanceRepository>();
+        services.AddScoped<IShortPickExceptionRepository, ShortPickExceptionRepository>();
         services.AddScoped<IInboxStore, EfInboxStore>();
         services.AddScoped<IOutboxWriter, OutboxWriter>();
         return services;

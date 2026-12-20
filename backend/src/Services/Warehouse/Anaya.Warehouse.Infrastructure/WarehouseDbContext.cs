@@ -39,6 +39,8 @@ public sealed class WarehouseDbContext : DbContext, IWarehouseDbContext, IUnitOf
     public DbSet<PickLine> PickLines => Set<PickLine>();
     public DbSet<StockTransfer> StockTransfers => Set<StockTransfer>();
     public DbSet<StockTransferLine> StockTransferLines => Set<StockTransferLine>();
+    public DbSet<LocationBalance> LocationBalances => Set<LocationBalance>();
+    public DbSet<ShortPickException> ShortPickExceptions => Set<ShortPickException>();
     public DbSet<OutboxEvent> OutboxEvents => Set<OutboxEvent>();
     public DbSet<InboxEvent> InboxEvents => Set<InboxEvent>();
 
@@ -52,6 +54,8 @@ public sealed class WarehouseDbContext : DbContext, IWarehouseDbContext, IUnitOf
         ConfigurePickLine(modelBuilder.Entity<PickLine>());
         ConfigureStockTransfer(modelBuilder.Entity<StockTransfer>());
         ConfigureStockTransferLine(modelBuilder.Entity<StockTransferLine>());
+        ConfigureLocationBalance(modelBuilder.Entity<LocationBalance>());
+        ConfigureShortPickException(modelBuilder.Entity<ShortPickException>());
         ConfigureOutbox(modelBuilder.Entity<OutboxEvent>());
         ConfigureInbox(modelBuilder.Entity<InboxEvent>());
     }
@@ -247,6 +251,30 @@ public sealed class WarehouseDbContext : DbContext, IWarehouseDbContext, IUnitOf
         e.HasIndex(x => x.SkuId);
     }
 
+    private void ConfigureLocationBalance(EntityTypeBuilder<LocationBalance> e)
+    {
+        ConfigureAuditable(e, "location_balances", tb =>
+            tb.HasCheckConstraint("CK_LocationBalances_Qty", "qty >= 0"));
+        e.Property(x => x.WarehouseId).HasColumnName("warehouse_id");
+        e.Property(x => x.LocationId).HasColumnName("location_id");
+        e.Property(x => x.SkuId).HasColumnName("sku_id");
+        e.Property(x => x.Qty).HasColumnName("qty").HasColumnType("numeric(18,4)");
+        e.HasIndex(x => new { x.TenantId, x.WarehouseId, x.LocationId, x.SkuId }).IsUnique();
+    }
+    private void ConfigureShortPickException(EntityTypeBuilder<ShortPickException> e)
+    {
+        ConfigureAuditable(e, "short_pick_exceptions", tb =>
+            tb.HasCheckConstraint("CK_ShortPickExceptions_Status", "status IN ('OPEN', 'RESOLVED')"));
+        e.Property(x => x.PickId).HasColumnName("pick_id");
+        e.Property(x => x.SkuId).HasColumnName("sku_id");
+        e.Property(x => x.LocationId).HasColumnName("location_id");
+        e.Property(x => x.QtyOrdered).HasColumnName("qty_ordered").HasColumnType("numeric(18,4)");
+        e.Property(x => x.QtyPicked).HasColumnName("qty_picked").HasColumnType("numeric(18,4)");
+        e.Ignore(x => x.ShortQty);
+        e.Property(x => x.Status).HasColumnName("status");
+        e.Property(x => x.Resolution).HasColumnName("resolution");
+        e.HasIndex(x => new { x.TenantId, x.Status });
+    }
     private void ConfigureOutbox(EntityTypeBuilder<OutboxEvent> e)
     {
         e.ToTable("outbox_events", "warehouse", tb => tb.HasCheckConstraint("CK_OutboxEvents_Status", "status IN ('PENDING', 'PUBLISHED', 'FAILED')"));

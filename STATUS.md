@@ -254,3 +254,21 @@ harness-executed 18/18, frontend tsc/vitest 162/162/lint/build green.
 Live proof (Postgres, RabbitMQ, gateway, enrolled handheld, camera/
 wedge/printer hardware) still owed on Babi's machine. Next: Slice 8
 inventory depth on scan truth.
+
+## Slice 8 — inventory depth (built 2026-12-20, not checked in)
+
+Slice 7 checked in as `ea70cc38`. Slice 8 built in template + frontend,
+nothing pushed: allocation dispatch → in-transit → receipt confirmation
+(no teleport, variance cased), batch balances + FEFO + recall quarantine
++ trace, replenishment parameters + signal engine → pending suggestion
+with linkage (human approval), cycle-count recount/SoD, adjustment
+SoD/high-tier, reservation partial release + TTL + expiry worker,
+location balances + short-pick exceptions + work generation drafts,
+allocation policy scarce split, WAC valuation + COGS snapshots (GRN unit
+cost on event), `/app/stock/depth` screen. Permissions 63 → 66
+(re-seed + re-login); Slice 8 SQL blocks in 06/07/14, both copies
+diff-identical, run once on existing DBs. Partials stated in
+BUILD_NOTES Slice 8. Verification: Anaya.sln Release 0/0, harness
+15/15 new facts, regression 450 pass / 10 pre-existing stale fails,
+frontend tsc/vitest 163/163/lint/next build green. Live proof owed on
+Babi's machine. Next: Slice 9 billing + delivery + POD + settlement.

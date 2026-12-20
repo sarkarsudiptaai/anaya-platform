@@ -1,4 +1,5 @@
 using Anaya.Planning.Application;
+using Anaya.Planning.Application.Commands.Replenishment;
 using Anaya.Planning.Application.Commands.ReplenishmentSuggestions;
 using Anaya.Planning.Application.Queries.ReplenishmentSuggestions;
 using Anaya.Shared.Kernel;
@@ -83,11 +84,33 @@ public sealed class ReplenishmentSuggestionsController : ApiControllerBase
 
     [HttpPost("{id:guid}/mark-ordered")]
     [RequirePermission("planning.write")]
-    public async Task<ActionResult<ReplenishmentSuggestionResponse>> MarkOrdered(Guid id, CancellationToken ct)
+    public async Task<ActionResult<ReplenishmentSuggestionResponse>> MarkOrdered(Guid id,
+        [FromBody] MarkOrderedRequest? request, CancellationToken ct)
     {
-        var result = await _sender.Send(new MarkOrderedReplenishmentSuggestionCommand(id), ct);
+        var result = await _sender.Send(
+            new MarkOrderedReplenishmentSuggestionCommand(id, request?.LinkedDocumentId), ct);
         return ToActionResult(result);
     }
+
+    /// <summary>S-E8.4 parameters config.</summary>
+    [HttpGet("parameters")]
+    [RequirePermission("planning.read")]
+    public async Task<ActionResult<IReadOnlyList<ReplenishmentParameterResponse>>> Parameters(
+        [FromQuery] Guid? storeId = null, CancellationToken ct = default)
+        => ToActionResult(await _sender.Send(new ListReplenishmentParametersQuery(storeId), ct));
+
+    [HttpPost("parameters")]
+    [RequirePermission("planning.write")]
+    public async Task<ActionResult<ReplenishmentParameterResponse>> UpsertParameter(
+        [FromBody] UpsertReplenishmentParameterRequest request, CancellationToken ct)
+        => ToActionResult(await _sender.Send(new UpsertReplenishmentParameterCommand(request), ct));
+
+    /// <summary>S-E8.5 signal evaluation from ATP/in-transit snapshot.</summary>
+    [HttpPost("evaluate-signal")]
+    [RequirePermission("planning.write")]
+    public async Task<ActionResult<EvaluateReplenishmentSignalResponse>> EvaluateSignal(
+        [FromBody] EvaluateReplenishmentSignalRequest request, CancellationToken ct)
+        => ToActionResult(await _sender.Send(new EvaluateReplenishmentSignalCommand(request), ct));
 
     [HttpDelete("{id:guid}")]
     [RequirePermission("planning.write")]

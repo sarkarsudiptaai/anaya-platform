@@ -11,7 +11,7 @@ namespace Anaya.Inventory.Application.Commands.Adjustments;
 /// is a person — the Api passes the authenticated user's id from the JWT;
 /// handlers never know the current user.
 /// </summary>
-public sealed record ApproveAdjustmentCommand(Guid AdjustmentId, Guid ApprovedBy)
+public sealed record ApproveAdjustmentCommand(Guid AdjustmentId, Guid ApprovedBy, bool HasHighTierApproval = false)
     : ICommand<StockAdjustmentResponse>;
 
 public sealed class ApproveAdjustmentCommandValidator : AbstractValidator<ApproveAdjustmentCommand>
@@ -42,7 +42,7 @@ public sealed class ApproveAdjustmentCommandHandler : IRequestHandler<ApproveAdj
             return Result<StockAdjustmentResponse>.Failure(Errors.NotFound("StockAdjustment"));
         }
 
-        var approved = adjustment.Approve(cmd.ApprovedBy);
+        var approved = adjustment.Approve(cmd.ApprovedBy, cmd.HasHighTierApproval);
         if (approved.IsFailure)
         {
             return Result<StockAdjustmentResponse>.Failure(approved.Error!);

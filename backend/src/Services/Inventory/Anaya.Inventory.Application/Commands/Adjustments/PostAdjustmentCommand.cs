@@ -58,7 +58,7 @@ public sealed class PostAdjustmentCommandHandler : IRequestHandler<PostAdjustmen
         }
 
         var row = await _posting.PostAdjustmentAsync(adjustment.SkuId, adjustment.StoreId,
-            "ADJUSTMENT", adjustment.Id, null, adjustment.QtyDelta, null, null, null, ct);
+            "ADJUSTMENT", adjustment.Id, null, adjustment.QtyDelta, null, adjustment.BatchId, null, ct);
         if (row.IsFailure)
         {
             return Result<StockAdjustmentResponse>.Failure(row.Error!);

@@ -1,5 +1,6 @@
 using Anaya.Inventory.Application;
 using Anaya.Inventory.Application.Commands.CycleCounts;
+using Anaya.Inventory.Application.Commands.Depth;
 using Anaya.Inventory.Application.Commands.Handheld;
 using Anaya.Inventory.Application.Queries.CycleCounts;
 using Anaya.Shared.Kernel;
@@ -99,9 +100,18 @@ public sealed class CycleCountsController : ApiControllerBase
     [RequirePermission("inventory.write")]
     public async Task<ActionResult<CycleCountResponse>> Post(Guid id, CancellationToken ct)
     {
-        var result = await _sender.Send(new PostCycleCountCommand(id), ct);
+        var poster = CurrentUserId();
+        var result = await _sender.Send(
+            new PostCycleCountCommand(id, poster.IsSuccess ? poster.Value : null), ct);
         return ToActionResult(result);
     }
+
+    [HttpPost("{id:guid}/lines/{lineId:guid}/recount")]
+    [RequirePermission("inventory.write")]
+    public async Task<ActionResult<CycleCountLineResponse>> Recount(Guid id, Guid lineId,
+        [FromBody] RecountCycleCountLineRequest request, CancellationToken ct)
+        => ToActionResult(await _sender.Send(
+            new RecountCycleCountLineCommand(id, lineId, request.CountedQty), ct));
 
     /// <summary>Recount queue (S-E6.4): variance beyond tolerance.</summary>
     [HttpGet("{id:guid}/recount-queue")]

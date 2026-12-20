@@ -124,7 +124,8 @@ public sealed class PostGoodsReceiptCommandHandler : IRequestHandler<PostGoodsRe
 
         var acceptedLines = lines.Items
             .Where(l => l.QtyAccepted > 0)
-            .Select(l => new ProcurementGoodsReceivedLineItem(l.SkuId, l.PoLineId, l.QtyAccepted, l.BatchId))
+            .Select(l => new ProcurementGoodsReceivedLineItem(l.SkuId, l.PoLineId, l.QtyAccepted, l.BatchId,
+                poLineById.TryGetValue(l.PoLineId, out var pol) ? pol.UnitCost : null))
             .ToList();
         await _outbox.AddAsync("GoodsReceipt", receipt.Id, nameof(ProcurementGoodsReceived),
             new ProcurementGoodsReceived(_tenant.TenantId, receipt.Id, receipt.GrnNumber,

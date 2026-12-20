@@ -84,7 +84,7 @@ public sealed record ProcurementPurchaseOrderApproved(Guid TenantId, Guid Purcha
     string PoNumber, Guid ApprovedBy, DateTimeOffset OccurredAt);
 
 public sealed record ProcurementGoodsReceivedLineItem(Guid SkuId, Guid PurchaseOrderLineId,
-    decimal QtyAccepted, Guid? BatchId);
+    decimal QtyAccepted, Guid? BatchId, decimal? UnitCost = null); // Slice 8: PO unit cost feeds WAC valuation
 
 public sealed record ProcurementGoodsReceived(Guid TenantId, Guid GoodsReceiptId, string GrnNumber,
     Guid PurchaseOrderId, Guid StoreId, IReadOnlyList<ProcurementGoodsReceivedLineItem> Lines,

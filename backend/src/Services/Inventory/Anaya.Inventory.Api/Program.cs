@@ -112,6 +112,7 @@ builder.Services.AddScoped<WarehouseStockTransferReceivedHandler>();
 // Slice 7 handheld downstream consumer (offline documents).
 builder.Services.AddScoped<PosOfflineDocumentIngestedHandler>();
 builder.Services.AddHostedService<OutboxRelayWorker>();
+builder.Services.AddHostedService<ReservationExpiryWorker>();
 builder.Services.AddHostedService<PosOfflineDocumentIngestedConsumerWorker>();
 builder.Services.AddHostedService<ProcurementGoodsReceivedConsumerWorker>();
 builder.Services.AddHostedService<ProductionReceiptPostedConsumerWorker>();

@@ -21,11 +21,11 @@ public sealed record DisposeQuarantinedStockRequest(Guid SkuId, Guid StoreId, de
 
 public sealed record StockBalanceResponse(Guid Id, Guid SkuId, Guid StoreId,
     decimal PhysicalQty, decimal ReservedQty, decimal AllocatedQty, decimal QuarantinedQty,
-    decimal AvailableQty, DateTimeOffset UpdatedAt)
+    decimal AvailableQty, DateTimeOffset UpdatedAt, decimal InTransitQty = 0)
 {
     public static StockBalanceResponse From(StockBalance e) => new(e.Id, e.SkuId, e.StoreId,
         e.PhysicalQty, e.ReservedQty, e.AllocatedQty, e.QuarantinedQty, e.AvailableQty,
-        e.UpdatedAt);
+        e.UpdatedAt, e.InTransitQty);
 }
 
 /// <summary>
@@ -35,10 +35,10 @@ public sealed record StockBalanceResponse(Guid Id, Guid SkuId, Guid StoreId,
 /// </summary>
 public sealed record AvailableToPromiseResponse(Guid SkuId, Guid StoreId,
     decimal PhysicalQty, decimal ReservedQty, decimal AllocatedQty, decimal QuarantinedQty,
-    decimal AvailableQty)
+    decimal AvailableQty, decimal InTransitQty = 0)
 {
     public static AvailableToPromiseResponse From(StockBalance e) => new(e.SkuId, e.StoreId,
-        e.PhysicalQty, e.ReservedQty, e.AllocatedQty, e.QuarantinedQty, e.Available());
+        e.PhysicalQty, e.ReservedQty, e.AllocatedQty, e.QuarantinedQty, e.Available(), e.InTransitQty);
 }
 
 public sealed record TransferStockResponse(Guid OutLedgerId, Guid InLedgerId, Guid SkuId,

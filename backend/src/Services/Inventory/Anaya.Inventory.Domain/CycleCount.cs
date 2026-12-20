@@ -24,6 +24,7 @@ public sealed class CycleCount : IAuditable
     public DateOnly CountDate { get; private set; }
     public string Status { get; private set; } = Draft;
     public Guid? CountedBy { get; private set; }
+    public Guid? PostedBy { get; private set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }
@@ -77,8 +78,9 @@ public sealed class CycleCount : IAuditable
         return Result.Success();
     }
 
-    public Result Post()
+    public Result Post(Guid? postedBy = null)
     {
+        PostedBy = postedBy;
         if (Status != Completed)
         {
             return Result.Failure(Errors.Validation(

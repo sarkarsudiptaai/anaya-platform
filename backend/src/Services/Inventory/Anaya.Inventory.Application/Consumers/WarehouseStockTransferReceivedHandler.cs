@@ -15,8 +15,8 @@ namespace Anaya.Inventory.Application.Consumers;
 /// duplicate SKUs aggregated into one row per SKU). Only QtyReceived is
 /// posted: on a short receipt (sent 10, received 8) the missing 2 stay in
 /// neither store — L12 already took all 10 out of the source — until
-/// Exceptions resolves the shortfall; Inventory deliberately holds no
-/// in-transit balance to park them in (a later story). A line received as
+/// Exceptions resolves the shortfall; since Slice 8 the missing quantity
+/// stays visible in the destination in-transit bucket (S-E8.2). A line received as
 /// zero posts nothing for that SKU; an all-zero receipt is a successful
 /// no-movement, still inbox-recorded.
 ///
@@ -88,6 +88,9 @@ public sealed class WarehouseStockTransferReceivedHandler
 
         foreach (var line in lines.Where(l => l.QtyReceived > 0))
         {
+            var reduced = await _posting.ReduceInTransitAsync(line.SkuId, evt.ToStoreId,
+                line.QtyReceived, ct, evt.TenantId);
+            if (reduced.IsFailure) return Result.Failure(reduced.Error!);
             var row = await _posting.PostInAsync(line.SkuId, evt.ToStoreId, "TRANSFER",
                 evt.TransferId, evt.TransferNumber, line.QtyReceived, null, null, null, ct,
                 evt.TenantId, InventoryLedger.TransferIn);

@@ -450,8 +450,10 @@ public sealed class HandlerTests
     }
 
     [Fact]
-    public async Task CompleteAllocation_MovesStock_EmitsTransferCompleted()
+    public async Task CompleteAllocation_DispatchesIntoInTransit_NotSellableAtDestination()
     {
+        // Slice 8 (S-E8.1/S-E8.2): complete = dispatch. Destination physical
+        // and ATP stay 0; qty sits in in-transit until receipt confirmation.
         var world = new World();
         var (skuId, fromStore) = world.SeedStock(10m);
         var toStore = Guid.NewGuid();
@@ -460,22 +462,16 @@ public sealed class HandlerTests
         var result = await world.CompleteAllocationHandler().Handle(
             new CompleteAllocationCommand(allocation.Id), CancellationToken.None);
 
-        result.IsSuccess.Should().BeTrue();
-        result.Value!.Status.Should().Be(StockAllocation.Completed);
+        result.IsSuccess.Should().BeTrue(result.Error?.Message);
+        result.Value!.Status.Should().Be(StockAllocation.Dispatched);
         world.Balance(skuId, fromStore).AllocatedQty.Should().Be(0m);
         world.Balance(skuId, fromStore).PhysicalQty.Should().Be(6m);
-        world.Balance(skuId, toStore).PhysicalQty.Should().Be(4m);
-
+        world.Balance(skuId, toStore).PhysicalQty.Should().Be(0m);
+        world.Balance(skuId, toStore).InTransitQty.Should().Be(4m);
+        world.Balance(skuId, toStore).Available().Should().Be(0m);
         world.Db.Ledger.Should().ContainSingle(l => l.MovementType == InventoryLedger.TransferOut);
-        world.Db.Ledger.Should().ContainSingle(l => l.MovementType == InventoryLedger.TransferIn);
-
-        world.Outbox.Written.Should().ContainSingle();
-        var (aggregateType, aggregateId, eventType, payload) = world.Outbox.Written[0];
-        aggregateType.Should().Be("StockAllocation");
-        aggregateId.Should().Be(allocation.Id);
-        eventType.Should().Be(nameof(InventoryTransferCompleted));
-        ((InventoryTransferCompleted)payload).Qty.Should().Be(4m);
-        ((InventoryTransferCompleted)payload).ToStoreId.Should().Be(toStore);
+        world.Db.Ledger.Should().NotContain(l => l.MovementType == InventoryLedger.TransferIn);
+        world.Outbox.Written.Should().NotContain(w => w.EventType == nameof(InventoryTransferCompleted));
     }
 
     [Fact]
@@ -2902,9 +2898,33 @@ internal class InMemoryRepository<T> : IRepository<T> where T : class
 /// </summary>
 internal sealed class FakeBatchRepository : InMemoryRepository<Batch>, IBatchRepository
 {
-    public FakeBatchRepository(List<Batch> store) : base(store)
-    {
-    }
+    public FakeBatchRepository(List<Batch> store) : base(store) { }
+    public Task<Batch?> GetForTenantAsync(Guid tenantId, Guid batchId, CancellationToken ct = default)
+        => Task.FromResult(Items.FirstOrDefault(b => b.TenantId == tenantId && b.Id == batchId));
+}
+internal sealed class FakeBatchBalanceRepository : InMemoryRepository<BatchBalance>, IBatchBalanceRepository
+{
+    public FakeBatchBalanceRepository(List<BatchBalance> store) : base(store) { }
+    public Task<BatchBalance?> GetAsync(Guid skuId, Guid storeId, Guid batchId, CancellationToken ct = default)
+        => Task.FromResult(Items.FirstOrDefault(b => b.SkuId == skuId && b.StoreId == storeId && b.BatchId == batchId));
+    public Task<BatchBalance?> GetForTenantAsync(Guid tenantId, Guid skuId, Guid storeId, Guid batchId, CancellationToken ct = default)
+        => Task.FromResult(Items.FirstOrDefault(b => b.TenantId == tenantId && b.SkuId == skuId && b.StoreId == storeId && b.BatchId == batchId));
+}
+internal sealed class FakeStockValuationRepository : InMemoryRepository<StockValuation>, IStockValuationRepository
+{
+    public FakeStockValuationRepository(List<StockValuation> store) : base(store) { }
+    public Task<StockValuation?> GetAsync(Guid skuId, Guid storeId, CancellationToken ct = default)
+        => Task.FromResult(Items.FirstOrDefault(v => v.SkuId == skuId && v.StoreId == storeId));
+    public Task<StockValuation?> GetForTenantAsync(Guid tenantId, Guid skuId, Guid storeId, CancellationToken ct = default)
+        => Task.FromResult(Items.FirstOrDefault(v => v.TenantId == tenantId && v.SkuId == skuId && v.StoreId == storeId));
+}
+internal sealed class FakeCogsSnapshotRepository : InMemoryRepository<CogsSnapshot>, ICogsSnapshotRepository
+{
+    public FakeCogsSnapshotRepository(List<CogsSnapshot> store) : base(store) { }
+}
+internal sealed class FakeAllocationPolicyRepository : InMemoryRepository<AllocationPolicy>, IAllocationPolicyRepository
+{
+    public FakeAllocationPolicyRepository(List<AllocationPolicy> store) : base(store) { }
 }
 
 internal sealed class FakeInventoryLedgerRepository : InMemoryRepository<InventoryLedger>, IInventoryLedgerRepository

@@ -9,11 +9,10 @@ using MediatR;
 namespace Anaya.Inventory.Application.Commands.Allocations;
 
 /// <summary>
-/// Completes an APPROVED allocation: the allocated hold lifts, the stock moves
-/// physically (TRANSFER_OUT at the source, TRANSFER_IN at the destination, one
-/// transaction), and <c>InventoryTransferCompleted</c> is emitted. An
-/// allocation with no destination store cannot complete — it is a channel
-/// earmark.
+/// Slice 8 (S-E8.1/S-E8.2): dispatches an APPROVED allocation — hold lifts,
+/// TRANSFER_OUT at source, quantity enters destination IN-TRANSIT (not ATP,
+/// not sellable) until ConfirmAllocationReceipt. InventoryTransferCompleted
+/// fires only on full receipt. Legacy route name /complete retained.
 /// </summary>
 public sealed record CompleteAllocationCommand(Guid AllocationId) : ICommand<StockAllocationResponse>;
 
@@ -81,17 +80,12 @@ public sealed class CompleteAllocationCommandHandler : IRequestHandler<CompleteA
             return Result<StockAllocationResponse>.Failure(outRow.Error!);
         }
 
-        var inRow = await _posting.PostInAsync(allocation.SkuId, allocation.ToStoreId!.Value,
-            "ALLOCATION", allocation.Id, null, allocation.Qty, null, null, null, ct);
-        if (inRow.IsFailure)
+        var transit = await _posting.AddInTransitAsync(allocation.SkuId,
+            allocation.ToStoreId!.Value, allocation.Qty, ct);
+        if (transit.IsFailure)
         {
-            return Result<StockAllocationResponse>.Failure(inRow.Error!);
+            return Result<StockAllocationResponse>.Failure(transit.Error!);
         }
-
-        await _outbox.AddAsync("StockAllocation", allocation.Id, nameof(InventoryTransferCompleted),
-            new InventoryTransferCompleted(_tenant.TenantId, allocation.SkuId,
-                allocation.FromStoreId, allocation.ToStoreId!.Value, allocation.Qty,
-                DateTimeOffset.UtcNow), ct);
 
         await _uow.SaveChangesAsync(ct);
         return Result<StockAllocationResponse>.Success(StockAllocationResponse.From(allocation));

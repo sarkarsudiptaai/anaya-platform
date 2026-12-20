@@ -67,6 +67,13 @@ public sealed class BatchesController : ApiControllerBase
         return ToActionResult(result);
     }
 
+    /// <summary>S-E8.3 recall: marks RECALLED and quarantines batch stock everywhere.</summary>
+    [HttpPost("{id:guid}/recall")]
+    [RequirePermission("inventory.recall.manage")]
+    public async Task<ActionResult<BatchResponse>> Recall(Guid id, CancellationToken ct)
+        => ToActionResult(await _sender.Send(
+            new UpdateBatchStatusCommand(id, new UpdateBatchStatusRequest("RECALLED")), ct));
+
     [HttpDelete("{id:guid}")]
     [RequirePermission("inventory.write")]
     public async Task<ActionResult> Delete(Guid id, CancellationToken ct)

@@ -25,3 +25,5 @@ public interface IOtbBudgetRepository : IRepository<OtbBudget>
 public interface IAssortmentRepository : IRepository<Assortment>
 {
 }
+
+public interface IReplenishmentParameterRepository : IRepository<ReplenishmentParameter> { }

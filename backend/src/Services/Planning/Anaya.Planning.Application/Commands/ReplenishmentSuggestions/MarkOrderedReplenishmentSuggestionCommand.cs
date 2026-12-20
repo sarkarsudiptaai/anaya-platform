@@ -13,7 +13,7 @@ namespace Anaya.Planning.Application.Commands.ReplenishmentSuggestions;
 /// stock — this only records that ordering happened elsewhere. Emits
 /// <c>ReplenishmentOrdered</c>.
 /// </summary>
-public sealed record MarkOrderedReplenishmentSuggestionCommand(Guid ReplenishmentSuggestionId)
+public sealed record MarkOrderedReplenishmentSuggestionCommand(Guid ReplenishmentSuggestionId, Guid? LinkedDocumentId = null)
     : ICommand<ReplenishmentSuggestionResponse>;
 
 public sealed class MarkOrderedReplenishmentSuggestionCommandValidator
@@ -55,7 +55,7 @@ public sealed class MarkOrderedReplenishmentSuggestionCommandHandler
                 Errors.NotFound("ReplenishmentSuggestion"));
         }
 
-        var ordered = suggestion.MarkOrdered();
+        var ordered = suggestion.MarkOrdered(cmd.LinkedDocumentId);
         if (ordered.IsFailure)
         {
             return Result<ReplenishmentSuggestionResponse>.Failure(ordered.Error!);

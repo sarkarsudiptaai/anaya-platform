@@ -41,6 +41,10 @@ public sealed class InventoryDbContext : DbContext, IInventoryDbContext, IUnitOf
     public DbSet<CycleCount> CycleCounts => Set<CycleCount>();
     public DbSet<CycleCountLine> CycleCountLines => Set<CycleCountLine>();
     public DbSet<ReasonCode> ReasonCodes => Set<ReasonCode>();
+    public DbSet<BatchBalance> BatchBalances => Set<BatchBalance>();
+    public DbSet<StockValuation> StockValuations => Set<StockValuation>();
+    public DbSet<CogsSnapshot> CogsSnapshots => Set<CogsSnapshot>();
+    public DbSet<AllocationPolicy> AllocationPolicies => Set<AllocationPolicy>();
     public DbSet<OutboxEvent> OutboxEvents => Set<OutboxEvent>();
     public DbSet<InboxEvent> InboxEvents => Set<InboxEvent>();
 
@@ -55,6 +59,10 @@ public sealed class InventoryDbContext : DbContext, IInventoryDbContext, IUnitOf
         ConfigureCycleCount(modelBuilder.Entity<CycleCount>());
         ConfigureCycleCountLine(modelBuilder.Entity<CycleCountLine>());
         ConfigureReasonCode(modelBuilder.Entity<ReasonCode>());
+        ConfigureBatchBalance(modelBuilder.Entity<BatchBalance>());
+        ConfigureStockValuation(modelBuilder.Entity<StockValuation>());
+        ConfigureCogsSnapshot(modelBuilder.Entity<CogsSnapshot>());
+        ConfigureAllocationPolicy(modelBuilder.Entity<AllocationPolicy>());
         ConfigureOutbox(modelBuilder.Entity<OutboxEvent>());
         ConfigureInbox(modelBuilder.Entity<InboxEvent>());
     }
@@ -169,6 +177,7 @@ public sealed class InventoryDbContext : DbContext, IInventoryDbContext, IUnitOf
         e.Property(x => x.ReservedQty).HasColumnName("reserved_qty").HasColumnType("numeric(18,4)");
         e.Property(x => x.AllocatedQty).HasColumnName("allocated_qty").HasColumnType("numeric(18,4)");
         e.Property(x => x.QuarantinedQty).HasColumnName("quarantined_qty").HasColumnType("numeric(18,4)");
+        e.Property(x => x.InTransitQty).HasColumnName("in_transit_qty").HasColumnType("numeric(18,4)");
         // Database-generated: physical − reserved − allocated − quarantined.
         // Mapped as computed (stored) — EF never sends it on INSERT/UPDATE
         // and no code ever assigns it.
@@ -193,6 +202,7 @@ public sealed class InventoryDbContext : DbContext, IInventoryDbContext, IUnitOf
         e.Property(x => x.SourceId).HasColumnName("source_id");
         e.Property(x => x.Qty).HasColumnName("qty").HasColumnType("numeric(18,4)");
         e.Property(x => x.QtyConsumed).HasColumnName("qty_consumed").HasColumnType("numeric(18,4)");
+        e.Property(x => x.QtyReleased).HasColumnName("qty_released").HasColumnType("numeric(18,4)");
         e.Ignore(x => x.RemainingQty); // computed in the domain: qty - qty_consumed
         e.Property(x => x.Status).HasColumnName("status");
         e.Property(x => x.ExpiresAt).HasColumnName("expires_at");
@@ -203,7 +213,7 @@ public sealed class InventoryDbContext : DbContext, IInventoryDbContext, IUnitOf
 
     private void ConfigureStockAllocation(EntityTypeBuilder<StockAllocation> e)
     {
-        ConfigureAuditable(e, "stock_allocations", tb => tb.HasCheckConstraint("CK_StockAllocations_Status", "status IN ('DRAFT', 'APPROVED', 'COMPLETED', 'CANCELLED')"));
+        ConfigureAuditable(e, "stock_allocations", tb => tb.HasCheckConstraint("CK_StockAllocations_Status", "status IN ('DRAFT', 'APPROVED', 'COMPLETED', 'CANCELLED', 'DISPATCHED', 'PARTIALLY_RECEIVED', 'RECEIVED')"));
         e.Property(x => x.SkuId).HasColumnName("sku_id");
         e.Property(x => x.FromStoreId).HasColumnName("from_store_id");
         e.Property(x => x.ToStoreId).HasColumnName("to_store_id");
@@ -211,6 +221,11 @@ public sealed class InventoryDbContext : DbContext, IInventoryDbContext, IUnitOf
         e.Property(x => x.Qty).HasColumnName("qty").HasColumnType("numeric(18,4)");
         e.Property(x => x.Status).HasColumnName("status");
         e.Property(x => x.AtpRuleRef).HasColumnName("atp_rule_ref");
+        e.Property(x => x.QtyDispatched).HasColumnName("qty_dispatched").HasColumnType("numeric(18,4)");
+        e.Property(x => x.QtyReceived).HasColumnName("qty_received").HasColumnType("numeric(18,4)");
+        e.Property(x => x.VarianceQty).HasColumnName("variance_qty").HasColumnType("numeric(18,4)");
+        e.Property(x => x.DispatchedAt).HasColumnName("dispatched_at");
+        e.Property(x => x.ReceivedAt).HasColumnName("received_at");
         e.HasIndex(x => x.SkuId);
         e.HasIndex(x => new { x.TenantId, x.Status });
     }
@@ -224,6 +239,8 @@ public sealed class InventoryDbContext : DbContext, IInventoryDbContext, IUnitOf
         e.Property(x => x.ReasonCode).HasColumnName("reason_code");
         e.Property(x => x.Status).HasColumnName("status");
         e.Property(x => x.ApprovedBy).HasColumnName("approved_by");
+        e.Property(x => x.BatchId).HasColumnName("batch_id");
+        e.Ignore(x => x.RequiresHighTierApproval);
         e.HasIndex(x => new { x.SkuId, x.StoreId });
         e.HasIndex(x => new { x.TenantId, x.Status });
     }
@@ -235,6 +252,7 @@ public sealed class InventoryDbContext : DbContext, IInventoryDbContext, IUnitOf
         e.Property(x => x.CountDate).HasColumnName("count_date").HasColumnType("date");
         e.Property(x => x.Status).HasColumnName("status");
         e.Property(x => x.CountedBy).HasColumnName("counted_by");
+        e.Property(x => x.PostedBy).HasColumnName("posted_by");
         e.HasIndex(x => x.StoreId);
         e.HasIndex(x => new { x.TenantId, x.Status });
     }
@@ -246,6 +264,9 @@ public sealed class InventoryDbContext : DbContext, IInventoryDbContext, IUnitOf
         e.Property(x => x.SkuId).HasColumnName("sku_id");
         e.Property(x => x.SystemQty).HasColumnName("system_qty").HasColumnType("numeric(18,4)");
         e.Property(x => x.CountedQty).HasColumnName("counted_qty").HasColumnType("numeric(18,4)");
+        e.Property(x => x.BatchId).HasColumnName("batch_id");
+        e.Property(x => x.RecountCount).HasColumnName("recount_count");
+        e.Ignore(x => x.IsOutOfTolerance);
         // Database-generated: counted − system. Mapped as computed (stored).
         e.Property(x => x.VarianceQty).HasColumnName("variance_qty")
             .HasColumnType("numeric(18,4)")
@@ -268,6 +289,59 @@ public sealed class InventoryDbContext : DbContext, IInventoryDbContext, IUnitOf
         e.HasIndex(x => new { x.TenantId, x.Category });
     }
 
+    private void ConfigureBatchBalance(EntityTypeBuilder<BatchBalance> e)
+    {
+        ConfigureAuditable(e, "batch_balances", tb =>
+        {
+            tb.HasCheckConstraint("CK_BatchBalances_Qty", "qty >= 0 AND quarantined_qty >= 0 AND quarantined_qty <= qty");
+        });
+        e.Property(x => x.SkuId).HasColumnName("sku_id");
+        e.Property(x => x.StoreId).HasColumnName("store_id");
+        e.Property(x => x.BatchId).HasColumnName("batch_id");
+        e.Property(x => x.Qty).HasColumnName("qty").HasColumnType("numeric(18,4)");
+        e.Property(x => x.QuarantinedQty).HasColumnName("quarantined_qty").HasColumnType("numeric(18,4)");
+        e.Ignore(x => x.AvailableQty);
+        e.HasIndex(x => new { x.TenantId, x.SkuId, x.StoreId, x.BatchId }).IsUnique();
+        e.HasIndex(x => x.BatchId);
+    }
+    private void ConfigureStockValuation(EntityTypeBuilder<StockValuation> e)
+    {
+        ConfigureAuditable(e, "stock_valuations");
+        e.Property(x => x.SkuId).HasColumnName("sku_id");
+        e.Property(x => x.StoreId).HasColumnName("store_id");
+        e.Property(x => x.QtyOnHand).HasColumnName("qty_on_hand").HasColumnType("numeric(18,4)");
+        e.Property(x => x.WeightedAverageCost).HasColumnName("weighted_average_cost").HasColumnType("numeric(18,4)");
+        e.Ignore(x => x.TotalValue);
+        e.HasIndex(x => new { x.TenantId, x.SkuId, x.StoreId }).IsUnique();
+    }
+    private void ConfigureCogsSnapshot(EntityTypeBuilder<CogsSnapshot> e)
+    {
+        e.ToTable("cogs_snapshots", "inventory");
+        e.HasKey("Id");
+        e.Property<Guid>("Id").HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
+        e.Property(x => x.TenantId).HasColumnName("tenant_id");
+        e.Property(x => x.SkuId).HasColumnName("sku_id");
+        e.Property(x => x.StoreId).HasColumnName("store_id");
+        e.Property(x => x.DocumentType).HasColumnName("document_type");
+        e.Property(x => x.DocumentId).HasColumnName("document_id");
+        e.Property(x => x.Qty).HasColumnName("qty").HasColumnType("numeric(18,4)");
+        e.Property(x => x.UnitCost).HasColumnName("unit_cost").HasColumnType("numeric(18,4)");
+        e.Property(x => x.Amount).HasColumnName("amount").HasColumnType("numeric(18,4)");
+        e.Property(x => x.CostKnown).HasColumnName("cost_known");
+        e.Property(x => x.CreatedAt).HasColumnName("created_at");
+        e.HasQueryFilter(x => x.TenantId == _tenantProvider.TenantId);
+        e.HasIndex(x => new { x.SkuId, x.StoreId });
+    }
+    private void ConfigureAllocationPolicy(EntityTypeBuilder<AllocationPolicy> e)
+    {
+        ConfigureAuditable(e, "allocation_policies");
+        e.Property(x => x.Channel).HasColumnName("channel");
+        e.Property(x => x.StoreId).HasColumnName("store_id");
+        e.Property(x => x.ChannelPriority).HasColumnName("channel_priority");
+        e.Property(x => x.SafetyStockQty).HasColumnName("safety_stock_qty").HasColumnType("numeric(18,4)");
+        e.Property(x => x.AllowOverAllocation).HasColumnName("allow_over_allocation");
+        e.HasIndex(x => new { x.TenantId, x.Channel, x.StoreId });
+    }
     private void ConfigureOutbox(EntityTypeBuilder<OutboxEvent> e)
     {
         e.ToTable("outbox_events", "inventory", tb => tb.HasCheckConstraint("CK_OutboxEvents_Status", "status IN ('PENDING', 'PUBLISHED', 'FAILED')"));

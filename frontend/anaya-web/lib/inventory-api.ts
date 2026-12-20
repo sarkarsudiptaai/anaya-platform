@@ -121,3 +121,31 @@ export async function getBatches(skuId: string): Promise<ApiResult<Batch[]>> {
   if (!result.live || result.data === null) return { live: false, status: result.status, kind: result.kind, data: null };
   return { live: true, status: result.status, kind: 'live', data: result.data.items };
 }
+
+// ---- Slice 8 inventory depth (S-E8.2/S-E8.3/S-E8.13) ----
+export type BatchBalance = {
+  id: string; skuId: string; storeId: string; batchId: string;
+  batchCode: string | null; expiryDate: string | null; batchStatus: string | null;
+  qty: number; quarantinedQty: number; availableQty: number;
+};
+export type InTransit = {
+  skuId: string; storeId: string; inTransitQty: number;
+  physicalQty: number; availableQty: number;
+};
+export type ValuationSnapshot = {
+  asOf: string; skuStoreCount: number; totalQty: number; totalValue: number;
+  lines: Array<{ id: string; skuId: string; storeId: string; qtyOnHand: number;
+    weightedAverageCost: number; totalValue: number; updatedAt: string }>;
+};
+export function getBatchBalances(storeId?: string): Promise<ApiResult<BatchBalance[]>> {
+  const q = storeId ? `?storeId=${encodeURIComponent(storeId)}` : '';
+  return get<BatchBalance[]>(`/inventory/api/stock-depth/batch-balances${q}`);
+}
+export function getInTransit(storeId?: string): Promise<ApiResult<InTransit[]>> {
+  const q = storeId ? `?storeId=${encodeURIComponent(storeId)}` : '';
+  return get<InTransit[]>(`/inventory/api/stock-depth/in-transit${q}`);
+}
+export function getValuation(storeId?: string): Promise<ApiResult<ValuationSnapshot>> {
+  const q = storeId ? `?storeId=${encodeURIComponent(storeId)}` : '';
+  return get<ValuationSnapshot>(`/inventory/api/stock-depth/valuation${q}`);
+}

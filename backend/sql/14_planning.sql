@@ -204,3 +204,28 @@ COMMENT ON TABLE inbox_events IS 'Events received from other services, processed
 
 CREATE INDEX idx_inbox_events_tenant_id ON inbox_events (tenant_id);
 CREATE INDEX idx_inbox_events_status ON inbox_events (status);
+
+-- Slice 8 (2026-12-20): replenishment parameters + suggestion linkage. Run once on existing DBs.
+CREATE TABLE IF NOT EXISTS replenishment_parameters (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, sku_id uuid NOT NULL, store_id uuid NOT NULL,
+    reorder_point_qty numeric(18,4) NOT NULL DEFAULT 0,
+    min_qty numeric(18,4) NOT NULL DEFAULT 0,
+    max_qty numeric(18,4) NOT NULL,
+    safety_stock_qty numeric(18,4) NOT NULL DEFAULT 0,
+    lead_time_days integer NOT NULL DEFAULT 0,
+    presentation_qty numeric(18,4) NOT NULL DEFAULT 0,
+    source_kind text NOT NULL DEFAULT 'PO' CHECK (source_kind IN ('PO','TRANSFER')),
+    supplier_id uuid, from_store_id uuid,
+    is_active boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, sku_id, store_id)
+);
+ALTER TABLE replenishment_suggestions ADD COLUMN IF NOT EXISTS source_kind text NOT NULL DEFAULT 'PO';
+ALTER TABLE replenishment_suggestions ADD COLUMN IF NOT EXISTS supplier_id uuid;
+ALTER TABLE replenishment_suggestions ADD COLUMN IF NOT EXISTS from_store_id uuid;
+ALTER TABLE replenishment_suggestions ADD COLUMN IF NOT EXISTS parameter_id uuid;
+ALTER TABLE replenishment_suggestions ADD COLUMN IF NOT EXISTS linked_document_id uuid;
+ALTER TABLE replenishment_suggestions ADD COLUMN IF NOT EXISTS atp_at_signal numeric(18,4);
+ALTER TABLE replenishment_suggestions ADD COLUMN IF NOT EXISTS in_transit_at_signal numeric(18,4);

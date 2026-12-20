@@ -1475,3 +1475,79 @@ DDL/EF translation, RabbitMQ consumers, gateway routing, enrolled
 HANDHELD against the running stack, camera/torch, wedge/Bluetooth
 hardware, label printer hardware, PWA offline cold start on a real
 device, multi-till last-unit race against a live DB.
+
+## Slice 8 — inventory depth (built 2026-12-20, not checked in)
+
+Stories S-E8.1–S-E8.13, core built, partials exact below.
+- **Allocation/in-transit (S-E8.1/S-E8.2):** allocation lifecycle
+  DRAFT→APPROVED→DISPATCHED→PARTIALLY_RECEIVED→RECEIVED (+CANCELLED);
+  `/complete` legacy route now dispatches (no teleport): source
+  TRANSFER_OUT, destination `in_transit_qty` (never ATP), receipt
+  confirmation converts to physical, short variance recorded, over-receipt
+  rejected, InventoryTransferCompleted only on full receipt. Warehouse
+  transfer L12/L13 consumers drive the same in-transit bucket.
+  Partial: single-SKU allocation document (no multi-line distribution
+  order/ASN document), ageing alarm not built.
+- **Batch/FEFO/recall (S-E8.3):** `batch_balances` per SKU/store/batch
+  maintained in StockPostingService (in/out/adjustment), negative batch
+  stock disallowed, expired/recalled batch issue blocked, FEFO pick query,
+  near-expiry filter, recall/expiry quarantines batch qty at every store,
+  recall trace from ledger. DDL backfills from batch-tagged ledger
+  (adjustments excluded, verify). Partial: serial tracking, POS FEFO
+  auto-pick at till (S-E2.14 remainder).
+- **Replenishment (S-E8.4/S-E8.5):** Planning `replenishment_parameters`
+  (ROP/min/max/safety/lead/presentation, PO/TRANSFER source), deterministic
+  signal engine (ATP+in-transit−lead demand vs max(ROP,safety), order-up-to
+  max rounded to presentation), PENDING suggestion with linkage + dedupe,
+  human approval retained, mark-ordered linkedDocumentId. Snapshot is
+  caller-supplied (Planning never reads Inventory DB). Partial: automatic
+  draft PO/transfer creation on approval (event+linkage ready), supplier
+  lead-time feed (S-E10.14), parameter import UI.
+- **Cycle count (S-E8.6):** server snapshot + blind + full-line posting
+  (Slice 7) plus recount endpoint, batch dimension on lines, poster≠counter
+  SoD for out-of-tolerance variance. Partial: freeze/partial-count modes,
+  location-level count.
+- **Adjustment control (S-E8.7):** creator≠approver SoD (creator from JWT),
+  high-tier threshold |qty|≥100 needs `inventory.adjust.approve.high`,
+  batch dimension. Approval-chain engine remains S-E9.5.
+- **Reservation expiry (S-E8.8):** partial release, per-channel TTL
+  defaults (POS 30m/OMS 24h/B2B 72h, adopted reversible), cross-tenant
+  expiry worker every 15 min, sweep pages beyond 100.
+- **Server ATP (S-E8.9):** Inventory posting/scan-deduct/reservation/
+  allocation all enforce ATP server-side, negative stock disallowed,
+  offline oversell exceptions (Slice 5/7). Partial: synchronous POS→
+  Inventory pre-completion check (no service client seam; leg failure
+  surfaces via consumer nack/exception).
+- **Location balances/work (S-E8.10/S-E8.11):** Warehouse
+  `location_balances` (putaway +, pick −, never negative), reconciliation
+  query vs caller-supplied store physical, short-pick exceptions with
+  resolution, generate-putaway/pick work drafts with location suggestion
+  (same-SKU consolidation / free capacity / holder location). Partial:
+  GRN/order event consumers for work generation (store→warehouse mapping
+  not frozen), bin hierarchy/capacity enforcement, assortment-driven
+  distribution plan document.
+- **Allocation policy (S-E8.12):** `allocation_policies` per channel/store,
+  deterministic scarce split (priority, safety floor, over-allocation flag).
+- **Valuation (S-E8.13):** WAC per SKU/store (Gate G1, not FIFO) in
+  `stock_valuations`, GRN event now carries PO unit cost, COGS snapshots
+  append-only (`cogs_snapshots`, costKnown flag), valuation snapshot query
+  for Reporting K12/K52. Ledger stays quantities-only. Partial: Finance
+  posting consumer (Slice 12), returns/adjustment cost sourcing beyond
+  current WAC.
+- **Permissions:** catalog 63 → 66 (`inventory.adjust.approve.high`,
+  `inventory.recall.manage`, `inventory.valuation.read`; stock keeper gets
+  valuation.read only). Re-seed + re-login.
+- **DDL:** Slice 8 blocks appended to `sql/06_inventory.sql`,
+  `07_warehouse.sql`, `14_planning.sql`, both copies diff-identical;
+  run once on existing DBs (ALTER notes in-file).
+- **Frontend:** `/app/stock/depth` (batch balances FEFO order, in-transit,
+  valuation; honest unreachable state, no demo figures) + nav entry.
+- **Verification:** full Anaya.sln Release 0 warnings/0 errors (real path);
+  reflection harness 15/15 new Slice 8 facts; regression harness
+  Inventory/Planning/Warehouse/Identity domain+handler 450 pass / 10 fail =
+  pre-existing stale assertions (7 Inventory seed-ledger/outbox counts,
+  3 Identity role-count expectations stale since Slices 3/7); frontend
+  tsc clean, vitest 163/163, eslint clean on touched files, next build
+  green with /app/stock/depth. `dotnet test` cannot run in this VM.
+  Not verified live: Postgres DDL/EF translation, RabbitMQ consumers,
+  gateway routing, expiry worker against live DB, recall propagation live.

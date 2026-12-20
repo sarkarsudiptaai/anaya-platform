@@ -44,6 +44,7 @@ public static class DependencyInjection
         services.AddScoped<IForecastRepository, ForecastRepository>();
         services.AddScoped<IForecastEvaluationRepository, ForecastEvaluationRepository>();
         services.AddScoped<IReplenishmentSuggestionRepository, ReplenishmentSuggestionRepository>();
+        services.AddScoped<IReplenishmentParameterRepository, ReplenishmentParameterRepository>();
         services.AddScoped<IOtbBudgetRepository, OtbBudgetRepository>();
         services.AddScoped<IAssortmentRepository, AssortmentRepository>();
         services.AddScoped<IInboxStore, EfInboxStore>();
