@@ -16,6 +16,7 @@ public interface ICatalogDbContext
     DbSet<Brand> Brands { get; }
     DbSet<Uom> Uoms { get; }
     DbSet<Sku> Skus { get; }
+    DbSet<SkuBarcode> SkuBarcodes { get; }
     DbSet<SkuUomConversion> SkuUomConversions { get; }
     DbSet<VariantGroup> VariantGroups { get; }
     DbSet<SkuVariant> SkuVariants { get; }

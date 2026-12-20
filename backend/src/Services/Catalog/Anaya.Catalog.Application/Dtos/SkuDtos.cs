@@ -26,3 +26,16 @@ public sealed record SkuUomConversionResponse(Guid Id, Guid SkuId, Guid FromUomI
 }
 
 public sealed record CreateSkuUomConversionRequest(Guid FromUomId, Guid ToUomId, decimal Factor);
+
+/// <summary>Barcode register row (Slice 7, S-E6.2).</summary>
+public sealed record SkuBarcodeResponse(Guid Id, Guid SkuId, string Barcode,
+    string Kind, decimal QtyMultiplier, string? UomCode, bool IsActive,
+    DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, int Version)
+{
+    public static SkuBarcodeResponse From(SkuBarcode b) => new(b.Id, b.SkuId,
+        b.Barcode, b.Kind, b.QtyMultiplier, b.UomCode, b.IsActive,
+        b.CreatedAt, b.UpdatedAt, b.Version);
+}
+
+public sealed record CreateSkuBarcodeRequest(string Barcode, string Kind,
+    decimal QtyMultiplier = 1m, string? UomCode = null);

@@ -98,9 +98,11 @@ public sealed class StockTransfersController : ApiControllerBase
 
     [HttpPost("{id:guid}/dispatch")]
     [RequirePermission("warehouse.write")]
-    public async Task<ActionResult<StockTransferResponse>> Dispatch(Guid id, CancellationToken ct)
+    public async Task<ActionResult<StockTransferResponse>> Dispatch(Guid id,
+        [FromBody] DispatchRequest? request = null, CancellationToken ct = default)
     {
-        var result = await _sender.Send(new DispatchStockTransferCommand(id), ct);
+        var result = await _sender.Send(
+            new DispatchStockTransferCommand(id, request?.ScannedLines), ct);
         return ToActionResult(result);
     }
 
@@ -121,3 +123,7 @@ public sealed class StockTransfersController : ApiControllerBase
         return ToActionResult(result);
     }
 }
+
+/// <summary>Optional scan-verified dispatch manifest (S-E6.5).</summary>
+public sealed record DispatchRequest(
+    IReadOnlyList<Anaya.Warehouse.Application.Commands.StockTransfers.DispatchScanLine>? ScannedLines = null);

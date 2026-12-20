@@ -239,3 +239,26 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_skus_tenant_barcode
     ON skus (tenant_id, barcode) WHERE barcode IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_skus_tenant_plu
     ON skus (tenant_id, plu_code) WHERE plu_code IS NOT NULL;
+
+-- Slice 7 (S-E6.2): barcode register — many barcodes per SKU (primary /
+-- pack with base-unit multiplier / alias), tenant-unique while active.
+-- Existing databases: run this block once.
+CREATE TABLE IF NOT EXISTS sku_barcodes (
+    id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id      uuid NOT NULL,
+    sku_id         uuid NOT NULL REFERENCES skus (id),
+    barcode        text NOT NULL,
+    kind           text NOT NULL CHECK (kind IN ('PRIMARY', 'PACK', 'ALIAS')),
+    qty_multiplier numeric(18,4) NOT NULL DEFAULT 1 CHECK (qty_multiplier > 0),
+    uom_code       text,
+    is_active      boolean NOT NULL DEFAULT true,
+    created_at     timestamptz NOT NULL DEFAULT now(),
+    updated_at     timestamptz NOT NULL DEFAULT now(),
+    created_by     uuid,
+    updated_by     uuid,
+    version        integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE sku_barcodes IS 'Barcode register: pack/alias barcodes with base-unit multiplier; a scan resolves to exactly one SKU.';
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sku_barcodes_tenant_barcode_active
+    ON sku_barcodes (tenant_id, barcode) WHERE is_active;
+CREATE INDEX IF NOT EXISTS idx_sku_barcodes_sku ON sku_barcodes (sku_id);

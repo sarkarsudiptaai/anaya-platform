@@ -1,4 +1,5 @@
 using Anaya.Inventory.Application;
+using Anaya.Inventory.Application.Commands.Handheld;
 using Anaya.Inventory.Application.Commands.Stock;
 using Anaya.Shared.Security;
 using MediatR;
@@ -63,4 +64,13 @@ public sealed class StockController : ApiControllerBase
         var result = await _sender.Send(new DisposeQuarantinedStockCommand(request), ct);
         return ToActionResult(result);
     }
+
+    /// <summary>Scan-to-register deduction (S-E6.9): registering a scanned
+    /// product deducts it from the store atomically against governed
+    /// availability; idempotent by key; oversell is a 409, never negative.</summary>
+    [HttpPost("scan-deduct")]
+    [RequirePermission("inventory.write")]
+    public async Task<ActionResult<ScanDeductResponse>> ScanDeduct(
+        [FromBody] ScanDeductRequest request, CancellationToken ct) =>
+        ToActionResult(await _sender.Send(new ScanDeductCommand(request), ct));
 }

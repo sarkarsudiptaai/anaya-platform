@@ -22,11 +22,15 @@ public sealed class OfflineIngestion : IAuditable
     public const string CountDocument = "COUNT";
     public const string ReceiveDraftDocument = "RECEIVE_DRAFT";
     public const string PickConfirmDocument = "PICK_CONFIRM";
+    /// <summary>Scan-to-register deduction captured offline (Slice 7,
+    /// S-E6.9): queued here, posted by Inventory's consumer; oversell
+    /// surfaces as an exception, never negative stock.</summary>
+    public const string ScanDeductDocument = "SCAN_DEDUCT";
 
     public static readonly string[] DocumentTypes =
     {
         SaleDocument, ReturnDocument, CountDocument, ReceiveDraftDocument,
-        PickConfirmDocument,
+        PickConfirmDocument, ScanDeductDocument,
     };
 
     public const string Accepted = "ACCEPTED";

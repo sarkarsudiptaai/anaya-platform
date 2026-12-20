@@ -210,3 +210,15 @@ exists but stays empty: Warehouse publishes only and consumes nothing.
   that uses the bare `Warehouse` type must qualify it as
   `Domain.Warehouse`. The same will recur in future services whose entity
   name matches a namespace segment.
+
+## Slice 7 addendum — scan pick + dispatch manifest (2026-12-19)
+
+Run the appended Slice 7 block in `sql/07_warehouse.sql` once
+(`pick_lines.qty_ordered`, `carton_code`). Verify:
+`POST /api/picks/{id}/scan` blocks wrong product and foreign-warehouse
+location, accumulates continuous scans, records carton, prompts on
+short pick. Dispatch with `scannedLines` must match transfer lines
+exactly or nothing dispatches (null = legacy unscanned dispatch,
+still allowed — reversible policy). Consumer queue
+`warehouse.pos-offline-document`: PICK_CONFIRM accumulates lines and
+starts the pick; completion/short-pick sign-off stays human.

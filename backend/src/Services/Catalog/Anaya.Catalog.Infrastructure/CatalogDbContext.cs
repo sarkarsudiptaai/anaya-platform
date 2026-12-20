@@ -26,6 +26,7 @@ public sealed class CatalogDbContext : DbContext, ICatalogDbContext, IUnitOfWork
     public DbSet<Brand> Brands => Set<Brand>();
     public DbSet<Uom> Uoms => Set<Uom>();
     public DbSet<Sku> Skus => Set<Sku>();
+    public DbSet<SkuBarcode> SkuBarcodes => Set<SkuBarcode>();
     public DbSet<SkuUomConversion> SkuUomConversions => Set<SkuUomConversion>();
     public DbSet<VariantGroup> VariantGroups => Set<VariantGroup>();
     public DbSet<SkuVariant> SkuVariants => Set<SkuVariant>();
@@ -40,6 +41,7 @@ public sealed class CatalogDbContext : DbContext, ICatalogDbContext, IUnitOfWork
         ConfigureBrand(modelBuilder.Entity<Brand>());
         ConfigureUom(modelBuilder.Entity<Uom>());
         ConfigureSku(modelBuilder.Entity<Sku>());
+        ConfigureSkuBarcode(modelBuilder.Entity<SkuBarcode>());
         ConfigureSkuUomConversion(modelBuilder.Entity<SkuUomConversion>());
         ConfigureVariantGroup(modelBuilder.Entity<VariantGroup>());
         ConfigureSkuVariant(modelBuilder.Entity<SkuVariant>());
@@ -174,6 +176,31 @@ public sealed class CatalogDbContext : DbContext, ICatalogDbContext, IUnitOfWork
         e.HasIndex(x => x.CategoryId);
         e.HasIndex(x => x.BrandId);
         e.HasIndex(x => x.BaseUomId);
+    }
+
+    // Slice 7 (S-E6.2): barcode register — tenant-unique active barcode.
+    private void ConfigureSkuBarcode(EntityTypeBuilder<SkuBarcode> e)
+    {
+        ConfigureAuditable(e, "sku_barcodes", tb =>
+        {
+            tb.HasCheckConstraint("CK_SkuBarcodes_Kind",
+                "kind IN ('PRIMARY', 'PACK', 'ALIAS')");
+            tb.HasCheckConstraint("CK_SkuBarcodes_Multiplier",
+                "qty_multiplier > 0");
+        });
+        e.Property(x => x.SkuId).HasColumnName("sku_id");
+        e.Property(x => x.Barcode).HasColumnName("barcode");
+        e.Property(x => x.Kind).HasColumnName("kind");
+        e.Property(x => x.QtyMultiplier).HasColumnName("qty_multiplier")
+            .HasColumnType("numeric(18,4)");
+        e.Property(x => x.UomCode).HasColumnName("uom_code");
+        e.Property(x => x.IsActive).HasColumnName("is_active");
+        e.HasIndex(x => new { x.TenantId, x.Barcode }).IsUnique()
+            .HasFilter("is_active")
+            .HasDatabaseName("uq_sku_barcodes_tenant_barcode_active");
+        e.HasIndex(x => x.SkuId);
+        e.HasOne<Sku>().WithMany().HasForeignKey(x => x.SkuId)
+            .OnDelete(DeleteBehavior.Restrict);
     }
 
     private void ConfigureSkuUomConversion(EntityTypeBuilder<SkuUomConversion> e)

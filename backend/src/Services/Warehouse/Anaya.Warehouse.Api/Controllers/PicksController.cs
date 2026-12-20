@@ -111,4 +111,12 @@ public sealed class PicksController : ApiControllerBase
         var result = await _sender.Send(new CancelPickCommand(id), ct);
         return ToActionResult(result);
     }
+
+    /// <summary>Scan-to-pick verification (S-E6.5): location → product,
+    /// wrong scan blocked, continuous scans accumulate, carton recorded.</summary>
+    [HttpPost("{id:guid}/scan")]
+    [RequirePermission("warehouse.write")]
+    public async Task<ActionResult<ScanPickResponse>> Scan(Guid id,
+        [FromBody] ScanPickRequest request, CancellationToken ct) =>
+        ToActionResult(await _sender.Send(new ScanPickCommand(id, request), ct));
 }

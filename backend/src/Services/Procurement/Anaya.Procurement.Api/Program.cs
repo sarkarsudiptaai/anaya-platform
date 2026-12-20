@@ -1,6 +1,7 @@
 using System.Text;
 using Anaya.Procurement.Api;
 using Anaya.Procurement.Application;
+using Anaya.Procurement.Application.Consumers;
 using Anaya.Procurement.Infrastructure;
 using Anaya.Shared.Kernel;
 using Anaya.Shared.Security;
@@ -19,7 +20,9 @@ builder.Services.AddProcurementInfrastructure(builder.Configuration);
 // Tenancy: tenant_id claim from the JWT when authenticated, else the configured
 // default tenant.
 builder.Services.AddHttpContextAccessor();
-builder.Services.AddScoped<ITenantProvider, HttpContextTenantProvider>();
+builder.Services.AddScoped<HttpContextTenantProvider>();
+builder.Services.AddScoped<ITenantProvider>(sp => sp.GetRequiredService<HttpContextTenantProvider>());
+builder.Services.AddScoped<IOverrideableTenantProvider>(sp => sp.GetRequiredService<HttpContextTenantProvider>());
 
 // Cache: Redis when a connection string is configured, in-memory otherwise.
 var redisConnection = builder.Configuration["Redis:ConnectionString"];
@@ -73,7 +76,10 @@ builder.Services.AddSwaggerGen(options =>
     });
 });
 
+// Slice 7 handheld downstream consumer (offline documents).
+builder.Services.AddScoped<PosOfflineDocumentIngestedHandler>();
 builder.Services.AddHostedService<OutboxRelayWorker>();
+builder.Services.AddHostedService<PosOfflineDocumentIngestedConsumerWorker>();
 builder.Services.AddHealthChecks().AddDbContextCheck<ProcurementDbContext>("procurement-db");
 
 var app = builder.Build();

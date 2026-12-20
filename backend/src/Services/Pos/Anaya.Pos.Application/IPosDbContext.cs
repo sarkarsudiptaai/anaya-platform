@@ -29,6 +29,8 @@ public interface IPosDbContext
     DbSet<MasterChange> MasterChanges { get; }
     DbSet<DeviceSyncAck> DeviceSyncAcks { get; }
     DbSet<OfflineIngestion> OfflineIngestions { get; }
+    DbSet<HandheldTask> HandheldTasks { get; }
+    DbSet<LabelPrintJob> LabelPrintJobs { get; }
     DbSet<OutboxEvent> OutboxEvents { get; }
     DbSet<InboxEvent> InboxEvents { get; }
 

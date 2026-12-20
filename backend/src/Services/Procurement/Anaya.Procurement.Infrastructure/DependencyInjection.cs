@@ -48,6 +48,7 @@ public static class DependencyInjection
         services.AddScoped<ISupplierInvoiceRepository, SupplierInvoiceRepository>();
         services.AddScoped<IThreeWayMatchRepository, ThreeWayMatchRepository>();
         services.AddScoped<ISupplierReturnRepository, SupplierReturnRepository>();
+        services.AddScoped<IInboxStore, EfInboxStore>();
         services.AddScoped<IOutboxWriter, OutboxWriter>();
         return services;
     }

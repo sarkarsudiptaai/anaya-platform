@@ -659,3 +659,61 @@ CREATE TABLE sale_line_voids (
 );
 COMMENT ON TABLE sale_line_voids IS 'Removed draft lines retained as evidence (item/qty/value/reason/actor).';
 CREATE INDEX idx_sale_line_voids_sale ON sale_line_voids (sale_id);
+
+-- Slice 7 (S-E6.7/S-E6.8/S-E6.9): handheld task inbox + label print
+-- queue; SCAN_DEDUCT offline document type. Existing DBs: run once.
+CREATE TABLE IF NOT EXISTS handheld_tasks (
+    id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id      uuid NOT NULL,
+    store_id       uuid NOT NULL,
+    device_id      uuid,
+    operator_id    uuid,
+    task_type      text NOT NULL CHECK (task_type IN ('RECEIVE','COUNT','PICK','DISPATCH','PRICE_CHECK','LABEL')),
+    title          text NOT NULL,
+    reference      text,
+    status         text NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','CLAIMED','COMPLETED','CANCELLED')),
+    expected_lines integer NOT NULL DEFAULT 0,
+    scanned_lines  integer NOT NULL DEFAULT 0,
+    scanned_qty    numeric(18,4) NOT NULL DEFAULT 0,
+    note           text,
+    claimed_at     timestamptz,
+    completed_at   timestamptz,
+    created_at     timestamptz NOT NULL DEFAULT now(),
+    updated_at     timestamptz NOT NULL DEFAULT now(),
+    created_by     uuid,
+    updated_by     uuid,
+    version        integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE handheld_tasks IS 'Handheld work assignments per enrolled device/operator (receive/count/pick/dispatch/price-check/label).';
+CREATE INDEX IF NOT EXISTS idx_handheld_tasks_store_status ON handheld_tasks (store_id, status);
+CREATE INDEX IF NOT EXISTS idx_handheld_tasks_device ON handheld_tasks (device_id);
+CREATE INDEX IF NOT EXISTS idx_handheld_tasks_operator ON handheld_tasks (operator_id);
+
+CREATE TABLE IF NOT EXISTS label_print_jobs (
+    id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id        uuid NOT NULL,
+    store_id         uuid NOT NULL,
+    device_id        uuid,
+    template         text NOT NULL CHECK (template IN ('SHELF_EDGE','BATCH','GRN','CARTON','SHIPPING')),
+    payload          jsonb NOT NULL DEFAULT '{}'::jsonb,
+    rendered_payload text,
+    copies           integer NOT NULL DEFAULT 1 CHECK (copies BETWEEN 1 AND 100),
+    status           text NOT NULL DEFAULT 'QUEUED' CHECK (status IN ('QUEUED','PRINTED','FAILED')),
+    failure_reason   text,
+    reprint_of_job_id uuid,
+    requested_by     uuid,
+    printed_at       timestamptz,
+    created_at       timestamptz NOT NULL DEFAULT now(),
+    updated_at       timestamptz NOT NULL DEFAULT now(),
+    created_by       uuid,
+    updated_by       uuid,
+    version          integer NOT NULL DEFAULT 1
+);
+COMMENT ON TABLE label_print_jobs IS 'Queued label prints with payload; PRINTED only on confirmation, reprint is a linked job. Printer is a placeholder abstraction.';
+CREATE INDEX IF NOT EXISTS idx_label_print_jobs_store_status ON label_print_jobs (store_id, status);
+CREATE INDEX IF NOT EXISTS idx_label_print_jobs_reprint ON label_print_jobs (reprint_of_job_id);
+
+-- SCAN_DEDUCT joins the offline document types (check constraint swap).
+ALTER TABLE offline_ingestions DROP CONSTRAINT IF EXISTS offline_ingestions_document_type_check;
+ALTER TABLE offline_ingestions ADD CONSTRAINT offline_ingestions_document_type_check
+    CHECK (document_type IN ('SALE','RETURN','COUNT','RECEIVE_DRAFT','PICK_CONFIRM','SCAN_DEDUCT'));

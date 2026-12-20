@@ -12,7 +12,10 @@ namespace Anaya.Pos.Application;
 public sealed record IngestLineRequest(Guid SkuId, decimal Qty, decimal UnitPrice,
     decimal Discount, decimal TaxRate, Guid? BatchId = null,
     decimal? StockSnapshotQty = null, bool TaxInclusive = false,
-    string? HsnCode = null);
+    string? HsnCode = null,
+    // Slice 7 handheld scans: owning line (PO/pick), location, carton.
+    Guid? ReferenceLineId = null, Guid? LocationId = null,
+    string? CartonCode = null);
 
 public sealed record IngestPaymentRequest(string Method, decimal Amount,
     string? Reference = null, string? Status = null);

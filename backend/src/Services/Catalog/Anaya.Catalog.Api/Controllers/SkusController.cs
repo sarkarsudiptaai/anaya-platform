@@ -107,4 +107,31 @@ public sealed class SkusController : ApiControllerBase
 
         return CreatedAtAction(nameof(ListUomConversions), new { id }, result.Value);
     }
+
+    /// <summary>Barcode register for one SKU (S-E6.2): primary/pack/alias.</summary>
+    [HttpGet("{id:guid}/barcodes")]
+    [RequirePermission("catalog.read")]
+    public async Task<ActionResult<PagedResult<SkuBarcodeResponse>>> ListBarcodes(
+        Guid id, [FromQuery] int page = 1, [FromQuery] int pageSize = 50,
+        CancellationToken ct = default) =>
+        ToActionResult(await _sender.Send(
+            new ListSkuBarcodesQuery(id, new PaginationParams(page, pageSize)), ct));
+
+    [HttpPost("{id:guid}/barcodes")]
+    [RequirePermission("catalog.write")]
+    public async Task<ActionResult<SkuBarcodeResponse>> AddBarcode(Guid id,
+        [FromBody] CreateSkuBarcodeRequest request, CancellationToken ct)
+    {
+        var result = await _sender.Send(new AddSkuBarcodeCommand(id, request), ct);
+        return result.IsFailure
+            ? ToActionResult(result)
+            : CreatedAtAction(nameof(ListBarcodes), new { id }, result.Value);
+    }
+
+    [HttpPost("barcodes/{barcodeId:guid}/deactivate")]
+    [RequirePermission("catalog.write")]
+    public async Task<ActionResult<SkuBarcodeResponse>> DeactivateBarcode(
+        Guid barcodeId, CancellationToken ct) =>
+        ToActionResult(await _sender.Send(
+            new DeactivateSkuBarcodeCommand(barcodeId), ct));
 }

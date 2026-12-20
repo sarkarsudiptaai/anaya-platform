@@ -323,3 +323,17 @@ the remaining 182-screen inventory one module at a time — Procurement
 (POs, suppliers, 3-way match), then Warehouse, Orders, Production, Finance
 and the rest — each screen following this foundation's pattern: server
 component, typed client, live-first with the labelled demo fallback.
+
+## Slice 7 — handheld hub (2026-12-19)
+
+Route `/app/handheld` (nav: Handheld scanning, `pos.handheld.read` —
+re-seed permissions + re-login first). On a phone/tablet: wedge or
+Bluetooth-HID scanner drives every mode without focus; camera scan
+(BarcodeDetector) where the browser supports it, permission denial
+falls back with a plain message; price check never starts a bill;
+register deducts from the store and shows available qty; count is
+blind; receive queues a draft for QC; pick blocks wrong
+location/product; dispatch needs the exact scanned manifest; labels
+queue and are marked printed only after real printing. Offline:
+count/receive/register queue on-device and sync through ingestion.
+Live device/camera/printer proof still owed.

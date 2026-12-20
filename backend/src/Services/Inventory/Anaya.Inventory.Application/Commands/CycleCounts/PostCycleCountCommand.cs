@@ -62,9 +62,21 @@ public sealed class PostCycleCountCommandHandler : IRequestHandler<PostCycleCoun
             return Result<CycleCountResponse>.Failure(posted.Error!);
         }
 
-        var lines = await _lines.ListAsync(l => l.CycleCountId == cmd.CycleCountId,
-            new PaginationParams(1, 100), ct);
-        foreach (var line in lines.Items)
+        // Full-line posting (S-E6.4): page through every line — a count
+        // beyond 100 lines posts completely, never silently truncated.
+        var allLines = new List<Domain.CycleCountLine>();
+        var pageNumber = 1;
+        while (true)
+        {
+            var result = await _lines.ListAsync(
+                l => l.CycleCountId == cmd.CycleCountId,
+                new PaginationParams(pageNumber, 100), ct);
+            allLines.AddRange(result.Items);
+            if (allLines.Count >= result.Total || result.Items.Count == 0)
+                break;
+            pageNumber++;
+        }
+        foreach (var line in allLines)
         {
             // The variance is counted − system. The database mirrors it in
             // the generated variance_qty column, but computing it here keeps

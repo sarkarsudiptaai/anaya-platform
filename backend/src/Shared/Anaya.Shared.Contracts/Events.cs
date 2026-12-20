@@ -242,12 +242,27 @@ public sealed record PosSyncConflictRaised(Guid TenantId, Guid ConflictId, strin
     string? ConflictType = null, Guid? StoreId = null, Guid? TillId = null,
     Guid? DeviceId = null, Guid? SaleId = null, string? Detail = null);
 
-/// <summary>An offline non-sale document (return/count/receive/pick)
-/// ingested exactly once (S-E4.5); the owning service posts it.</summary>
+/// <summary>One scanned line of an offline handheld document (Slice 7):
+/// SKU + quantity in base units (pack multiplier already applied on the
+/// device), batch when captured, and the owning document's line id when
+/// the scan was against one (PO line / pick line).</summary>
+public sealed record PosOfflineDocumentLineItem(Guid SkuId, decimal Qty,
+    Guid? BatchId = null, Guid? ReferenceLineId = null,
+    Guid? LocationId = null, string? CartonCode = null);
+
+/// <summary>An offline non-sale document (return/count/receive/pick/
+/// scan-deduct) ingested exactly once (S-E4.5); the owning service posts
+/// it. Slice 7 enriches the event with the scanned lines + operator so
+/// Inventory/Procurement/Warehouse consumers post without a follow-up
+/// read (optional trailing fields — older payloads still deserialize,
+/// and a line-less COUNT/RECEIVE/PICK is refused by its consumer, never
+/// guessed).</summary>
 public sealed record PosOfflineDocumentIngested(Guid TenantId, Guid IngestionId,
     Guid DeviceId, Guid StoreId, string DocumentType, Guid ClientDocumentId,
     long DeviceSequence, decimal GrandTotal, string? Reference,
-    DateTimeOffset OccurredAt);
+    DateTimeOffset OccurredAt,
+    IReadOnlyList<PosOfflineDocumentLineItem>? Lines = null,
+    Guid? OperatorId = null);
 
 /// <summary>
 /// Event contracts published by the Orders service (port 5009).

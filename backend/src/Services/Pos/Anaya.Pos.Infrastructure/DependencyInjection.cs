@@ -53,6 +53,8 @@ public static class DependencyInjection
         services.AddScoped<IStorePriceListAssignmentRepository, StorePriceListAssignmentRepository>();
         services.AddScoped<IMasterPackRepository, MasterPackRepository>();
         services.AddScoped<IOfflineIngestionRepository, OfflineIngestionRepository>();
+        services.AddScoped<IHandheldTaskRepository, HandheldTaskRepository>();
+        services.AddScoped<ILabelPrintJobRepository, LabelPrintJobRepository>();
         services.AddScoped<IShiftSessionRepository, ShiftSessionRepository>();
         services.AddScoped<ICashMovementRepository, CashMovementRepository>();
         services.AddScoped<IDayCloseReportRepository, DayCloseReportRepository>();

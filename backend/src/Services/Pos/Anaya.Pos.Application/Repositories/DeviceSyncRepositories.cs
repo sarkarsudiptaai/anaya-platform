@@ -41,3 +41,9 @@ public interface IMasterPackRepository
     Task<IReadOnlyList<MasterPackItem>> ListItemsAsync(string scopeKey,
         string entityType, CancellationToken ct = default);
 }
+
+/// <summary>Handheld task inbox (S-E6.8).</summary>
+public interface IHandheldTaskRepository : IRepository<HandheldTask> { }
+
+/// <summary>Label print queue (S-E6.7).</summary>
+public interface ILabelPrintJobRepository : IRepository<LabelPrintJob> { }

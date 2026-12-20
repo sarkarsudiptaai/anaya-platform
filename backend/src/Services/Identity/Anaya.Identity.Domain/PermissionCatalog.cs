@@ -71,6 +71,10 @@ public static class PermissionCatalog
     public const string PosTaxOverride = "pos.tax.override";
     public const string PosHold = "pos.hold";
     public const string PosTraining = "pos.training";
+    // Slice 7 handheld scanning (S-E6.1–S-E6.9): task inbox + label queue.
+    public const string PosHandheldRead = "pos.handheld.read";
+    public const string PosHandheldManage = "pos.handheld.manage";
+    public const string PosLabelPrint = "pos.label.print";
 
     // Orders.
     public const string OrdersRead = "orders.read";
@@ -123,6 +127,7 @@ public static class PermissionCatalog
         PosDrawer, PosReprint, PosSyncWrite, PosSyncResolve, PosAuditRead,
         PosStoreUnrestricted, PosDeviceRead, PosDeviceManage, PosOfflineOverride,
         PosPriceOverride, PosTaxOverride, PosHold, PosTraining,
+        PosHandheldRead, PosHandheldManage, PosLabelPrint,
         OrdersRead, OrdersWrite,
         ReturnsRead, ReturnsWrite,
         CustomerRead, CustomerWrite,
@@ -158,6 +163,7 @@ public static class PermissionCatalog
     public static readonly IReadOnlyList<string> CashierPermissions = new[]
     {
         PosRead, PosSell, PosDayOpen, PosSyncWrite, PosHold, PosDrawer,
+        PosHandheldRead, PosLabelPrint,
         OrdersRead, ReturnsRead, ReturnsWrite,
         CustomerRead, InventoryRead, CatalogRead,
     };
@@ -165,6 +171,7 @@ public static class PermissionCatalog
     public static readonly IReadOnlyList<string> StockKeeperPermissions = new[]
     {
         InventoryRead, InventoryWrite, WarehouseRead, WarehouseWrite, CatalogRead, ProcurementRead, ProductionRead,
+        PosHandheldRead, PosHandheldManage, PosLabelPrint,
     };
 
     /// <summary>One standard role definition: its code, display name and v1 permission set.</summary>

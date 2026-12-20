@@ -202,6 +202,8 @@ public sealed class WarehouseDbContext : DbContext, IWarehouseDbContext, IUnitOf
         e.Property(x => x.SkuId).HasColumnName("sku_id");
         e.Property(x => x.LocationId).HasColumnName("location_id");
         e.Property(x => x.QtyPicked).HasColumnName("qty_picked").HasColumnType("numeric(18,4)");
+        e.Property(x => x.QtyOrdered).HasColumnName("qty_ordered").HasColumnType("numeric(18,4)");
+        e.Property(x => x.CartonCode).HasColumnName("carton_code");
         e.HasOne<Pick>()
             .WithMany()
             .HasForeignKey(x => x.PickId)

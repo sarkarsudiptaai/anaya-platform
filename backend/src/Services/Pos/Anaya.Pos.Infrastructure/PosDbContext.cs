@@ -52,6 +52,8 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
     public DbSet<MasterChange> MasterChanges => Set<MasterChange>();
     public DbSet<DeviceSyncAck> DeviceSyncAcks => Set<DeviceSyncAck>();
     public DbSet<OfflineIngestion> OfflineIngestions => Set<OfflineIngestion>();
+    public DbSet<HandheldTask> HandheldTasks => Set<HandheldTask>();
+    public DbSet<LabelPrintJob> LabelPrintJobs => Set<LabelPrintJob>();
     public DbSet<ShiftSession> ShiftSessions => Set<ShiftSession>();
     public DbSet<CashMovement> CashMovements => Set<CashMovement>();
     public DbSet<DayCloseReport> DayCloseReports => Set<DayCloseReport>();
@@ -77,6 +79,8 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
         ConfigureMasterChange(modelBuilder.Entity<MasterChange>());
         ConfigureDeviceSyncAck(modelBuilder.Entity<DeviceSyncAck>());
         ConfigureOfflineIngestion(modelBuilder.Entity<OfflineIngestion>());
+        ConfigureHandheldTask(modelBuilder.Entity<HandheldTask>());
+        ConfigureLabelPrintJob(modelBuilder.Entity<LabelPrintJob>());
         ConfigureShiftSession(modelBuilder.Entity<ShiftSession>());
         ConfigureCashMovement(modelBuilder.Entity<CashMovement>());
         ConfigureDayCloseReport(modelBuilder.Entity<DayCloseReport>());
@@ -505,7 +509,7 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
             tb.HasCheckConstraint("CK_OfflineIngestions_Status",
                 "status IN ('ACCEPTED', 'REJECTED')");
             tb.HasCheckConstraint("CK_OfflineIngestions_DocumentType",
-                "document_type IN ('SALE', 'RETURN', 'COUNT', 'RECEIVE_DRAFT', 'PICK_CONFIRM')");
+                "document_type IN ('SALE', 'RETURN', 'COUNT', 'RECEIVE_DRAFT', 'PICK_CONFIRM', 'SCAN_DEDUCT')");
         });
         e.Property(x => x.DeviceId).HasColumnName("device_id");
         e.Property(x => x.StoreId).HasColumnName("store_id");
@@ -539,6 +543,59 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
         e.HasIndex(x => x.ServerSaleId);
         e.HasOne<EnrolledDevice>().WithMany().HasForeignKey(x => x.DeviceId)
             .OnDelete(DeleteBehavior.Restrict);
+    }
+
+    // ---- Slice 7: handheld tasks + label queue (S-E6.7/S-E6.8) ----
+    private void ConfigureHandheldTask(EntityTypeBuilder<HandheldTask> e)
+    {
+        ConfigureAuditable(e, "handheld_tasks", tb =>
+        {
+            tb.HasCheckConstraint("CK_HandheldTasks_Type",
+                "task_type IN ('RECEIVE','COUNT','PICK','DISPATCH','PRICE_CHECK','LABEL')");
+            tb.HasCheckConstraint("CK_HandheldTasks_Status",
+                "status IN ('OPEN','CLAIMED','COMPLETED','CANCELLED')");
+        });
+        e.Property(x => x.StoreId).HasColumnName("store_id");
+        e.Property(x => x.DeviceId).HasColumnName("device_id");
+        e.Property(x => x.OperatorId).HasColumnName("operator_id");
+        e.Property(x => x.TaskType).HasColumnName("task_type");
+        e.Property(x => x.Title).HasColumnName("title");
+        e.Property(x => x.Reference).HasColumnName("reference");
+        e.Property(x => x.Status).HasColumnName("status");
+        e.Property(x => x.ExpectedLines).HasColumnName("expected_lines");
+        e.Property(x => x.ScannedLines).HasColumnName("scanned_lines");
+        e.Property(x => x.ScannedQty).HasColumnName("scanned_qty")
+            .HasColumnType("numeric(18,4)");
+        e.Property(x => x.Note).HasColumnName("note");
+        e.Property(x => x.ClaimedAt).HasColumnName("claimed_at");
+        e.Property(x => x.CompletedAt).HasColumnName("completed_at");
+        e.HasIndex(x => new { x.StoreId, x.Status });
+        e.HasIndex(x => x.DeviceId);
+        e.HasIndex(x => x.OperatorId);
+    }
+
+    private void ConfigureLabelPrintJob(EntityTypeBuilder<LabelPrintJob> e)
+    {
+        ConfigureAuditable(e, "label_print_jobs", tb =>
+        {
+            tb.HasCheckConstraint("CK_LabelPrintJobs_Template",
+                "template IN ('SHELF_EDGE','BATCH','GRN','CARTON','SHIPPING')");
+            tb.HasCheckConstraint("CK_LabelPrintJobs_Status",
+                "status IN ('QUEUED','PRINTED','FAILED')");
+        });
+        e.Property(x => x.StoreId).HasColumnName("store_id");
+        e.Property(x => x.DeviceId).HasColumnName("device_id");
+        e.Property(x => x.Template).HasColumnName("template");
+        e.Property(x => x.Payload).HasColumnName("payload").HasColumnType("jsonb");
+        e.Property(x => x.RenderedPayload).HasColumnName("rendered_payload");
+        e.Property(x => x.Copies).HasColumnName("copies");
+        e.Property(x => x.Status).HasColumnName("status");
+        e.Property(x => x.FailureReason).HasColumnName("failure_reason");
+        e.Property(x => x.ReprintOfJobId).HasColumnName("reprint_of_job_id");
+        e.Property(x => x.RequestedBy).HasColumnName("requested_by");
+        e.Property(x => x.PrintedAt).HasColumnName("printed_at");
+        e.HasIndex(x => new { x.StoreId, x.Status });
+        e.HasIndex(x => x.ReprintOfJobId);
     }
 
     // ---- Slice 6: shift / drawer / Z / invoice series / line voids ----

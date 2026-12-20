@@ -235,3 +235,22 @@ Release 0/0; harness Slice6 9/9 (Slice3/4/5 still green; full POS
 vitest 156/156 + lint + `next build` green. Live proof owed on your
 machine (POS_EXIT_CHECK §11). Next: Slice 7 handheld scanning after
 check-in approval.
+
+## Slice 7 — handheld scanning (built 2026-12-19, not checked in)
+
+Slice 6 checked in as `fc9585c1`. Slice 7 built in the template +
+frontend, nothing pushed: scanner abstraction (wedge/Bluetooth-HID one
+pipeline, camera BarcodeDetector, GS1/embedded parsing — SPP stated
+unavailable to web pages), barcode register with pack multiplier,
+handheld tasks + label queue + pack price-check, atomic scan-to-
+register deduction against ATP, offline COUNT/RECEIVE_DRAFT/
+PICK_CONFIRM/SCAN_DEDUCT consumers (blind count, DRAFT GRN, pick
+accumulation — human QC/post/sign-off preserved), scan pick +
+dispatch manifest guard, `/app/handheld` hub with glove mode and
+offline capture. Permissions 60 → 63 (re-seed + re-login); Slice 7
+SQL blocks in 02/07/08, both copies, run once on existing DBs.
+Verification: Anaya.sln Release 0/0, 18 new backend facts
+harness-executed 18/18, frontend tsc/vitest 162/162/lint/build green.
+Live proof (Postgres, RabbitMQ, gateway, enrolled handheld, camera/
+wedge/printer hardware) still owed on Babi's machine. Next: Slice 8
+inventory depth on scan truth.

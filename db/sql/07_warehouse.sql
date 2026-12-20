@@ -218,3 +218,8 @@ CREATE TABLE inbox_events (
 COMMENT ON TABLE inbox_events IS 'Inbox of events received from other services. An event id is processed only once.';
 CREATE INDEX idx_inbox_events_tenant_id ON inbox_events (tenant_id);
 CREATE INDEX idx_inbox_events_status ON inbox_events (tenant_id, status);
+
+-- Slice 7 (S-E6.5): pick-line ordered qty (short-pick visibility) +
+-- tote/carton identity. Existing databases: run once.
+ALTER TABLE pick_lines ADD COLUMN IF NOT EXISTS qty_ordered numeric(18,4);
+ALTER TABLE pick_lines ADD COLUMN IF NOT EXISTS carton_code text;

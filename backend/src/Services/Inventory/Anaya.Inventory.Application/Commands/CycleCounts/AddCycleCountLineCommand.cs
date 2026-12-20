@@ -31,14 +31,16 @@ public sealed class AddCycleCountLineCommandHandler : IRequestHandler<AddCycleCo
 {
     private readonly ICycleCountRepository _counts;
     private readonly ICycleCountLineRepository _lines;
+    private readonly IStockBalanceRepository? _balances;
     private readonly IUnitOfWork _uow;
 
     public AddCycleCountLineCommandHandler(ICycleCountRepository counts, ICycleCountLineRepository lines,
-        IUnitOfWork uow)
+        IUnitOfWork uow, IStockBalanceRepository? balances = null)
     {
         _counts = counts;
         _lines = lines;
         _uow = uow;
+        _balances = balances;
     }
 
     public async Task<Result<CycleCountLineResponse>> Handle(AddCycleCountLineCommand cmd, CancellationToken ct)
@@ -62,8 +64,20 @@ public sealed class AddCycleCountLineCommandHandler : IRequestHandler<AddCycleCo
                 "This SKU already has a line in this count."));
         }
 
+        // Blind count integrity (Slice 7, S-E6.4): when the balance
+        // repository is wired (production DI), SystemQty is the server
+        // snapshot of physical stock — the caller's figure is ignored, so
+        // variance cannot be fabricated. The counted quantity is the only
+        // thing the counter supplies.
+        var systemQty = cmd.Request.SystemQty;
+        if (_balances is not null)
+        {
+            var balance = await _balances.GetBySkuStoreAsync(
+                cmd.Request.SkuId, count.StoreId, ct);
+            systemQty = balance?.PhysicalQty ?? 0m;
+        }
         var created = Domain.CycleCountLine.Create(cmd.CycleCountId, cmd.Request.SkuId,
-            cmd.Request.SystemQty, cmd.Request.CountedQty);
+            systemQty, cmd.Request.CountedQty);
         if (created.IsFailure)
         {
             return Result<CycleCountLineResponse>.Failure(created.Error!);

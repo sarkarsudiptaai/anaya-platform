@@ -167,3 +167,17 @@ public sealed class SaleLineVoidRepository : EfRepository<SaleLineVoid>,
 {
     public SaleLineVoidRepository(PosDbContext db) : base(db) { }
 }
+
+/// <summary>Handheld task inbox (S-E6.8).</summary>
+public sealed class HandheldTaskRepository
+    : EfRepository<HandheldTask>, IHandheldTaskRepository
+{
+    public HandheldTaskRepository(PosDbContext db) : base(db) { }
+}
+
+/// <summary>Label print queue (S-E6.7).</summary>
+public sealed class LabelPrintJobRepository
+    : EfRepository<LabelPrintJob>, ILabelPrintJobRepository
+{
+    public LabelPrintJobRepository(PosDbContext db) : base(db) { }
+}

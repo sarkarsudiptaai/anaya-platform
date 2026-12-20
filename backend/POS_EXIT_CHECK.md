@@ -510,3 +510,17 @@ control (thermal rendering/printer queue is the peripheral layer,
 S-E5.9/S-E5.10 remainder); PIN quick-switch and customer display not
 built; serial-required enforcement depends on pack payload flag
 (S-E2.14 remainder: UoM/pack multiplier/expiry block built).
+
+## Slice 7 addendum — handheld tasks, labels, price check (2026-12-19)
+
+Run the appended Slice 7 block in `sql/08_pos.sql` once on existing DBs
+(`handheld_tasks`, `label_print_jobs`, ingestion document-type check
+now includes `SCAN_DEDUCT`). Permission catalog 60 → 63
+(`pos.handheld.read/manage`, `pos.label.print`): re-seed permissions
+and re-login. Verify: create/claim/complete a task at
+`/api/handheld/tasks` (second operator cannot take a claimed task);
+`GET /api/handheld/price-check?skuId&storeId` answers from the pack
+and starts no sale; label queue at `/api/handheld/labels` is PRINTED
+only on explicit mark, reprint is a linked job. Offline
+COUNT/RECEIVE_DRAFT/PICK_CONFIRM/SCAN_DEDUCT documents must carry
+scanned lines; the ingested event now carries them to consumers.

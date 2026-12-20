@@ -182,3 +182,14 @@ consumer of `CatalogSkuCreated`. Its build is still blocked on your call:
 apply the 6 verified edits, remove Pricing from the solution until its turn,
 or leave it untouched (it currently fails `dotnet build Anaya.sln` with 1
 error, CS0234 — build Catalog/Identity projects directly until then).
+
+## Slice 7 addendum — barcode register + GS1 (2026-12-19)
+
+Run the appended Slice 7 block in `sql/02_catalog.sql` once on existing
+DBs (`sku_barcodes`, partial unique active barcode per tenant).
+Verify: add a PACK barcode (multiplier 12) to a SKU
+(`POST /api/skus/{id}/barcodes`, catalog.write), scan it via
+`GET /api/skus/lookup?code=...` → `matchKind=REGISTER`,
+`qtyMultiplier=12`; the same barcode on a second SKU → 409; a GS1
+string `(01)0890...(10)LOT42(17)270131` → `matchKind=GS1` with lot +
+expiry for batch capture. Deactivated barcodes stop resolving.

@@ -27,7 +27,8 @@ export type OfflineDocumentType =
   | 'RETURN'
   | 'COUNT'
   | 'RECEIVE_DRAFT'
-  | 'PICK_CONFIRM';
+  | 'PICK_CONFIRM'
+  | 'SCAN_DEDUCT';
 
 export type OfflineLineDraft = {
   skuId: string;
@@ -41,6 +42,10 @@ export type OfflineLineDraft = {
   hsnCode?: string | null;
   /** Stock snapshot on the device at capture (oversell check, S-E4.4). */
   stockSnapshotQty?: number | null;
+  /** Handheld lines (Slice 7): PO/pick line, warehouse location, carton. */
+  referenceLineId?: string | null;
+  locationId?: string | null;
+  cartonCode?: string | null;
 };
 
 export type OfflinePaymentDraft = {

@@ -15,7 +15,14 @@ namespace Anaya.Warehouse.Application.Commands.StockTransfers;
 /// the source store. Dispatch moves no stock by itself — Inventory owns
 /// quantities; this records the physical handover and names what left.
 /// </summary>
-public sealed record DispatchStockTransferCommand(Guid TransferId)
+public sealed record DispatchScanLine(Guid SkuId, decimal Qty);
+
+/// <summary>ScannedLines (Slice 7, S-E6.5): when the dispatch is
+/// scan-verified, the scanned manifest must match the transfer lines
+/// exactly — dispatch only against the manifest. Null = legacy
+/// unscanned dispatch (still allowed, recorded as such by absence).</summary>
+public sealed record DispatchStockTransferCommand(Guid TransferId,
+    IReadOnlyList<DispatchScanLine>? ScannedLines = null)
     : ICommand<StockTransferResponse>;
 
 public sealed class DispatchStockTransferCommandValidator
@@ -78,6 +85,27 @@ public sealed class DispatchStockTransferCommandHandler
         {
             return Result<StockTransferResponse>.Failure(Errors.Validation(
                 "A transfer with no lines cannot be dispatched."));
+        }
+
+        if (cmd.ScannedLines is not null)
+        {
+            var expected = lines.GroupBy(l => l.SkuId)
+                .ToDictionary(g => g.Key, g => g.Sum(l => l.Qty));
+            var scanned = cmd.ScannedLines.GroupBy(l => l.SkuId)
+                .ToDictionary(g => g.Key, g => g.Sum(l => l.Qty));
+            var mismatch = expected
+                .Where(kv => !scanned.TryGetValue(kv.Key, out var qty)
+                    || qty != kv.Value)
+                .Select(kv => kv.Key)
+                .Concat(scanned.Keys.Where(k => !expected.ContainsKey(k)))
+                .Distinct().ToList();
+            if (mismatch.Count > 0)
+            {
+                return Result<StockTransferResponse>.Failure(Errors.Conflict(
+                    "Dispatch scan does not match the transfer manifest " +
+                    $"for SKU(s) {string.Join(", ", mismatch)}. Scan every " +
+                    "carton on the manifest — nothing dispatched."));
+            }
         }
 
         var dispatched = transfer.Dispatch();

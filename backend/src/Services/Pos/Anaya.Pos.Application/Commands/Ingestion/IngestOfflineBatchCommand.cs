@@ -467,6 +467,32 @@ public sealed class IngestOfflineBatchCommandHandler
                 lineOutcomes);
         }
 
+        // Handheld stock documents must carry their scanned lines
+        // (Slice 7): a line-less count/receive/pick/deduct cannot post
+        // downstream and is refused here with a reason, never guessed.
+        if (type is OfflineIngestion.CountDocument
+                or OfflineIngestion.ReceiveDraftDocument
+                or OfflineIngestion.PickConfirmDocument
+                or OfflineIngestion.ScanDeductDocument)
+        {
+            if (doc.Lines.Count == 0 || doc.Lines.Any(l =>
+                    l.SkuId == Guid.Empty || l.Qty < 0
+                    || (type != OfflineIngestion.CountDocument && l.Qty == 0)))
+            {
+                entry.Reject("VALIDATION",
+                    $"{type} needs scanned lines with a SKU and a " +
+                    (type == OfflineIngestion.CountDocument
+                        ? "counted quantity (zero is a real count)."
+                        : "positive quantity."));
+                device.RecordIngestion(doc.DeviceSequence, now);
+                await _uow.SaveChangesAsync(ct);
+                return new IngestDocumentResult(doc.ClientDocumentId,
+                    doc.DeviceSequence, "REJECTED", null, doc.InvoiceNumber,
+                    businessDate, entry.ReasonCode, entry.Reason, conflicts,
+                    lineOutcomes);
+            }
+        }
+
         foreach (var note in conflicts)
         {
             await RaiseConflictAsync(device, doc, entry.Id,
@@ -479,7 +505,11 @@ public sealed class IngestOfflineBatchCommandHandler
             nameof(PosOfflineDocumentIngested),
             new PosOfflineDocumentIngested(_tenant.TenantId, entry.Id,
                 device.Id, device.StoreId, type, doc.ClientDocumentId,
-                doc.DeviceSequence, doc.GrandTotal, doc.Reference, now), ct);
+                doc.DeviceSequence, doc.GrandTotal, doc.Reference, now,
+                doc.Lines.Select(l => new PosOfflineDocumentLineItem(
+                    l.SkuId, l.Qty, l.BatchId, l.ReferenceLineId,
+                    l.LocationId, l.CartonCode)).ToList(),
+                doc.CashierId), ct);
         await _uow.SaveChangesAsync(ct);
         return new IngestDocumentResult(doc.ClientDocumentId, doc.DeviceSequence,
             conflicts.Count > 0 ? "ACCEPTED_WITH_CONFLICTS" : "ACCEPTED",

@@ -3,6 +3,7 @@ using Anaya.Shared.Kernel;
 using Anaya.Shared.Security;
 using Anaya.Warehouse.Api;
 using Anaya.Warehouse.Application;
+using Anaya.Warehouse.Application.Consumers;
 using Anaya.Warehouse.Infrastructure;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
@@ -84,7 +85,10 @@ builder.Services.AddSwaggerGen(options =>
 // ProcurementGoodsReceived. Warehouse only publishes events
 // (WarehouseCreated, WarehousePutawayCompleted, WarehousePickCompleted,
 // WarehouseStockTransferDispatched, WarehouseStockTransferReceived).
+// Slice 7 handheld downstream consumer (offline documents).
+builder.Services.AddScoped<PosOfflineDocumentIngestedHandler>();
 builder.Services.AddHostedService<OutboxRelayWorker>();
+builder.Services.AddHostedService<PosOfflineDocumentIngestedConsumerWorker>();
 builder.Services.AddHealthChecks().AddDbContextCheck<WarehouseDbContext>("warehouse-db");
 
 var app = builder.Build();

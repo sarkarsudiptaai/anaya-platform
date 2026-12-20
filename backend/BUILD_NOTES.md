@@ -1436,3 +1436,42 @@ from Slice 3 (GitHub App lacks workflow permission — do not retry).
   a real till, gateway routing for lifecycle endpoints, printer/
   drawer hardware, multi-till invoice serial race (DB unique index is
   the backstop; handler retry not built).
+
+## Slice 7 — handheld scanning (2026-12-19)
+
+Stories S-E6.1–S-E6.9, S-E11.21, S-E11.23–S-E11.25 (partials noted).
+Backend: Catalog barcode register (`sku_barcodes`, pack multiplier in
+base units, tenant-unique active barcode) + GS1 parser/lookup; POS
+handheld tasks + label queue + pack price-check; Inventory atomic
+scan-deduct against ATP + COUNT/SCAN_DEDUCT consumers + blind-count
+snapshot + recount queue; Procurement RECEIVE_DRAFT consumer (DRAFT
+GRN, over-receipt guard at scan and at GRN create); Warehouse scan
+pick (location→product verification, carton, short-pick prompt),
+dispatch manifest guard, PICK_CONFIRM consumer. Shared event
+`PosOfflineDocumentIngested` enriched with scanned lines + operator.
+Permissions 60 → 63 (re-seed + re-login). SQL blocks appended to
+02/07/08 in both copies — run once on existing DBs.
+Frontend: `lib/scanner.ts` (wedge/Bluetooth-HID one pipeline, camera
+BarcodeDetector + torch attempt + permission fallback, GS1/embedded
+parsing, duplicate guard, beep/vibrate; SPP stated unavailable to web
+pages), `/app/handheld` hub (tasks/price/register/count/receive/pick/
+dispatch/labels, glove mode, offline queue incl. SCAN_DEDUCT).
+Adopted decisions (reversible): online deduction atomic at register,
+no scan-time reservation; offline COUNT never auto-posts; RECEIVE
+stays DRAFT for QC; PICK_CONFIRM does not complete the pick; recount
+tolerance max(2 units, 5%); label printer is a placeholder queue with
+explicit PRINTED confirmation; dispatch manifest guard only when
+scanned lines are supplied. Deferred: RETURN offline consumer
+(Returns disposition/money policy), FEFO/recall trace (S-E8.3),
+ASN/supplier-invoice receive depth (S-E11.2), full peripheral config
+(S-E5.9/S-E5.10), scanner wiring into every legacy screen beyond the
+handheld hub. Verification: full Anaya.sln Release 0 warnings /
+0 errors (build via the real path, not the your_files symlink — the
+symlink breaks NuGet project-reference restore); 18 new backend facts
+harness-executed 18/18 (dotnet test cannot run in this VM); frontend
+tsc clean, vitest 162/162 (6 new scanner tests), eslint clean,
+next build green with /app/handheld. Not verified live: Postgres
+DDL/EF translation, RabbitMQ consumers, gateway routing, enrolled
+HANDHELD against the running stack, camera/torch, wedge/Bluetooth
+hardware, label printer hardware, PWA offline cold start on a real
+device, multi-till last-unit race against a live DB.

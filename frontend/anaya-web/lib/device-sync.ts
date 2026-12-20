@@ -171,6 +171,9 @@ export type IngestDocument = {
     taxRate: number;
     batchId: string | null;
     stockSnapshotQty: number | null;
+    referenceLineId: string | null;
+    locationId: string | null;
+    cartonCode: string | null;
   }[];
   payments: {
     method: string;
@@ -205,6 +208,9 @@ export function toIngestDocument(draft: OfflineSaleDraft): IngestDocument {
       taxRate: l.taxRate,
       batchId: l.batchId,
       stockSnapshotQty: l.stockSnapshotQty ?? null,
+      referenceLineId: l.referenceLineId ?? null,
+      locationId: l.locationId ?? null,
+      cartonCode: l.cartonCode ?? null,
     })),
     payments: draft.payments.map((p) => ({
       method: p.method,

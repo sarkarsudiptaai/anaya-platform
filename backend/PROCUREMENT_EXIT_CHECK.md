@@ -234,3 +234,12 @@ Next in the agreed order: **Production (5005)** — BOM, work orders, QC,
 subcontracting, production costing. The four exit checks run from the same
 machine session: Identity on 5001, Catalog on 5002, Pricing on 5003,
 Procurement on 5004.
+
+## Slice 7 addendum — scan-to-receive draft (2026-12-19)
+
+Consumer queue `procurement.pos-offline-document`: an offline
+RECEIVE_DRAFT (reference = PO id) becomes a DRAFT GRN
+(`GRN-HH-...`) — QC and posting stay human, stock moves only on GRN
+post. Over-receipt (already received + scanned > ordered) fails the
+document and creates nothing; the same guard now runs at GRN create.
+Verify redelivery creates no second GRN (inbox + idempotency key).

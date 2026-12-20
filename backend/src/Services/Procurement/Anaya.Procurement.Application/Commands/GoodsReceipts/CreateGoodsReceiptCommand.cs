@@ -120,6 +120,21 @@ public sealed class CreateGoodsReceiptCommandHandler : IRequestHandler<CreateGoo
                     "SKU does not match the purchase order line."));
             }
 
+            // Over-receipt scan guard (Slice 7, S-E6.3): cumulative
+            // accepted may not exceed ordered — caught at scan/create
+            // time with live variance, not only at post.
+            var alreadyInDraft = lines
+                .Where(l => l.PoLineId == item.PoLineId)
+                .Sum(l => l.QtyAccepted);
+            if (poLine.QtyReceived + alreadyInDraft + item.QtyAccepted
+                    > poLine.QtyOrdered)
+            {
+                return Result<GoodsReceiptResponse>.Failure(Errors.Conflict(
+                    $"Over-receipt guard: ordered {poLine.QtyOrdered}, " +
+                    $"already received {poLine.QtyReceived}, this receipt " +
+                    $"accepts {alreadyInDraft + item.QtyAccepted}."));
+            }
+
             var line = Domain.GoodsReceiptLine.Create(receipt.Id, item.PoLineId, item.SkuId,
                 item.QtyReceived, item.QtyAccepted, item.BatchId);
             if (line.IsFailure)

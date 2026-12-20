@@ -44,6 +44,7 @@ public static class DependencyInjection
         services.AddScoped<IBrandRepository, BrandRepository>();
         services.AddScoped<IUomRepository, UomRepository>();
         services.AddScoped<ISkuRepository, SkuRepository>();
+        services.AddScoped<ISkuBarcodeRepository, SkuBarcodeRepository>();
         services.AddScoped<ISkuUomConversionRepository, SkuUomConversionRepository>();
         services.AddScoped<IVariantGroupRepository, VariantGroupRepository>();
         services.AddScoped<ISkuVariantRepository, SkuVariantRepository>();

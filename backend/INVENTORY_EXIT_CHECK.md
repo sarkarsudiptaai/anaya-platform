@@ -502,3 +502,15 @@ Next in the agreed order: **Warehouse (5007)** — bins, putaway, picking,
 packing. The six exit checks run from the same machine session: Identity on
 5001, Catalog on 5002, Pricing on 5003, Procurement on 5004, Production on
 5005, Inventory on 5006.
+
+## Slice 7 addendum — scan-deduct + offline count (2026-12-19)
+
+Verify: `POST /api/stock/scan-deduct` (inventory.write) deducts
+atomically against ATP — last unit wins, second scan 409s with the
+available qty, replay with the same idempotency key does not deduct
+twice, reserved stock is never taken. Consumer queue
+`inventory.pos-offline-document`: offline COUNT creates a COMPLETED
+cycle count with server-snapshotted system qty (blind) and does NOT
+auto-post variance — review `GET /api/cycle-counts/{id}/recount-queue`
+(tolerance max(2, 5%)) and post as a person. Offline SCAN_DEDUCT
+oversell fails the whole document; nothing goes negative.
