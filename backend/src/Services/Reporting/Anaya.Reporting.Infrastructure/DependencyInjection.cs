@@ -51,6 +51,7 @@ public static class DependencyInjection
         services.AddScoped<IDashboardRepository, DashboardRepository>();
         services.AddScoped<IDashletRepository, DashletRepository>();
         services.AddScoped<ITenantKpiDefinitionRepository, TenantKpiDefinitionRepository>();
+        services.AddScoped<IReportScheduleRepository, ReportScheduleRepository>();
         services.AddScoped<IInboxStore, MongoInboxStore>();
         services.AddScoped<IOutboxWriter, OutboxWriter>();
 

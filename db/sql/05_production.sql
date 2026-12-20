@@ -304,3 +304,39 @@ CREATE TABLE inbox_events (
 COMMENT ON TABLE inbox_events IS 'Inbox of events received from other services. An event id is processed only once.';
 CREATE INDEX idx_inbox_events_tenant_id ON inbox_events (tenant_id);
 CREATE INDEX idx_inbox_events_status ON inbox_events (tenant_id, status);
+
+-- Slice 13 (S-E16.1-S-E16.4): routing/WIP, subcontract legs (17.8
+-- unconfirmed, standard shape), production actuals. Run once on existing DBs.
+SET search_path TO production;
+CREATE TABLE IF NOT EXISTS routing_operations (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, work_order_id uuid NOT NULL, sequence integer NOT NULL,
+    work_centre_id uuid NOT NULL, operation_name text NOT NULL,
+    standard_minutes_per_unit numeric(18,4) NOT NULL DEFAULT 0,
+    qty_completed numeric(18,4) NOT NULL DEFAULT 0,
+    qty_scrapped numeric(18,4) NOT NULL DEFAULT 0,
+    status text NOT NULL DEFAULT 'PENDING'
+        CHECK (status IN ('PENDING', 'IN_PROGRESS', 'COMPLETED', 'SKIPPED')),
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_routing_operations_wo ON routing_operations (tenant_id, work_order_id, sequence);
+CREATE TABLE IF NOT EXISTS subcontract_legs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, subcontract_order_id uuid NOT NULL,
+    leg_kind text NOT NULL, sku_id uuid NOT NULL, store_id uuid NOT NULL,
+    qty numeric(18,4) NOT NULL, challan_number text,
+    job_work_charge numeric(18,2), gst_rate_pct numeric(5,2),
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_subcontract_legs_order ON subcontract_legs (tenant_id, subcontract_order_id);
+CREATE TABLE IF NOT EXISTS production_actuals (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, work_order_id uuid NOT NULL, fg_sku_id uuid NOT NULL,
+    period text NOT NULL, qty_produced numeric(18,4) NOT NULL,
+    qty_scrapped numeric(18,4) NOT NULL DEFAULT 0, source_document_key text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, source_document_key)
+);

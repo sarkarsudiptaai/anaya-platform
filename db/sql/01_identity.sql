@@ -454,3 +454,10 @@ CREATE TABLE IF NOT EXISTS user_data_scopes (
     version integer NOT NULL DEFAULT 1
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_user_data_scopes ON user_data_scopes (tenant_id, user_id, scope_type, scope_id);
+
+-- Slice 13 (S-E14.9): store trading profile for K03 LFL (open/close dates)
+-- and K10 sales/sq ft (selling area). Nullable: unknown stays unknown.
+SET search_path TO identity;
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS opened_on date;
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS closed_on date;
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS selling_area_sq_ft numeric(18,2);

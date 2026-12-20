@@ -189,3 +189,17 @@ suggestion with linkage (supplier/from-store, ATP at signal), repeat
 evaluation returns alreadyPending. Human approve retained; mark-ordered
 accepts linkedDocumentId (draft PO/transfer creation downstream is not
 built — see BUILD_NOTES Slice 8 partials).
+
+## Slice 13 addendum — deterministic engines (2026-12-20, NOT live-proven)
+Run Slice 13 block in `sql/14_planning.sql` once; re-seed permissions
+(95) + re-login. Verify: `POST /api/engines/actuals` records POS actual
+and a RETURNS actual nets negative, same `sourceDocumentKey` replay is a
+duplicate no-op; `POST /api/engines/forecast/run` (planning.engine.run)
+with MOVING_AVERAGE over recorded actuals returns steps + explain and
+writes forecast rows, with no actuals it refuses (never invented);
+`GET /api/engines/forecast/accuracy` returns WAPE/Bias; calendar
+`POST /api/engines/calendar` accepts `2026-12` MONTH and rejects a
+mismatched code; OTB commit in BLOCK mode over budget is refused, WARN
+records flagged; `POST /api/engines/replenishment/compute` creates one
+PENDING suggestion (repeat returns duplicatePending), approval flow
+unchanged. No AI model is called anywhere.

@@ -18,6 +18,10 @@ public interface IPlanningDbContext
     DbSet<ReplenishmentSuggestion> ReplenishmentSuggestions { get; }
     DbSet<OtbBudget> OtbBudgets { get; }
     DbSet<Assortment> Assortments { get; }
+    DbSet<DemandActual> DemandActuals { get; }
+    DbSet<ForecastRun> ForecastRuns { get; }
+    DbSet<PlanningCalendarPeriod> PlanningCalendarPeriods { get; }
+    DbSet<OtbCommitment> OtbCommitments { get; }
     DbSet<OutboxEvent> OutboxEvents { get; }
     DbSet<InboxEvent> InboxEvents { get; }
 

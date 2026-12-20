@@ -979,3 +979,33 @@ public sealed record ItcMismatchFound(Guid TenantId, Guid MismatchCaseId,
 
 public sealed record GstRegistrationCreated(Guid TenantId, Guid RegistrationId,
     string Gstin, string StateCode, string Scheme, DateTimeOffset OccurredAt);
+
+// ---------------------------------------------------------------------------
+// Slice 13 deterministic engines (E14/E16). No AI model events: detection
+// is rules, execution is human-approved, future home-grown C# SLM agents
+// submit proposals through the Exceptions API as callers.
+// ---------------------------------------------------------------------------
+
+public sealed record ForecastRunCompleted(Guid TenantId, Guid RunId, Guid SkuId,
+    Guid StoreId, string Method, int Horizon, DateTimeOffset OccurredAt);
+
+public sealed record RecommendationExecutionInstructed(Guid TenantId, Guid ExecutionId,
+    string RecommendationType, Guid EntityId, string ImageJson, DateTimeOffset OccurredAt);
+
+public sealed record RecommendationRollbackInstructed(Guid TenantId, Guid ExecutionId,
+    string RecommendationType, Guid EntityId, string ImageJson, DateTimeOffset OccurredAt);
+
+public sealed record SubcontractStockLegInstructed(Guid TenantId, Guid SubcontractOrderId,
+    string LegKind, Guid SkuId, Guid StoreId, decimal Qty, string? ChallanNumber,
+    DateTimeOffset OccurredAt);
+
+public sealed record ProductionCostVarianceComputed(Guid TenantId, Guid WorkOrderId,
+    decimal StandardTotal, decimal ActualTotal, decimal Variance, decimal UnitCostActual,
+    decimal QtyProduced, DateTimeOffset OccurredAt);
+
+public sealed record ProductionActualRecorded(Guid TenantId, Guid WorkOrderId, Guid FgSkuId,
+    string Period, decimal QtyProduced, decimal QtyScrapped, DateTimeOffset OccurredAt);
+
+public sealed record ReportDeliveryIntentRecorded(Guid TenantId, Guid ScheduleId,
+    string ReportCode, string RecipientRole, string Channel, string IntentStatus,
+    DateTimeOffset OccurredAt);

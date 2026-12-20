@@ -11,10 +11,11 @@ status change, and approval does NOT apply the recommendation — it
 creates a follow-on document elsewhere, and EXECUTED is recorded by the
 system that created it. No detection rule and no consumer is invented
 here: anomalies arrive through this API from whatever detector raises
-them. Babi's decision (2026-12-04) is that anomaly detection,
-recommendation workflows, RAG-based search and the NLP chatbot are
-planned **later, Python-based** — this service is the API the Python AI
-layer plugs into as the caller.
+them. Babi's AI direction (2026-12-20, superseding 2026-12-04): no
+Python — home-grown frugal SLMs with C# agents in a future phase
+(in-module user-assistant chatbot while working; AI-enabled search over
+content/text separately). This service is the API those C# SLM agents
+plug into as callers; Slice 13 detection is deterministic rules.
 
 ## 0. Prerequisites
 
@@ -155,9 +156,8 @@ nothing.
   definitions. When detection rules are formalized as executable rules,
   add consumers then (likely sources: Inventory stock adjustments, POS
   voids/discounts, Procurement invoice mismatches, Planning forecast
-  evaluations). Babi's decision (2026-12-04): the AI layer — anomaly
-  detection, recommendation workflows, RAG search, NLP chatbot — is
-  planned later, Python-based; it plugs in here as the caller.
+  evaluations). Babi's AI direction (2026-12-20): home-grown frugal
+  SLMs with C# agents later (no Python); they plug in here as callers.
 - **No idempotency keys in this service** — the DDL has none, so there
   is no replay path; duplicates (case number) are 409s.
 - **Deletes guarded** — a case deletes only while OPEN (a worked case is
@@ -187,3 +187,17 @@ nothing.
   test covers the anomaly → case → note → recommendation → approve →
   mark-executed → audit flow — verified on disk in
   `ExceptionsApiTests.cs` lines 203–327.
+
+## Slice 13 addendum — deterministic detection + human gate (2026-12-20, NOT live-proven)
+Run Slice 13 block in `sql/15_exceptions.sql` once; re-seed permissions
+(95) + re-login. Verify: `POST /api/engines/rules`
+(exceptions.rule.manage) saves a CASH_VARIANCE rule; `POST
+/api/engines/evaluate` with a value over threshold opens anomaly + case
+with severity/SLA, repeat same day correlates (no duplicate case);
+`GET /api/engines/approvals-inbox` lists pending approvals + open cases;
+propose → approve by proposer is refused (maker-checker), approve by
+checker → execute emits instruction, rollback emits before-image;
+unapproved execute is refused; `POST /api/engines/sla-sweep` escalates
+breached cases and auto-closes idle resolved ones; audit ingest twice
+then `GET /api/engines/audit/verify` reports intact. Future C# SLM
+agents submit proposals here as callers — no model runs in this slice.

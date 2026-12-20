@@ -348,3 +348,13 @@ pricing quote explain, stock policy, tenant KPI compute. Backend down =
 honest unreachable banner, no demo figures. Partial: org hierarchy,
 roles/permissions matrix, invite/user admin, variant/UoM/barcode/
 device-master UI.
+
+## Slice 13 addendum — Wave D workbenches (2026-12-20, NOT live-proven)
+`/app/planning`, `/app/exceptions`, `/app/reporting`, `/app/production`
+(consolidated, permission-gated nav). With the stack running and
+permissions re-seeded (95) + re-login: Planning calendar/forecast/
+OTB/replenishment, Exceptions approvals inbox + rules + audit verify,
+Reporting coverage/KPI compute/schedules, Production capacity/MRP/
+routing/subcontract/costing. Backend unreachable shows the honest
+banner, never demo figures. Verified here: tsc clean, Vitest 182/182,
+ESLint clean on touched files, next build green with the four routes.

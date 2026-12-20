@@ -19,6 +19,27 @@ public sealed class Store : IAuditable
     public string Name { get; private set; } = string.Empty;
     public string StoreTypeValue { get; private set; } = StoreType;
     public string Status { get; private set; } = Active;
+    // Slice 13 (S-E14.9): K03 LFL needs open/close dates, K10 needs
+    // selling area. Nullable: unknown stays unknown, never invented.
+    public DateOnly? OpenedOn { get; private set; }
+    public DateOnly? ClosedOn { get; private set; }
+    public decimal? SellingAreaSqFt { get; private set; }
+
+    public Result SetTradingProfile(DateOnly? openedOn, DateOnly? closedOn,
+        decimal? sellingAreaSqFt)
+    {
+        if (openedOn is not null && closedOn is not null && closedOn < openedOn)
+            return Result.Failure(Errors.Validation("ClosedOn cannot precede OpenedOn."));
+        if (sellingAreaSqFt is <= 0)
+            return Result.Failure(Errors.Validation("SellingAreaSqFt must be > 0 when set."));
+        OpenedOn = openedOn; ClosedOn = closedOn; SellingAreaSqFt = sellingAreaSqFt;
+        return Result.Success();
+    }
+
+    /// <summary>Comparable for LFL: open for the whole of both periods.</summary>
+    public bool IsComparableFor(DateOnly priorStart, DateOnly currentEnd) =>
+        OpenedOn is not null && OpenedOn <= priorStart
+        && (ClosedOn is null || ClosedOn >= currentEnd);
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }

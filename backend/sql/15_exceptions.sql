@@ -202,3 +202,48 @@ COMMENT ON TABLE inbox_events IS 'Events received from other services, processed
 
 CREATE INDEX idx_inbox_events_tenant_id ON inbox_events (tenant_id);
 CREATE INDEX idx_inbox_events_status ON inbox_events (status);
+
+-- Slice 13 (S-E14.5-S-E14.8): deterministic detection + human gate + audit chain.
+SET search_path TO exceptions;
+ALTER TABLE exception_cases ADD COLUMN IF NOT EXISTS severity text;
+ALTER TABLE exception_cases ADD COLUMN IF NOT EXISTS rule_code text;
+ALTER TABLE exception_cases ADD COLUMN IF NOT EXISTS correlation_key text;
+ALTER TABLE exception_cases ADD COLUMN IF NOT EXISTS sla_due_at timestamptz;
+ALTER TABLE exception_cases ADD COLUMN IF NOT EXISTS escalation_level integer NOT NULL DEFAULT 0;
+ALTER TABLE exception_cases ADD COLUMN IF NOT EXISTS resolved_at timestamptz;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_exception_cases_correlation
+    ON exception_cases (tenant_id, correlation_key) WHERE correlation_key IS NOT NULL;
+CREATE TABLE IF NOT EXISTS detection_rules (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, code text NOT NULL, kind text NOT NULL,
+    threshold numeric(18,4) NOT NULL, base_severity text NOT NULL DEFAULT 'MEDIUM',
+    sla_hours integer NOT NULL DEFAULT 24, route_to_user_id uuid,
+    is_active boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, code)
+);
+CREATE TABLE IF NOT EXISTS recommendation_executions (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, recommendation_id uuid,
+    recommendation_type text NOT NULL CHECK (recommendation_type IN ('STOCK', 'PRICE', 'PAYMENT', 'FINANCE')),
+    entity_id uuid NOT NULL, source_kind text NOT NULL DEFAULT 'DETERMINISTIC_RULE',
+    before_json jsonb NOT NULL, after_json jsonb NOT NULL, explain text NOT NULL DEFAULT '',
+    status text NOT NULL DEFAULT 'PROPOSED'
+        CHECK (status IN ('PROPOSED', 'APPROVED', 'REJECTED', 'EXECUTED', 'ROLLED_BACK')),
+    proposed_by uuid NOT NULL, approved_by uuid,
+    executed_at timestamptz, rolled_back_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_recommendation_executions_status
+    ON recommendation_executions (tenant_id, status);
+CREATE TABLE IF NOT EXISTS audit_chain_entries (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, sequence bigint NOT NULL,
+    actor_id uuid NOT NULL, action text NOT NULL, entity_type text NOT NULL,
+    entity_id uuid NOT NULL, before_json jsonb, after_json jsonb,
+    prev_hash text NOT NULL, hash text NOT NULL, source_service text NOT NULL DEFAULT '',
+    occurred_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (tenant_id, sequence)
+);

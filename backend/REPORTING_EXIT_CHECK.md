@@ -191,3 +191,15 @@ formula over stored components, compute for a period, export-now CSV;
 missing component and division by zero fail with the component named;
 invalid formula refused at create. Partial: scheduled export execution
 and attribute-dimension aggregation deferred.
+
+## Slice 13 addendum — KPI completion (2026-12-20, NOT live-proven)
+Re-seed permissions (95) + re-login; Mongo gains `report_schedules`.
+Verify: `GET /api/engines/coverage` lists all 52 KPIs with unfed named
++ reasons; `POST /api/engines/kpi/compute` K12 with cogs +
+avgInventoryValue computes turnover, without avgInventoryValue returns
+null + missing component named; K03/K10 compute where store open dates/
+selling area are maintained; `POST /api/engines/recompute?period=`
+re-derives stored values with completeness; `GET /api/engines/freshness`
+flags stale snapshots; `POST /api/engines/rebuild-check` dedupes replay
+event ids; schedules create + run-due records PENDING_INTENT only
+(nothing sent until Slice 14 Integration).

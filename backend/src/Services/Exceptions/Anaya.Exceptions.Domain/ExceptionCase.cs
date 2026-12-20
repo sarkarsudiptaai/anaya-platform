@@ -28,6 +28,22 @@ public sealed class ExceptionCase : IAuditable
     public string Title { get; private set; } = string.Empty;
     public string Status { get; private set; } = Open;
     public Guid? AssignedTo { get; private set; }
+    // Slice 13 (S-E14.5/S-E14.8): deterministic detection + SLA.
+    public string? Severity { get; private set; }
+    public string? RuleCode { get; private set; }
+    public string? CorrelationKey { get; private set; }
+    public DateTimeOffset? SlaDueAt { get; private set; }
+    public int EscalationLevel { get; private set; }
+    public DateTimeOffset? ResolvedAt { get; private set; }
+
+    public void SetDetection(string severity, string ruleCode, string correlationKey,
+        DateTimeOffset slaDueAt)
+    {
+        Severity = severity; RuleCode = ruleCode;
+        CorrelationKey = correlationKey; SlaDueAt = slaDueAt;
+    }
+
+    public void SetEscalation(int level) => EscalationLevel = level;
     public DateTimeOffset OpenedAt { get; private set; }
     public DateTimeOffset? ClosedAt { get; private set; }
     public DateTimeOffset CreatedAt { get; set; }
@@ -148,6 +164,7 @@ public sealed class ExceptionCase : IAuditable
         }
 
         Status = Resolved;
+        ResolvedAt = DateTimeOffset.UtcNow;
         return Result.Success();
     }
 

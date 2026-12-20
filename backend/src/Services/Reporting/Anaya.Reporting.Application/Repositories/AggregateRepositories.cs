@@ -46,3 +46,7 @@ public interface ITenantKpiDefinitionRepository : IRepository<TenantKpiDefinitio
 {
     Task<TenantKpiDefinition?> GetByCodeAsync(string code, CancellationToken ct = default);
 }
+
+public interface IReportScheduleRepository : IRepository<ReportSchedule>
+{
+}

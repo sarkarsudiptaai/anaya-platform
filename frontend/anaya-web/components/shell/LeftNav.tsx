@@ -83,7 +83,10 @@ const NAV_GROUPS: NavGroup[] = [
     heading: "Data & Insight",
     items: [
       { label: "Catalog", href: "/app/catalog", permission: "catalog.read" },
-      { label: "Business reports", href: "#", placeholder: true },
+      { label: "Planning & forecast", href: "/app/planning", permission: "planning.read" },
+      { label: "Exceptions & approvals", href: "/app/exceptions", permission: "exceptions.read" },
+      { label: "Business reports", href: "/app/reporting", permission: "reporting.read" },
+      { label: "Production", href: "/app/production", permission: "production.read" },
       { label: "Documents", href: "#", placeholder: true },
     ],
   },

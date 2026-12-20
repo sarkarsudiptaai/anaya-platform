@@ -43,6 +43,9 @@ public sealed class ProductionDbContext : DbContext, IProductionDbContext, IUnit
     public DbSet<Subcontractor> Subcontractors => Set<Subcontractor>();
     public DbSet<SubcontractOrder> SubcontractOrders => Set<SubcontractOrder>();
     public DbSet<ProductionCost> ProductionCosts => Set<ProductionCost>();
+    public DbSet<RoutingOperation> RoutingOperations => Set<RoutingOperation>();
+    public DbSet<SubcontractLeg> SubcontractLegs => Set<SubcontractLeg>();
+    public DbSet<ProductionActual> ProductionActuals => Set<ProductionActual>();
     public DbSet<OutboxEvent> OutboxEvents => Set<OutboxEvent>();
     public DbSet<InboxEvent> InboxEvents => Set<InboxEvent>();
 
@@ -60,6 +63,7 @@ public sealed class ProductionDbContext : DbContext, IProductionDbContext, IUnit
         ConfigureSubcontractor(modelBuilder.Entity<Subcontractor>());
         ConfigureSubcontractOrder(modelBuilder.Entity<SubcontractOrder>());
         ConfigureProductionCost(modelBuilder.Entity<ProductionCost>());
+        ConfigureSlice13(modelBuilder);
         ConfigureOutbox(modelBuilder.Entity<OutboxEvent>());
         ConfigureInbox(modelBuilder.Entity<InboxEvent>());
     }
@@ -371,5 +375,45 @@ public sealed class ProductionDbContext : DbContext, IProductionDbContext, IUnit
         e.Property(x => x.Status).HasColumnName("status");
         e.HasQueryFilter(x => x.TenantId == _tenantProvider.TenantId);
         e.HasIndex(x => x.Status);
+    }
+
+    // Slice 13 Production completion (sql/05 Slice 13 block).
+    private void ConfigureSlice13(ModelBuilder modelBuilder)
+    {
+        var routing = modelBuilder.Entity<RoutingOperation>();
+        ConfigureAuditable(routing, "routing_operations", tb =>
+            tb.HasCheckConstraint("CK_RoutingOperations_Status",
+                "status IN ('PENDING', 'IN_PROGRESS', 'COMPLETED', 'SKIPPED')"));
+        routing.Property(x => x.WorkOrderId).HasColumnName("work_order_id");
+        routing.Property(x => x.Sequence).HasColumnName("sequence");
+        routing.Property(x => x.WorkCentreId).HasColumnName("work_centre_id");
+        routing.Property(x => x.OperationName).HasColumnName("operation_name");
+        routing.Property(x => x.StandardMinutesPerUnit).HasColumnName("standard_minutes_per_unit").HasColumnType("numeric(18,4)");
+        routing.Property(x => x.QtyCompleted).HasColumnName("qty_completed").HasColumnType("numeric(18,4)");
+        routing.Property(x => x.QtyScrapped).HasColumnName("qty_scrapped").HasColumnType("numeric(18,4)");
+        routing.Property(x => x.Status).HasColumnName("status");
+        routing.HasIndex(x => new { x.TenantId, x.WorkOrderId, x.Sequence });
+
+        var leg = modelBuilder.Entity<SubcontractLeg>();
+        ConfigureAuditable(leg, "subcontract_legs");
+        leg.Property(x => x.SubcontractOrderId).HasColumnName("subcontract_order_id");
+        leg.Property(x => x.LegKind).HasColumnName("leg_kind");
+        leg.Property(x => x.SkuId).HasColumnName("sku_id");
+        leg.Property(x => x.StoreId).HasColumnName("store_id");
+        leg.Property(x => x.Qty).HasColumnName("qty").HasColumnType("numeric(18,4)");
+        leg.Property(x => x.ChallanNumber).HasColumnName("challan_number");
+        leg.Property(x => x.JobWorkCharge).HasColumnName("job_work_charge").HasColumnType("numeric(18,2)");
+        leg.Property(x => x.GstRatePct).HasColumnName("gst_rate_pct").HasColumnType("numeric(5,2)");
+        leg.HasIndex(x => new { x.TenantId, x.SubcontractOrderId });
+
+        var actual = modelBuilder.Entity<ProductionActual>();
+        ConfigureAuditable(actual, "production_actuals");
+        actual.Property(x => x.WorkOrderId).HasColumnName("work_order_id");
+        actual.Property(x => x.FgSkuId).HasColumnName("fg_sku_id");
+        actual.Property(x => x.Period).HasColumnName("period");
+        actual.Property(x => x.QtyProduced).HasColumnName("qty_produced").HasColumnType("numeric(18,4)");
+        actual.Property(x => x.QtyScrapped).HasColumnName("qty_scrapped").HasColumnType("numeric(18,4)");
+        actual.Property(x => x.SourceDocumentKey).HasColumnName("source_document_key");
+        actual.HasIndex(x => new { x.TenantId, x.SourceDocumentKey }).IsUnique();
     }
 }

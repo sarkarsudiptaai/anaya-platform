@@ -44,6 +44,10 @@ public sealed class PlanningDbContext : DbContext, IPlanningDbContext, IUnitOfWo
     public DbSet<OtbBudget> OtbBudgets => Set<OtbBudget>();
     public DbSet<Assortment> Assortments => Set<Assortment>();
     public DbSet<ReplenishmentParameter> ReplenishmentParameters => Set<ReplenishmentParameter>();
+    public DbSet<DemandActual> DemandActuals => Set<DemandActual>();
+    public DbSet<ForecastRun> ForecastRuns => Set<ForecastRun>();
+    public DbSet<PlanningCalendarPeriod> PlanningCalendarPeriods => Set<PlanningCalendarPeriod>();
+    public DbSet<OtbCommitment> OtbCommitments => Set<OtbCommitment>();
     public DbSet<OutboxEvent> OutboxEvents => Set<OutboxEvent>();
     public DbSet<InboxEvent> InboxEvents => Set<InboxEvent>();
 
@@ -56,6 +60,7 @@ public sealed class PlanningDbContext : DbContext, IPlanningDbContext, IUnitOfWo
         ConfigureOtbBudget(modelBuilder.Entity<OtbBudget>());
         ConfigureAssortment(modelBuilder.Entity<Assortment>());
         ConfigureReplenishmentParameter(modelBuilder.Entity<ReplenishmentParameter>());
+        ConfigureSlice13(modelBuilder);
         ConfigureOutbox(modelBuilder.Entity<OutboxEvent>());
         ConfigureInbox(modelBuilder.Entity<InboxEvent>());
     }
@@ -263,5 +268,58 @@ public sealed class PlanningDbContext : DbContext, IPlanningDbContext, IUnitOfWo
         e.Property(x => x.Status).HasColumnName("status");
         e.HasQueryFilter(x => x.TenantId == _tenantProvider.TenantId);
         e.HasIndex(x => x.Status);
+    }
+
+    // Slice 13 deterministic engines (sql/14 Slice 13 block).
+    private void ConfigureSlice13(ModelBuilder modelBuilder)
+    {
+        var actual = modelBuilder.Entity<DemandActual>();
+        ConfigureAuditable(actual, "demand_actuals", tb =>
+            tb.HasCheckConstraint("CK_DemandActuals_Source",
+                "source IN ('POS', 'ORDERS', 'RETURNS', 'PRODUCTION')"));
+        actual.Property(x => x.SkuId).HasColumnName("sku_id");
+        actual.Property(x => x.StoreId).HasColumnName("store_id");
+        actual.Property(x => x.Period).HasColumnName("period");
+        actual.Property(x => x.Source).HasColumnName("source");
+        actual.Property(x => x.Qty).HasColumnName("qty").HasColumnType("numeric(18,4)");
+        actual.Property(x => x.SourceDocumentKey).HasColumnName("source_document_key");
+        actual.HasIndex(x => new { x.TenantId, x.SourceDocumentKey }).IsUnique();
+        actual.HasIndex(x => new { x.TenantId, x.SkuId, x.StoreId, x.Period });
+
+        var run = modelBuilder.Entity<ForecastRun>();
+        ConfigureAuditable(run, "forecast_runs");
+        run.Property(x => x.SkuId).HasColumnName("sku_id");
+        run.Property(x => x.StoreId).HasColumnName("store_id");
+        run.Property(x => x.Method).HasColumnName("method");
+        run.Property(x => x.ParametersJson).HasColumnName("parameters_json").HasColumnType("jsonb");
+        run.Property(x => x.HorizonPeriods).HasColumnName("horizon_periods");
+        run.Property(x => x.HistoryPeriods).HasColumnName("history_periods");
+        run.Property(x => x.Explain).HasColumnName("explain");
+        run.Property(x => x.RunBy).HasColumnName("run_by");
+        run.HasIndex(x => new { x.TenantId, x.SkuId, x.StoreId });
+
+        var cal = modelBuilder.Entity<PlanningCalendarPeriod>();
+        ConfigureAuditable(cal, "planning_calendar_periods", tb =>
+            tb.HasCheckConstraint("CK_PlanningCalendar_Granularity",
+                "granularity IN ('WEEK', 'MONTH')"));
+        cal.Property(x => x.Code).HasColumnName("code");
+        cal.Property(x => x.Granularity).HasColumnName("granularity");
+        cal.Property(x => x.StartsOn).HasColumnName("starts_on");
+        cal.Property(x => x.EndsOn).HasColumnName("ends_on");
+        cal.Property(x => x.IsOpen).HasColumnName("is_open");
+        cal.HasIndex(x => new { x.TenantId, x.Code }).IsUnique();
+
+        var otb = modelBuilder.Entity<OtbCommitment>();
+        ConfigureAuditable(otb, "otb_commitments", tb =>
+            tb.HasCheckConstraint("CK_OtbCommitments_Status",
+                "status IN ('COMMITTED', 'RELEASED')"));
+        otb.Property(x => x.OtbBudgetId).HasColumnName("otb_budget_id");
+        otb.Property(x => x.PurchaseOrderId).HasColumnName("purchase_order_id");
+        otb.Property(x => x.Amount).HasColumnName("amount").HasColumnType("numeric(18,2)");
+        otb.Property(x => x.Status).HasColumnName("status");
+        otb.Property(x => x.Decision).HasColumnName("decision");
+        otb.HasOne<OtbBudget>().WithMany().HasForeignKey(x => x.OtbBudgetId)
+            .OnDelete(DeleteBehavior.Restrict);
+        otb.HasIndex(x => new { x.TenantId, x.OtbBudgetId, x.Status });
     }
 }

@@ -33,7 +33,9 @@ public static class KpiValueDerivation
         // Demand Forecast Accuracy: the value is WAPE as stated by the
         // Planning evaluation (Bias rides along as a component).
         "K47" => Component(c, "wape"),
-        _ => null,
+        // Slice 13 (S-E14.9): named KPIs compute from real components
+        // (valuation/GST/Exceptions/campaigns/store master) or stay null.
+        _ => KpiComputeEngine.Compute(kpiId, c).Value,
     };
 
     private static decimal? Component(IReadOnlyDictionary<string, decimal> c, string name) =>

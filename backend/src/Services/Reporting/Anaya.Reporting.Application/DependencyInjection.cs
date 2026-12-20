@@ -1,4 +1,5 @@
 using Anaya.Reporting.Application.Cqrs;
+using Anaya.Reporting.Application.Engines;
 using Anaya.Reporting.Application.Services;
 using FluentValidation;
 using MediatR;
@@ -22,6 +23,7 @@ public static class DependencyInjection
         services.AddTransient(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
         services.AddScoped<KpiValueUpdater>();
         services.AddScoped<DefinitionSeeder>();
+        services.AddScoped<ReportingEnginesService>();
         return services;
     }
 }

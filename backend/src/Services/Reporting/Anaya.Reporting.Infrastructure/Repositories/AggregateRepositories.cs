@@ -94,3 +94,8 @@ public sealed class TenantKpiDefinitionRepository(ReportingDbContext db, ITenant
         return await Collection.Find(filter).FirstOrDefaultAsync(ct);
     }
 }
+
+public sealed class ReportScheduleRepository(ReportingDbContext db, ITenantProvider tenant)
+    : MongoRepository<ReportSchedule>(db, tenant), IReportScheduleRepository
+{
+}

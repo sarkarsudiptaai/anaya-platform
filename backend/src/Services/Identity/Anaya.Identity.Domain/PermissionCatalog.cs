@@ -1,7 +1,7 @@
 namespace Anaya.Identity.Domain;
 
 /// <summary>
-/// The platform permission catalog (blueprint section 8): 89 codes, seeded as one
+/// The platform permission catalog (blueprint section 8): 95 codes, seeded as one
 /// permission row per code for every new tenant, plus the four standard roles and
 /// their v1 mappings. Roles are just named bundles of these codes — a service
 /// never checks a role name, only the <c>perm</c> claims in the JWT.
@@ -31,6 +31,8 @@ public static class PermissionCatalog
     // Production.
     public const string ProductionRead = "production.read";
     public const string ProductionWrite = "production.write";
+    // Slice 13: WO costing close / variance.
+    public const string ProductionCostingClose = "production.costing.close";
 
     // Inventory.
     public const string InventoryRead = "inventory.read";
@@ -134,14 +136,22 @@ public static class PermissionCatalog
     // Planning.
     public const string PlanningRead = "planning.read";
     public const string PlanningWrite = "planning.write";
+    // Slice 13 deterministic engines: run forecast/replenishment, OTB commit.
+    public const string PlanningEngineRun = "planning.engine.run";
+    public const string PlanningOtbCommit = "planning.otb.commit";
 
     // Exceptions.
     public const string ExceptionsRead = "exceptions.read";
     public const string ExceptionsWrite = "exceptions.write";
+    // Slice 13: detection-rule config; human approval of executions.
+    public const string ExceptionsRuleManage = "exceptions.rule.manage";
+    public const string ExceptionsExecuteApprove = "exceptions.execute.approve";
 
     // Reporting.
     public const string ReportingRead = "reporting.read";
     public const string ReportingWrite = "reporting.write";
+    // Slice 13: snapshot recompute/schedules.
+    public const string ReportingSnapshotManage = "reporting.snapshot.manage";
 
     // Slice 11 domain-agnostic platform (E9): config read for every role
     // (flags/labels evaluation), manage for owner/manager, approval act for
@@ -154,14 +164,14 @@ public static class PermissionCatalog
     public const string IntegrationRead = "integration.read";
     public const string IntegrationWrite = "integration.write";
 
-    /// <summary>All 89 codes (81 through Slice 10 + 3 Slice 11 platform).</summary>
+    /// <summary>All 95 codes (89 through Slice 12 + 6 Slice 13 engines).</summary>
     public static readonly IReadOnlyList<string> All = new[]
     {
         TenantsManage, UsersManage, RolesManage, PermissionsManage, StoresManage, ApprovalLimitsManage,
         CatalogRead, CatalogWrite,
         PricingRead, PricingWrite,
         ProcurementRead, ProcurementWrite,
-        ProductionRead, ProductionWrite,
+        ProductionRead, ProductionWrite, ProductionCostingClose,
         InventoryRead, InventoryWrite, InventoryAdjustApproveHigh, InventoryRecallManage,
         InventoryValuationRead,
         WarehouseRead, WarehouseWrite,
@@ -181,9 +191,9 @@ public static class PermissionCatalog
         FinanceRead, FinanceWrite, FinancePeriodManage, FinancePaymentApprove,
         FinanceExport,
         GstRead, GstWrite, GstFile, GstItcManage,
-        PlanningRead, PlanningWrite,
-        ExceptionsRead, ExceptionsWrite,
-        ReportingRead, ReportingWrite,
+        PlanningRead, PlanningWrite, PlanningEngineRun, PlanningOtbCommit,
+        ExceptionsRead, ExceptionsWrite, ExceptionsRuleManage, ExceptionsExecuteApprove,
+        ReportingRead, ReportingWrite, ReportingSnapshotManage,
         PlatformConfigRead, PlatformConfigManage, PlatformApprovalAct,
         IntegrationRead, IntegrationWrite,
     };
@@ -199,7 +209,7 @@ public static class PermissionCatalog
     public const string CashierName = "Cashier";
     public const string StockKeeperName = "Stock Keeper";
 
-    /// <summary>All 89 codes.</summary>
+    /// <summary>All 95 codes.</summary>
     public static readonly IReadOnlyList<string> OwnerPermissions = All;
 
     /// <summary>All except the four identity.*.manage codes for tenants, users, roles and permissions.</summary>

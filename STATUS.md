@@ -357,6 +357,33 @@ blocks in 04/10/12/13 SQL, all 4 copies md5-identical, run once. Full
 solution Release 0/0, harness 44/44, frontend tsc/Vitest 180/180/
 ESLint/next build green. Partials + live-proof list: BUILD_NOTES
 Slice 12 + FINANCE/GST exit-check addenda. Next: Slice 13 Planning/
-Exceptions/Reporting/Production — Babi decision at start: AI timing
-(Python layer now vs deterministic only), RQ-06/RQ-08/17.8 if open.
+Exceptions/Reporting/Production — AI timing answered 2026-12-20
+(deterministic only; future home-grown C# SLM agents, no Python),
+RQ-06/RQ-08/17.8 if open.
 Not pushed — awaiting Babi's check-in approval.
+
+## Slice 13 — Planning / Exceptions / Reporting / Production (built 2026-12-20, not checked in)
+
+Deterministic engines only. AI direction (Babi, 2026-12-20, verbatim):
+"We will not use python rathen we will create small agents with AI
+models using c#"; "We will create home grown frugal ai (SLMs)"; "We
+will create chatbot and AI enabled searching on content and text";
+corrected: "Sorry not search chatbot is user assistant while working we
+will build in that way" — so no Python, home-grown frugal SLMs with C#
+agents in a future phase: an in-module user-assistant chatbot while
+working, plus AI-enabled search over content/text separately. Nothing
+model-based built in Slice 13. Forecast rules + WAPE/Bias, OTB
+WARN/BLOCK, replenishment to PENDING suggestion, detection rules →
+cases with severity/SLA, maker-checker executions with rollback,
+hash-chained audit, named KPIs compute from real components (unfed
+named), MRP/routing/capacity/subcontracting legs (17.8 unconfirmed)/
+cost variance. `/app/planning`, `/app/exceptions`, `/app/reporting`,
+`/app/production` workbenches. Permissions 89 → 95 — re-seed +
+re-login. DDL blocks in 01/05/14/15 SQL, all 4 copies md5-identical,
+run once; Reporting adds Mongo `report_schedules`. Full solution
+Release 0/0, harness 37/37, frontend tsc/Vitest 182/182/ESLint/next
+build green. Partials + live-proof list: BUILD_NOTES Slice 13 +
+exit-check addenda. Next: Slice 14 Integration dispatcher/adapters +
+remaining frontend; e-commerce build-vs-buy is not a Slice 14 gate per
+plan (still Babi's when reached). Not pushed — awaiting Babi's check-in
+approval.

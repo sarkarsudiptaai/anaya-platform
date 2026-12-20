@@ -73,6 +73,11 @@ public class MongoRepository<T> : IRepository<T>
             return (IMongoCollection<T>)(object)db.Dashboards;
         }
 
+        if (typeof(T) == typeof(ReportSchedule))
+        {
+            return (IMongoCollection<T>)(object)db.ReportSchedules;
+        }
+
         if (typeof(T) == typeof(Dashlet))
         {
             return (IMongoCollection<T>)(object)db.Dashlets;

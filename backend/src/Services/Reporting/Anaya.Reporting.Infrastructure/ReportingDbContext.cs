@@ -53,6 +53,9 @@ public sealed class ReportingDbContext : IReportingDbContext, IUnitOfWork
     public IMongoCollection<TenantKpiDefinition> TenantKpiDefinitions =>
         Database.GetCollection<TenantKpiDefinition>("tenant_kpi_definitions");
 
+    public IMongoCollection<ReportSchedule> ReportSchedules =>
+        Database.GetCollection<ReportSchedule>("report_schedules");
+
     public IMongoCollection<OutboxEvent> OutboxEvents =>
         Database.GetCollection<OutboxEvent>("outbox_events");
 

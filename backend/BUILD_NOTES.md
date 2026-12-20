@@ -817,9 +817,9 @@ keys in this service (DDL has none), so no replay path; duplicates
 is a proposal only, approval writes the AiApproval row in the same unit
 of work, approval does NOT apply the recommendation, EXECUTED is
 recorded by the system that created the follow-on document. Babi's
-decision (2026-12-04): the AI layer — anomaly detection, recommendation
-workflows, RAG search, NLP chatbot — is planned later, Python-based;
-it plugs in here as the caller.
+decision (2026-12-04, superseded 2026-12-20): the AI layer is planned
+later as home-grown frugal SLMs with C# agents (no Python — see Slice 13
+notes); it plugs in here as the caller.
 
 ### Docker-compose fix (Exceptions Infra track, verified by Rio)
 
@@ -2053,5 +2053,105 @@ Reporting owns tenant KPI definitions.
   frontend consolidated workbenches vs SCR-116…136 catalogue.
 - **Slice 13 readiness:** Planning/Exceptions/Reporting/Production
   (S-E14.*, S-E16.*) can start on deterministic rules. Babi decision
-  at start: AI timing — Python AI layer now or deterministic engines
-  only (not assumed); RQ-06/RQ-08/17.8 confirmations if still open.
+  at start: AI timing (answered 2026-12-20: deterministic engines only,
+  future home-grown C# SLM agents — see Slice 13); RQ-06/RQ-08/17.8
+  confirmations if still open.
+
+## Slice 13 — Planning / Exceptions / Reporting / Production (BUILT 2026-12-20, not checked in)
+
+- **AI direction (Babi, 2026-12-20, verbatim sequence):** "Deterministic
+  engines only, Python AI later" was superseded the same day by "We will
+  not use python rathen we will create small agents with AI models using
+  c#", then "We will create home grown frugal ai (SLMs)", then "We will
+  create chatbot and AI enabled searching on content and text", then
+  "Chatbot we will provide for module level search", corrected by
+  "Sorry not search chatbot is user assistant while working we will build
+  in that way". Settled direction: **no Python anywhere; home-grown
+  frugal AI — small language models (SLMs) built/run in-house with
+  C#/.NET agents around them; no dependence on big external LLM APIs as
+  the default. Future use cases: (1) a chatbot that is a user assistant
+  while working — it assists the user inside the module as they work
+  (guidance, next steps, help completing the task in context), not
+  primarily a search box; (2) AI-enabled search over content and text as
+  a separate use case.** None of that is built in Slice 13: no model
+  built/trained/called, no search index invented. Slice 13 is
+  deterministic engines only; the Exceptions API anticipates future C#
+  SLM agents as callers (`SourceKind=CSHARP_SLM_AGENT`, interface seam
+  `IAgentRecommendationSource`), human approval intact.
+- **Stories:** S-E14.1 forecast engine (net actuals POS/Orders−Returns
+  idempotent ingestion; MOVING_AVERAGE / WEIGHTED / EXPONENTIAL_SMOOTHING
+  / SEASONAL_NAIVE / LINEAR_TREND rules with explicit parameters +
+  explain; run record; WAPE/Bias); S-E14.2 replenishment quantity
+  (forecast×lead + safety − ATP − in-transit, min/max/pack → PENDING
+  suggestion, approval → draft PO via existing Slice 8 event);
+  S-E14.3 OTB WARN/BLOCK commitments + assortment→allocation feed;
+  S-E14.4 shared WEEK/MONTH planning calendar (code-validated);
+  S-E14.5 deterministic detection rules (10 kinds, thresholds, severity
+  escalation by doubling, routing, correlation dedupe → anomaly + case
+  with SLA); S-E14.6 human-gated executions (maker-checker, before/after,
+  execute/rollback as owning-service instruction events, no auto path);
+  S-E14.7 hash-chained audit ingest + verify (tamper-evidence, append-only);
+  S-E14.8 SLA escalation levels + auto-close policy sweep; S-E14.9 named
+  KPI compute (K03/K06/K10/K12/K25/K28/K29/K30/K37/K46/K50/K51/K52 from
+  real components; store opened_on/closed_on/selling_area added in
+  Identity; missing components named, coverage map updated, unfed KPIs
+  stay named with reasons); S-E14.10 recompute/backfill + stale-snapshot
+  freshness; S-E14.11 exactly-once dedupe/rebuild check; S-E14.12 report
+  schedules as PENDING delivery intents (Integration sends Slice 14,
+  nothing sent); S-E16.1 subcontracting legs (issue/challan, FG/scrap/
+  by-product/material return, receipt ≤ issued, Inventory instruction
+  events; **17.8 still unconfirmed — standard shape, flagged reversible**;
+  job-work GST recorded, e-way/e-invoice NOT_CONFIGURED); S-E16.2 MRP
+  multi-level explosion (scrap, netting, cycle refusal) + production
+  actuals feed; S-E16.3 routing operations/WIP + capacity board;
+  S-E16.4 cost variance standard vs actual → unit cost event for Finance
+  valuation/K06. Frontend Wave D consolidated workbenches `/app/planning`,
+  `/app/exceptions` (approvals inbox), `/app/reporting`, `/app/production`
+  (S-E11.11/12/13/9 partial vs SCR catalogue, flagged).
+- **Permissions 89 → 95:** `planning.engine.run`, `planning.otb.commit`,
+  `exceptions.rule.manage`, `exceptions.execute.approve`,
+  `reporting.snapshot.manage`, `production.costing.close`.
+  Owner/Store Manager inherit; Cashier/Stock Keeper unchanged.
+  **Re-seed + re-login required.**
+- **DDL:** idempotent Slice 13 blocks in `01_identity.sql` (store trading
+  profile), `14_planning.sql` (demand_actuals, forecast_runs,
+  planning_calendar_periods, otb_commitments), `15_exceptions.sql`
+  (case severity/rule/correlation/SLA columns, detection_rules,
+  recommendation_executions, audit_chain_entries), `05_production.sql`
+  (routing_operations, subcontract_legs, production_actuals); all 4 SQL
+  copies md5-identical (the backend-framework 14_planning copy was also
+  synced with the Slice 8 block it was missing), run once on existing
+  DBs. Reporting: new Mongo collection `report_schedules` (no SQL).
+- **Verification:** full `Anaya.sln` Release 0 warnings/0 errors (real
+  path); harness 37/37 executing forecast rules/WAPE/OTB/replenishment/
+  detection/human-gate/SLA/audit-chain/KPI compute/freshness/dedupe/
+  schedule/MRP/routing/capacity/subcontract/cost-variance/permissions;
+  tests in code (Planning/Exceptions/Reporting/Production Slice13Tests,
+  Identity catalog 95). Frontend: `tsc --noEmit` clean, Vitest 182/182
+  (2 new), ESLint clean on touched files, `next build` green incl. the
+  four new routes. `dotnet test` cannot run in this VM. Not verified
+  live: Postgres DDL/EF translation, Mongo collection/indexes, RabbitMQ
+  outbox routing for new instruction events, gateway routing to
+  `/api/engines`, permission re-seed, browser pages against a running
+  stack. Live proof: PLANNING/EXCEPTIONS/REPORTING/PRODUCTION exit-check
+  Slice 13 addenda.
+- **Partials flagged:** detection consumers not yet wired to source
+  events (evaluate API + rules are live; POS/Inventory/Procurement/
+  Planning event consumers are the follow-on — observations are fed
+  explicitly, never guessed); forecast actuals ingestion is API-fed
+  (POS/Orders/Returns publishers do not yet emit demand actuals);
+  replenishment approval→draft PO relies on the Slice 8 downstream
+  consumer; execution instructions are emitted for owning services to
+  apply (price/stock/payment/finance appliers not built — human gate and
+  rollback images are); audit ingest is API-fed (per-service publishers
+  not wired); KPI components compute where fed, several KPIs remain
+  RECORDED/NOT FED with reasons in the coverage map; report delivery is
+  intent-only until Slice 14; subcontracting 17.8 unconfirmed; frontend
+  consolidated workbenches vs SCR-021…054/137…182 catalogue.
+- **Slice 14 readiness:** Integration dispatcher + 7 typed adapters vs
+  fakes + remaining frontend waves can start; report-delivery intents and
+  e-way/e-invoice placeholders wait on it. **E-commerce build-vs-buy:
+  the plan does not place it in Slice 14** (Slice 14 is E15 + remaining
+  E11; e-commerce was deferred to Phase 5/6 entry) — no decision needed
+  to start Slice 14, still Babi's to freeze when reached. Vendor choices
+  for the 7 integration points remain Babi's; adapters stay config/fakes.

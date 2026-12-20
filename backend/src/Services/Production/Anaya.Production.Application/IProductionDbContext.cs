@@ -24,6 +24,9 @@ public interface IProductionDbContext
     DbSet<Subcontractor> Subcontractors { get; }
     DbSet<SubcontractOrder> SubcontractOrders { get; }
     DbSet<ProductionCost> ProductionCosts { get; }
+    DbSet<RoutingOperation> RoutingOperations { get; }
+    DbSet<SubcontractLeg> SubcontractLegs { get; }
+    DbSet<ProductionActual> ProductionActuals { get; }
     DbSet<OutboxEvent> OutboxEvents { get; }
     DbSet<InboxEvent> InboxEvents { get; }
 

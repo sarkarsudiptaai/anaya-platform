@@ -213,3 +213,14 @@ agreed order: **Inventory (5006)** — stock ledger, balances, ATP, cycle
 counts. The five exit checks run from the same machine session: Identity on
 5001, Catalog on 5002, Pricing on 5003, Procurement on 5004, Production on
 5005.
+
+## Slice 13 addendum — Production completion (2026-12-20, NOT live-proven)
+Run Slice 13 block in `sql/05_production.sql` once; re-seed permissions
+(95) + re-login. Verify: `POST /api/engines/mrp` explodes multi-level
+BOM with scrap + netting and refuses a BOM cycle; routing add/progress
+moves WIP to COMPLETED at planned qty; `GET /api/engines/capacity-board`
+flags overload; subcontract MATERIAL_ISSUE without challan is refused,
+receipt beyond issued qty is refused (17.8 unconfirmed standard shape);
+`POST /api/engines/work-orders/{id}/cost-variance`
+(production.costing.close) computes variance + unit cost; production
+actual replay with same document key is a duplicate no-op.

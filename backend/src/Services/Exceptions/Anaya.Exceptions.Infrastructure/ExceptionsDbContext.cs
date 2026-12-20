@@ -47,6 +47,9 @@ public sealed class ExceptionsDbContext : DbContext, IExceptionsDbContext, IUnit
     public DbSet<AiRecommendation> AiRecommendations => Set<AiRecommendation>();
     public DbSet<AiApproval> AiApprovals => Set<AiApproval>();
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
+    public DbSet<DetectionRule> DetectionRules => Set<DetectionRule>();
+    public DbSet<RecommendationExecution> RecommendationExecutions => Set<RecommendationExecution>();
+    public DbSet<AuditChainEntry> AuditChainEntries => Set<AuditChainEntry>();
     public DbSet<OutboxEvent> OutboxEvents => Set<OutboxEvent>();
     public DbSet<InboxEvent> InboxEvents => Set<InboxEvent>();
 
@@ -58,6 +61,7 @@ public sealed class ExceptionsDbContext : DbContext, IExceptionsDbContext, IUnit
         ConfigureAiRecommendation(modelBuilder.Entity<AiRecommendation>());
         ConfigureAiApproval(modelBuilder.Entity<AiApproval>());
         ConfigureAuditEvent(modelBuilder.Entity<AuditEvent>());
+        ConfigureSlice13(modelBuilder);
         ConfigureOutbox(modelBuilder.Entity<OutboxEvent>());
         ConfigureInbox(modelBuilder.Entity<InboxEvent>());
     }
@@ -166,6 +170,14 @@ public sealed class ExceptionsDbContext : DbContext, IExceptionsDbContext, IUnit
         e.Property(x => x.AssignedTo).HasColumnName("assigned_to");
         e.Property(x => x.OpenedAt).HasColumnName("opened_at");
         e.Property(x => x.ClosedAt).HasColumnName("closed_at");
+        e.Property(x => x.Severity).HasColumnName("severity");
+        e.Property(x => x.RuleCode).HasColumnName("rule_code");
+        e.Property(x => x.CorrelationKey).HasColumnName("correlation_key");
+        e.Property(x => x.SlaDueAt).HasColumnName("sla_due_at");
+        e.Property(x => x.EscalationLevel).HasColumnName("escalation_level");
+        e.Property(x => x.ResolvedAt).HasColumnName("resolved_at");
+        e.HasIndex(x => new { x.TenantId, x.CorrelationKey }).IsUnique()
+            .HasFilter("correlation_key IS NOT NULL");
         // DDL: (tenant_id, case_number) UNIQUE.
         e.HasIndex(x => new { x.TenantId, x.CaseNumber }).IsUnique();
         e.HasIndex(x => x.TenantId);
@@ -271,5 +283,53 @@ public sealed class ExceptionsDbContext : DbContext, IExceptionsDbContext, IUnit
         e.Property(x => x.Status).HasColumnName("status");
         e.HasQueryFilter(x => x.TenantId == _tenantProvider.TenantId);
         e.HasIndex(x => x.Status);
+    }
+
+    // Slice 13 deterministic detection + human gate (sql/15 Slice 13 block).
+    private void ConfigureSlice13(ModelBuilder modelBuilder)
+    {
+        var rule = modelBuilder.Entity<DetectionRule>();
+        ConfigureAuditable(rule, "detection_rules");
+        rule.Property(x => x.Code).HasColumnName("code");
+        rule.Property(x => x.Kind).HasColumnName("kind");
+        rule.Property(x => x.Threshold).HasColumnName("threshold").HasColumnType("numeric(18,4)");
+        rule.Property(x => x.BaseSeverity).HasColumnName("base_severity");
+        rule.Property(x => x.SlaHours).HasColumnName("sla_hours");
+        rule.Property(x => x.RouteToUserId).HasColumnName("route_to_user_id");
+        rule.Property(x => x.IsActive).HasColumnName("is_active");
+        rule.HasIndex(x => new { x.TenantId, x.Code }).IsUnique();
+
+        var exec = modelBuilder.Entity<RecommendationExecution>();
+        ConfigureAuditable(exec, "recommendation_executions", tb =>
+            tb.HasCheckConstraint("CK_RecommendationExecutions_Status",
+                "status IN ('PROPOSED', 'APPROVED', 'REJECTED', 'EXECUTED', 'ROLLED_BACK')"));
+        exec.Property(x => x.RecommendationId).HasColumnName("recommendation_id");
+        exec.Property(x => x.RecommendationType).HasColumnName("recommendation_type");
+        exec.Property(x => x.EntityId).HasColumnName("entity_id");
+        exec.Property(x => x.SourceKind).HasColumnName("source_kind");
+        exec.Property(x => x.BeforeJson).HasColumnName("before_json").HasColumnType("jsonb");
+        exec.Property(x => x.AfterJson).HasColumnName("after_json").HasColumnType("jsonb");
+        exec.Property(x => x.Explain).HasColumnName("explain");
+        exec.Property(x => x.Status).HasColumnName("status");
+        exec.Property(x => x.ProposedBy).HasColumnName("proposed_by");
+        exec.Property(x => x.ApprovedBy).HasColumnName("approved_by");
+        exec.Property(x => x.ExecutedAt).HasColumnName("executed_at");
+        exec.Property(x => x.RolledBackAt).HasColumnName("rolled_back_at");
+        exec.HasIndex(x => new { x.TenantId, x.Status });
+
+        var audit = modelBuilder.Entity<AuditChainEntry>();
+        ConfigureAppendOnly(audit, "audit_chain_entries");
+        audit.Property(x => x.Sequence).HasColumnName("sequence");
+        audit.Property(x => x.ActorId).HasColumnName("actor_id");
+        audit.Property(x => x.Action).HasColumnName("action");
+        audit.Property(x => x.EntityType).HasColumnName("entity_type");
+        audit.Property(x => x.EntityId).HasColumnName("entity_id");
+        audit.Property(x => x.BeforeJson).HasColumnName("before_json").HasColumnType("jsonb");
+        audit.Property(x => x.AfterJson).HasColumnName("after_json").HasColumnType("jsonb");
+        audit.Property(x => x.PrevHash).HasColumnName("prev_hash");
+        audit.Property(x => x.Hash).HasColumnName("hash");
+        audit.Property(x => x.SourceService).HasColumnName("source_service");
+        audit.Property(x => x.OccurredAt).HasColumnName("occurred_at");
+        audit.HasIndex(x => new { x.TenantId, x.Sequence }).IsUnique();
     }
 }

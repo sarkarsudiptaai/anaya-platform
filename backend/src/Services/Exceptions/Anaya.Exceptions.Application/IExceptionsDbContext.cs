@@ -18,6 +18,9 @@ public interface IExceptionsDbContext
     DbSet<AiRecommendation> AiRecommendations { get; }
     DbSet<AiApproval> AiApprovals { get; }
     DbSet<AuditEvent> AuditEvents { get; }
+    DbSet<DetectionRule> DetectionRules { get; }
+    DbSet<RecommendationExecution> RecommendationExecutions { get; }
+    DbSet<AuditChainEntry> AuditChainEntries { get; }
     DbSet<OutboxEvent> OutboxEvents { get; }
     DbSet<InboxEvent> InboxEvents { get; }
 

@@ -229,3 +229,45 @@ ALTER TABLE replenishment_suggestions ADD COLUMN IF NOT EXISTS parameter_id uuid
 ALTER TABLE replenishment_suggestions ADD COLUMN IF NOT EXISTS linked_document_id uuid;
 ALTER TABLE replenishment_suggestions ADD COLUMN IF NOT EXISTS atp_at_signal numeric(18,4);
 ALTER TABLE replenishment_suggestions ADD COLUMN IF NOT EXISTS in_transit_at_signal numeric(18,4);
+
+-- Slice 13 (S-E14.1-S-E14.4): deterministic planning engines. Run once on existing DBs.
+SET search_path TO planning;
+CREATE TABLE IF NOT EXISTS demand_actuals (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, sku_id uuid NOT NULL, store_id uuid NOT NULL,
+    period text NOT NULL,
+    source text NOT NULL CHECK (source IN ('POS', 'ORDERS', 'RETURNS', 'PRODUCTION')),
+    qty numeric(18,4) NOT NULL, source_document_key text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, source_document_key)
+);
+CREATE INDEX IF NOT EXISTS idx_demand_actuals_key ON demand_actuals (tenant_id, sku_id, store_id, period);
+CREATE TABLE IF NOT EXISTS forecast_runs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, sku_id uuid NOT NULL, store_id uuid NOT NULL,
+    method text NOT NULL, parameters_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+    horizon_periods integer NOT NULL, history_periods integer NOT NULL,
+    explain text NOT NULL DEFAULT '', run_by uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS planning_calendar_periods (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, code text NOT NULL,
+    granularity text NOT NULL CHECK (granularity IN ('WEEK', 'MONTH')),
+    starts_on date NOT NULL, ends_on date NOT NULL, is_open boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, code)
+);
+CREATE TABLE IF NOT EXISTS otb_commitments (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL, otb_budget_id uuid NOT NULL REFERENCES otb_budgets (id),
+    purchase_order_id uuid NOT NULL, amount numeric(18,2) NOT NULL,
+    status text NOT NULL DEFAULT 'COMMITTED' CHECK (status IN ('COMMITTED', 'RELEASED')),
+    decision text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_otb_commitments_budget ON otb_commitments (tenant_id, otb_budget_id, status);

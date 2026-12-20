@@ -226,6 +226,9 @@ public sealed class IdentityDbContext : DbContext, IIdentityDbContext, IUnitOfWo
             .WithMany()
             .HasForeignKey(x => x.RegionId)
             .OnDelete(DeleteBehavior.Restrict);
+        e.Property(x => x.OpenedOn).HasColumnName("opened_on");
+        e.Property(x => x.ClosedOn).HasColumnName("closed_on");
+        e.Property(x => x.SellingAreaSqFt).HasColumnName("selling_area_sq_ft").HasColumnType("numeric(18,2)");
         e.HasIndex(x => new { x.TenantId, x.Code }).IsUnique();
         e.HasIndex(x => x.RegionId);
     }
