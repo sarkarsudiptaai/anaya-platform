@@ -103,6 +103,7 @@ export default function OfflineQueuePanel({
   const [docType, setDocType] = useState<'RETURN' | 'COUNT'>('RETURN');
   const [docReference, setDocReference] = useState('');
   const [docValue, setDocValue] = useState('');
+  const [docLines, setDocLines] = useState('');
   const syncingRef = useRef(false);
 
   const reload = useCallback(async () => {
@@ -331,6 +332,19 @@ export default function OfflineQueuePanel({
       setError('Give a reference and a value (0 for a count).');
       return;
     }
+    // Slice 14: offline RETURN must carry source sale id + scanned lines
+    // (skuId:qty per line) or Returns would have to guess.
+    const parsedLines = docLines.split('\n').map((l) => l.trim()).filter(Boolean)
+      .map((l) => {
+        const [skuId, qty] = l.split(':').map((x) => x.trim());
+        return { skuId, qty: Number(qty) };
+      });
+    if (docType === 'RETURN'
+      && (parsedLines.length === 0
+        || parsedLines.some((l) => !l.skuId || !(l.qty > 0)))) {
+      setError('Offline return needs scanned lines: one skuId:qty per line, and the source sale id as reference.');
+      return;
+    }
     if (docType === 'RETURN' && value > policy.offlineReturnCap) {
       setError(
         `Offline returns are capped at ${formatInr(policy.offlineReturnCap)} — this return needs a connection/manager.`,
@@ -351,7 +365,12 @@ export default function OfflineQueuePanel({
         cashierId: currentUser,
         packVersionUsed: packMeta?.version ?? null,
         reference: docReference.trim(),
-        lines: [],
+        lines: docType === 'RETURN'
+          ? parsedLines.map((l) => ({
+              skuId: l.skuId, qty: l.qty, unitPrice: 0, discount: 0,
+              taxRate: 0, batchId: null,
+            }))
+          : [],
         payments: [],
         grandTotal: value,
       });
@@ -524,8 +543,14 @@ export default function OfflineQueuePanel({
             <option value="RETURN">Offline return (capped)</option>
             <option value="COUNT">Stock count</option>
           </select>
-          <input className={input} placeholder="Reference (bill / count id)" value={docReference} onChange={(e) => setDocReference(e.target.value)} />
+          <input className={input} placeholder={docType === 'RETURN' ? 'Source sale id' : 'Reference (count id)'} value={docReference} onChange={(e) => setDocReference(e.target.value)} />
           <input className={input} placeholder="Value ₹" inputMode="decimal" value={docValue} onChange={(e) => setDocValue(e.target.value)} />
+          {docType === 'RETURN' && (
+            <textarea className={input} rows={2} value={docLines}
+              onChange={(e) => setDocLines(e.target.value)}
+              placeholder={'Scanned lines, one skuId:qty per line'}
+              aria-label="Offline return lines" />
+          )}
           <button type="button" className={btn} onClick={() => void handleCaptureDocument()}>
             Queue document
           </button>

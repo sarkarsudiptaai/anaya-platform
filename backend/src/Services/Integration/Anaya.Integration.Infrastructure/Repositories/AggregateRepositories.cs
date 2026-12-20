@@ -56,3 +56,15 @@ public sealed class ExportJobRepository : EfRepository<ExportJob>, IExportJobRep
     {
     }
 }
+
+/// <summary>Slice 14 dispatcher receipts.</summary>
+public sealed class WebhookDeliveryAttemptRepository : EfRepository<WebhookDeliveryAttempt>, IWebhookDeliveryAttemptRepository
+{
+    public WebhookDeliveryAttemptRepository(IntegrationDbContext db) : base(db) { }
+}
+
+/// <summary>Slice 14 import staging rows.</summary>
+public sealed class ImportJobRowRepository : EfRepository<ImportJobRow>, IImportJobRowRepository
+{
+    public ImportJobRowRepository(IntegrationDbContext db) : base(db) { }
+}

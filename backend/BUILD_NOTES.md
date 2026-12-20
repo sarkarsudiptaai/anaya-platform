@@ -2155,3 +2155,95 @@ Reporting owns tenant KPI definitions.
   E11; e-commerce was deferred to Phase 5/6 entry) — no decision needed
   to start Slice 14, still Babi's to freeze when reached. Vendor choices
   for the 7 integration points remain Babi's; adapters stay config/fakes.
+
+## Slice 14 — Integration dispatcher/adapters + remaining frontend (BUILT 2026-12-20, not checked in)
+
+- **Direction (Babi, 2026-12-20):** "Ok complete till 14 make logical
+  end." Slice 13 checked in as `1939f8bf`. **E-commerce build-vs-buy is
+  NOT frozen** — reversible Slice 14 default adopted: e-commerce/
+  marketplace is a channel integration adapter (interface + config;
+  order ingestion exists from Slice 9), **no storefront built**. Flagged
+  for Babi to reverse/freeze. No Python; future AI remains home-grown
+  frugal SLM + C# agents (user-assistant chatbot while working + AI
+  search separately), not built here.
+- **Stories:** S-E15.1 signed webhook dispatcher worker (HMAC-SHA256
+  `X-Anaya-Signature`, retry/backoff 30s→1h cap, DEAD_LETTER DLQ,
+  append-only attempt receipts incl. NOT_CONFIGURED, operator replay;
+  transport config-gated `Integration:Dispatcher:Enabled`, default off =
+  nothing sent); S-E15.2 typed adapters for all 7 points (payment,
+  marketplace/OMS, logistics, e-invoice/e-way, bank, SSO, import/export
+  — IMPORT_EXPORT system type added) with NOT_CONFIGURED registered
+  defaults + deterministic Fake* contract-test adapters, **no vendor
+  named/invented, no live vendor call**; S-E15.3 import/export pipeline
+  (CSV/JSON parse, mapping templates incl. attr.* passthrough, per-entity
+  validation, dry-run report, COMMIT_VALID/ALL_OR_NOTHING partial-commit,
+  staged rows + ImportRowsCommitted event for the owning service, export
+  CSV/JSON + SHA-256 hash + HOURLY/DAILY/WEEKLY schedule); S-E15.4
+  event→webhook routing consumer on anaya.events (#, tenant-scoped from
+  payload, exact/`Prefix.*`/`*` patterns, versioned envelope, dedupe per
+  webhook+source event, own events skipped); S-E15.5 + S-E11.19
+  integration admin `/app/integration` (health, adapter catalogue,
+  systems, subscriptions, failure queue/DLQ replay, import/export
+  centre, permission-gated).
+- **Carry-overs closed:** S-E12.1 consumer DLQ — shared
+  `ConsumerDeadLetter` (retry queue 30s TTL → main, DLQ after 5,
+  replay by republish; handlers inbox-idempotent) wired into all 46
+  consumer workers, nack-requeue-forever removed everywhere. Existing
+  RabbitMQ queues must be deleted once before restart (inequivalent
+  redeclare). RETURN offline consumer — Returns consumes offline RETURN
+  → RECEIVED return + lines + ReturnReceived (quarantine/POS RETURNED),
+  POS ingestion + FE capture now fail-closed without source sale id +
+  scanned lines; ReturnedValue = capped total allocated by qty, tax
+  split unknown offline (0, cases downstream, never guessed).
+- **Frontend remaining waves:** S-E11.18 onboarding checklist
+  (`/app/onboarding`, resumable; any-code demo verify removed —
+  verification at identity-provider sign-in); S-E11.20 global search
+  (`/app/search`, Ctrl-K routes there, module registry drives nav +
+  search, entity routing phone/barcode/document, recents); S-E11.29
+  audit (`/app/audit` chain verify + delivery trail); S-E11.30 a11y
+  (skip link, focus-visible ring, live regions, 44px targets on new
+  screens, contrast bump); S-E11.31 responsive/theme/print (light/dark
+  toggle persisted, print styles); S-E11.32 i18n (en+hi framework, one
+  en-IN money/date/qty formatter); S-E11.33 shell (env label from
+  config, theme/language controls, registry nav — placeholder "Soon"
+  nav removed); S-E11.34 perf (lookup cache + in-flight dedupe).
+  Consolidated workbenches remain the pattern vs the 182-screen SCR
+  catalogue — individual SCR screens beyond the workbenches are the
+  honest partial (see below).
+- **Permissions 95 → 97:** `integration.dispatch`,
+  `integration.importexport`. Owner/Store Manager inherit.
+  **Re-seed + re-login required.**
+- **DDL:** idempotent Slice 14 block in `16_integration.sql`
+  (webhook_delivery_attempts, import_job_rows, delivery/import/export
+  columns, IMPORT_EXPORT + RETRYING/DEAD_LETTER checks); all 4 SQL
+  copies md5-identical, run once on existing DBs.
+- **Verification:** full `Anaya.sln` Release 0 warnings/0 errors (real
+  path); reflection harness 41/41 (dispatcher lifecycle/backoff/DLQ/
+  replay, signer verify/tamper/stale, routing patterns, 7 adapters
+  NOT_CONFIGURED + fake contracts, import validation/partial-commit/
+  dry-run/phone-first, export hash, DLQ budget, permissions 97);
+  tests in code (Integration Slice14Tests, Identity catalog 97).
+  Frontend: `tsc --noEmit` clean, Vitest 188/188 (6 new), ESLint clean
+  on touched files, `next build` green incl. /app/integration, /search,
+  /onboarding, /audit. `dotnet test` cannot run in this VM.
+- **Partials flagged:** Slice 11 engine-enforcement wiring (approvals/
+  workflows/numbering/calendar/data-scope/stock-gate/UoM/kit consumers)
+  NOT in Slice 14 scope per plan — deferred honestly, unchanged.
+  182-screen catalogue: consolidated workbenches per module, not 182
+  individual SCR screens. Import commit stages rows + event; owning-
+  service appliers (Catalog/Customer/Inventory) are the follow-on.
+  Report-delivery intents can now route via webhooks; email/SMS sending
+  still placeholder (no vendor). Search is registry + entity routing,
+  no cross-entity server index. Hindi covers shell/shop-floor strings,
+  not every screen. DLQ replay is RabbitMQ republish (runbook in
+  INTEGRATION_EXIT_CHECK), no in-app DLQ browser for consumer queues.
+- **Not verified live:** Postgres DDL/EF, RabbitMQ routing/DLQ/retry
+  queues + queue-redeclare step, dispatcher HTTP to a real configured
+  endpoint + signature verification by receiver, gateway routing to
+  /integration/api/ops, permission re-seed, browser pages, offline
+  RETURN end-to-end on a device. Live proof: INTEGRATION/RETURNS/POS
+  exit-check Slice 14 addenda + FRONTEND_EXIT_CHECK.
+- **Logical end:** Slices 1–14 built. Remaining program items are
+  Babi decisions (e-commerce build-vs-buy, vendor freezes for the 7
+  points, M01 sign-off, 17.8) + live proof on his machine + the future
+  C# SLM agent phase. Not pushed — awaiting Babi's check-in approval.

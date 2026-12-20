@@ -544,6 +544,27 @@ public sealed class IngestOfflineBatchCommandHandler
                 lineOutcomes);
         }
 
+        // Slice 14: offline RETURN must name the source sale and carry
+        // scanned lines, or Returns would have to guess — refused here
+        // with a reason, document stays on the device for a manager.
+        if (type == OfflineIngestion.ReturnDocument
+            && (!Guid.TryParse(doc.Reference, out var returnSaleId)
+                || returnSaleId == Guid.Empty
+                || doc.Lines.Count == 0
+                || doc.Lines.Any(l => l.SkuId == Guid.Empty || l.Qty <= 0)))
+        {
+            entry.Reject("RETURN_INCOMPLETE",
+                "Offline return needs the source sale id as reference and " +
+                "scanned lines (SKU + qty). Process it online with a manager " +
+                "or recapture it with lines.");
+            device.RecordIngestion(doc.DeviceSequence, now);
+            await _uow.SaveChangesAsync(ct);
+            return new IngestDocumentResult(doc.ClientDocumentId,
+                doc.DeviceSequence, "REJECTED", null, doc.InvoiceNumber,
+                businessDate, entry.ReasonCode, entry.Reason, conflicts,
+                lineOutcomes);
+        }
+
         // Handheld stock documents must carry their scanned lines
         // (Slice 7): a line-less count/receive/pick/deduct cannot post
         // downstream and is refused here with a reason, never guessed.

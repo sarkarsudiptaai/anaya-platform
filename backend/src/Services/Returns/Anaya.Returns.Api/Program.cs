@@ -79,7 +79,7 @@ builder.Services.AddSwaggerGen(options =>
     });
 });
 
-// No event consumers in this service: Returns owns the return document and
+// Slice 14 adds the offline RETURN consumer; otherwise: Returns owns the return document and
 // publishes its own events (ReturnReceived, ReturnInspected, ReturnRestocked,
 // ReturnDisposed, ReturnRefunded, ReturnExchanged — all carrying the
 // receiving store, required at receipt since 2026-12-19, and the final
@@ -89,6 +89,9 @@ builder.Services.AddSwaggerGen(options =>
 // release/dispose, exchange replacement out). POS consumes ReturnReceived
 // to mark the original sale RETURNED — that consumer lives in POS, not here.
 builder.Services.AddHostedService<OutboxRelayWorker>();
+// Slice 14: offline RETURN consumer (S-E4.5 carry-over).
+builder.Services.AddScoped<Anaya.Returns.Application.Consumers.PosOfflineReturnHandler>();
+builder.Services.AddHostedService<PosOfflineReturnConsumerWorker>();
 builder.Services.AddHealthChecks().AddDbContextCheck<ReturnsDbContext>("returns-db");
 
 var app = builder.Build();

@@ -27,6 +27,12 @@ public sealed class ImportJob : IAuditable
     public int TotalRows { get; private set; }
     public int ProcessedRows { get; private set; }
     public int FailedRows { get; private set; }
+    // Slice 14 S-E15.3 pipeline fields.
+    public string? MappingJson { get; private set; }
+    public string CommitPolicy { get; private set; } = "COMMIT_VALID";
+    public bool DryRun { get; private set; }
+    public string? ValidationReportJson { get; private set; }
+    public int CommittedRows { get; private set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }
@@ -149,6 +155,28 @@ public sealed class ImportJob : IAuditable
         }
 
         Status = Failed;
+        return Result.Success();
+    }
+
+    /// <summary>Slice 14: pipeline configuration + validation outcome.</summary>
+    public Result ConfigurePipeline(string? mappingJson, string commitPolicy, bool dryRun)
+    {
+        var policy = (commitPolicy ?? "COMMIT_VALID").Trim().ToUpperInvariant();
+        if (policy is not ("COMMIT_VALID" or "ALL_OR_NOTHING"))
+            return Result.Failure(Errors.Validation(
+                "CommitPolicy must be COMMIT_VALID or ALL_OR_NOTHING."));
+        MappingJson = mappingJson; CommitPolicy = policy; DryRun = dryRun;
+        return Result.Success();
+    }
+
+    public Result RecordValidation(int total, int valid, int invalid,
+        int committed, string reportJson)
+    {
+        if (Status is Completed or Failed)
+            return Result.Failure(Errors.Validation("Job is already finished."));
+        TotalRows = total; ProcessedRows = valid; FailedRows = invalid;
+        CommittedRows = committed; ValidationReportJson = reportJson;
+        Status = DryRun ? Completed : (invalid > 0 && CommitPolicy == "ALL_OR_NOTHING" && committed == 0 ? Failed : Completed);
         return Result.Success();
     }
 }

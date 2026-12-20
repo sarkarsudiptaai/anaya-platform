@@ -1,7 +1,7 @@
 namespace Anaya.Identity.Domain;
 
 /// <summary>
-/// The platform permission catalog (blueprint section 8): 95 codes, seeded as one
+/// The platform permission catalog (blueprint section 8): 97 codes, seeded as one
 /// permission row per code for every new tenant, plus the four standard roles and
 /// their v1 mappings. Roles are just named bundles of these codes — a service
 /// never checks a role name, only the <c>perm</c> claims in the JWT.
@@ -163,8 +163,11 @@ public static class PermissionCatalog
     // Integration.
     public const string IntegrationRead = "integration.read";
     public const string IntegrationWrite = "integration.write";
+    // Slice 14: dispatch/replay + import/export pipeline operation.
+    public const string IntegrationDispatch = "integration.dispatch";
+    public const string IntegrationImportExport = "integration.importexport";
 
-    /// <summary>All 95 codes (89 through Slice 12 + 6 Slice 13 engines).</summary>
+    /// <summary>All 97 codes (89 through Slice 12 + 6 Slice 13 engines).</summary>
     public static readonly IReadOnlyList<string> All = new[]
     {
         TenantsManage, UsersManage, RolesManage, PermissionsManage, StoresManage, ApprovalLimitsManage,
@@ -195,7 +198,7 @@ public static class PermissionCatalog
         ExceptionsRead, ExceptionsWrite, ExceptionsRuleManage, ExceptionsExecuteApprove,
         ReportingRead, ReportingWrite, ReportingSnapshotManage,
         PlatformConfigRead, PlatformConfigManage, PlatformApprovalAct,
-        IntegrationRead, IntegrationWrite,
+        IntegrationRead, IntegrationWrite, IntegrationDispatch, IntegrationImportExport,
     };
 
     // Standard roles (v1 mapping — changeable later via SetRolePermissions).
@@ -209,7 +212,7 @@ public static class PermissionCatalog
     public const string CashierName = "Cashier";
     public const string StockKeeperName = "Stock Keeper";
 
-    /// <summary>All 95 codes.</summary>
+    /// <summary>All 97 codes.</summary>
     public static readonly IReadOnlyList<string> OwnerPermissions = All;
 
     /// <summary>All except the four identity.*.manage codes for tenants, users, roles and permissions.</summary>

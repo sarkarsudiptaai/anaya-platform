@@ -97,7 +97,7 @@ public abstract class LoyaltyConsumerWorker<TEvent> : BackgroundService
         _connection = factory.CreateConnection();
         _channel = _connection.CreateModel();
         _channel.ExchangeDeclare(Exchange, ExchangeType.Topic, durable: true);
-        _channel.QueueDeclare(Queue, durable: true, exclusive: false, autoDelete: false);
+        ConsumerDeadLetter.DeclareConsumerQueue(_channel, Queue); // Slice 14 S-E12.1 DLQ+retry
         _channel.QueueBind(Queue, Exchange, RoutingKey);
 
         var consumer = new AsyncEventingBasicConsumer(_channel);
@@ -129,7 +129,7 @@ public abstract class LoyaltyConsumerWorker<TEvent> : BackgroundService
             {
                 _logger.LogWarning("{RoutingKey} failed: {Error}; requeueing.",
                     RoutingKey, result.Error!.Message);
-                channel.BasicNack(args.DeliveryTag, multiple: false, requeue: true);
+                ConsumerDeadLetter.NackOrDeadLetter(channel, args, Queue); // Slice 14 S-E12.1
                 return;
             }
 
@@ -138,7 +138,7 @@ public abstract class LoyaltyConsumerWorker<TEvent> : BackgroundService
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to record {RoutingKey}; requeueing.", RoutingKey);
-            channel.BasicNack(args.DeliveryTag, multiple: false, requeue: true);
+            ConsumerDeadLetter.NackOrDeadLetter(channel, args, Queue); // Slice 14 S-E12.1
         }
     }
 

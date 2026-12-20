@@ -18,6 +18,8 @@ public interface IIntegrationDbContext
     DbSet<WebhookDelivery> WebhookDeliveries { get; }
     DbSet<ImportJob> ImportJobs { get; }
     DbSet<ExportJob> ExportJobs { get; }
+    DbSet<WebhookDeliveryAttempt> WebhookDeliveryAttempts { get; }
+    DbSet<ImportJobRow> ImportJobRows { get; }
     DbSet<OutboxEvent> OutboxEvents { get; }
     DbSet<InboxEvent> InboxEvents { get; }
 

@@ -258,3 +258,14 @@ With the §5 ALTER applied (or a fresh schema) and Returns running:
    returns.return_lines;` shows the snapshot stored at receipt, and the
    outbox payloads in §5's query carry `storeId` + `lines` on every
    outcome event.
+
+## Slice 14 addendum — offline RETURN consumer (2026-12-20, NOT live-proven)
+
+Offline RETURN (capped, source sale id as reference, scanned
+skuId:qty lines) ingested by POS → Returns creates RECEIVED return
+`RET-OFF-…` + lines (ReturnedValue = capped total by qty, tax split
+unknown = 0) and emits ReturnReceived → Inventory quarantine + POS sale
+RETURNED. Missing sale id/lines: POS ingestion rejects
+RETURN_INCOMPLETE (stays on device); a malformed event reaching Returns
+fails to retry/DLQ (`returns.pos-offline-return.dlq`), never guessed.
+Redelivery is a no-op (inbox + idempotency key).

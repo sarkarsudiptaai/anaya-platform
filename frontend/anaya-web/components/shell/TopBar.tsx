@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import SyncBadge from "./SyncBadge";
+import { useRouter } from "next/navigation";
+import { readLocale, storeLocale, t, type Locale } from "@/lib/i18n";
 
 export type TopBarProps = {
   tenant: string;
@@ -78,8 +80,7 @@ function Switcher({
 
 /**
  * Top bar: brand mark, search (Ctrl/Cmd+K focuses it), TENANT / COMPANY /
- * ROLE switcher pills, notification bell, avatar. Search is a placeholder
- * input for now — it filters nothing yet.
+ * ROLE switcher pills, notification bell, avatar. Search routes to /app/search (module registry + entity routing).
  */
 export default function TopBar({
   tenant,
@@ -89,7 +90,31 @@ export default function TopBar({
   notificationCount,
 }: TopBarProps) {
   const [query, setQuery] = useState("");
+  const [locale, setLocale] = useState<Locale>(() =>
+    typeof window === "undefined" ? "en" : readLocale());
+  const [theme, setTheme] = useState<"dark" | "light">(() => {
+    if (typeof window === "undefined") return "dark";
+    const stored = window.localStorage.getItem("anaya-theme");
+    return stored === "light" ? "light" : "dark";
+  });
   const searchRef = useRef<HTMLInputElement>(null);
+  const router = useRouter();
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const toggleTheme = () => {
+    const next = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    document.documentElement.dataset.theme = next;
+    try { window.localStorage.setItem("anaya-theme", next); } catch { /* pref */ }
+  };
+  const toggleLocale = () => {
+    const next: Locale = locale === "en" ? "hi" : "en";
+    setLocale(next);
+    storeLocale(next);
+    router.refresh();
+  };
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -116,7 +141,7 @@ export default function TopBar({
             Anaya Living
           </span>
           <span className="block text-[10px] tracking-[2px] text-muted">
-            PRODUCTION
+            {process.env.NEXT_PUBLIC_ANAYA_ENV ?? "PRODUCTION"}
           </span>
         </span>
       </Link>
@@ -127,7 +152,13 @@ export default function TopBar({
           type="search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search shops, goods, bills, reports…"
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              router.push(`/app/search?q=${encodeURIComponent(query)}`);
+            }
+          }}
+          placeholder={t(locale, "search")}
           aria-label="Search shops, goods, bills, reports"
           className="w-full min-w-0 bg-transparent text-sm text-ink outline-none placeholder:text-muted"
         />
@@ -146,6 +177,16 @@ export default function TopBar({
           placeholder
         />
         <Switcher label="ROLE" value={roleLabel} href="/app/dashboard/owner" />
+        <button type="button" onClick={toggleTheme}
+          aria-label={`${t(locale, "theme")}: ${theme}`}
+          className="flex h-9 items-center justify-center rounded-full border border-panel-border bg-panel px-2 text-xs text-ink focus-visible:ring-2 focus-visible:ring-teal-400">
+          {theme === "dark" ? "Light" : "Dark"}
+        </button>
+        <button type="button" onClick={toggleLocale}
+          aria-label={`${t(locale, "language")}: ${locale}`}
+          className="flex h-9 items-center justify-center rounded-full border border-panel-border bg-panel px-2 text-xs text-ink focus-visible:ring-2 focus-visible:ring-teal-400">
+          {locale === "en" ? "हिंदी" : "EN"}
+        </button>
         <button
           type="button"
           aria-label={`${notificationCount} notifications`}

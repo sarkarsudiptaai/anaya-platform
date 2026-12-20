@@ -5,14 +5,16 @@ import { usePathname } from "next/navigation";
 import { useState } from "react";
 
 
+// Slice 14 (S-E11.20): nav is generated from the module registry
+// (lib/search-shared) — same source as global search, permission-gated.
+import { MODULE_REGISTRY, readRecents } from "@/lib/search-shared";
+import { readLocale, t } from "@/lib/i18n";
+
 type NavItem = {
   label: string;
   href: string;
   badge?: number;
-  /** Screens not built yet link to '#' and are marked "Soon". */
   placeholder?: boolean;
-  /** Permission required to see this item (S-E11.1). Legacy pos.write
-   * implies pos.sell/pos.day.open only, mirroring the backend. */
   permission?: string;
 };
 
@@ -30,83 +32,20 @@ type NavGroup = {
   items: NavItem[];
 };
 
-const NAV_GROUPS: NavGroup[] = [
-  {
-    heading: null,
-    items: [
-      { label: "Home", href: "/app/dashboard/owner" },
-      {
-        label: "Approvals",
-        href: "/app/admin",
-        permission: "platform.approval.act",
-      },
-      { label: "All sections", href: "#", placeholder: true },
-    ],
-  },
-  {
-    heading: "Till",
-    items: [
-      { label: "Sell at POS", href: "/app/pos/sell", permission: "pos.sell" },
-      { label: "Handle a return", href: "/app/pos/return", permission: "returns.read" },
-      { label: "Close the day", href: "/app/pos/close-day", permission: "pos.day.close" },
-    ],
-  },
-  {
-    heading: "Customers",
-    items: [
-      { label: "Customers & loyalty", href: "/app/customers", permission: "customer.read" },
-    ],
-  },
-  {
-    heading: "Orders & delivery",
-    items: [
-      { label: "Orders, POD & settlement", href: "/app/orders", permission: "orders.read" },
-    ],
-  },
-  {
-    heading: "Stock",
-    items: [
-      { label: "Receive stock", href: "/app/stock/receive", permission: "procurement.read" },
-      { label: "Check stock", href: "/app/stock/check", permission: "inventory.read" },
-      { label: "Stock depth", href: "/app/stock/depth", permission: "inventory.read" },
-      { label: "Handheld scanning", href: "/app/handheld", permission: "pos.handheld.read" },
-    ],
-  },
-  {
-    heading: "Money",
-    items: [
-      { label: "Finance books", href: "/app/finance", permission: "finance.read" },
-      { label: "GST & ITC", href: "/app/gst", permission: "gst.read" },
-    ],
-  },
-  {
-    heading: "Data & Insight",
-    items: [
-      { label: "Catalog", href: "/app/catalog", permission: "catalog.read" },
-      { label: "Planning & forecast", href: "/app/planning", permission: "planning.read" },
-      { label: "Exceptions & approvals", href: "/app/exceptions", permission: "exceptions.read" },
-      { label: "Business reports", href: "/app/reporting", permission: "reporting.read" },
-      { label: "Production", href: "/app/production", permission: "production.read" },
-      { label: "Documents", href: "#", placeholder: true },
-    ],
-  },
-  {
-    heading: "Platform",
-    items: [
-      { label: "Administration & config", href: "/app/admin", permission: "platform.config.read" },
-      { label: "How it connects", href: "#", placeholder: true },
-    ],
-  },
-  {
-    heading: "Administration & Operations",
-    items: [
-      { label: "Shops & companies", href: "#", placeholder: true },
-      { label: "Team & roles", href: "#", placeholder: true },
-      { label: "Tills & devices", href: "/app/devices", permission: "pos.device.read" },
-      { label: "Settings & templates", href: "/app/admin", permission: "platform.config.read" },
-    ],
-  },
-];
+const NAV_GROUPS: NavGroup[] = (() => {
+  const groups: NavGroup[] = [];
+  for (const entry of MODULE_REGISTRY) {
+    let group = groups.find((g) => g.heading === entry.group);
+    if (!group) {
+      group = { heading: entry.group, items: [] };
+      groups.push(group);
+    }
+    group.items.push({
+      label: entry.label, href: entry.href, permission: entry.permission,
+    });
+  }
+  return groups;
+})();
 
 function NavLink({ item, active }: { item: NavItem; active: boolean }) {
   const className = `flex items-center justify-between gap-1.5 rounded-r-md border-l-[3px] px-2.5 py-[7px] text-sm no-underline ${
@@ -162,6 +101,8 @@ export default function LeftNav({
 }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const [recents] = useState<string[]>(() =>
+    typeof window === "undefined" ? [] : readRecents());
 
   function isActive(item: NavItem): boolean {
     if (item.placeholder) return false;
@@ -179,7 +120,7 @@ export default function LeftNav({
         aria-controls="anaya-left-nav"
         className="flex w-full items-center justify-between border-b border-panel-border bg-nav px-4 py-3 text-sm font-semibold text-ink md:hidden"
       >
-        Menu
+        {t(readLocale(), "menu")}
         <span aria-hidden="true">{open ? "▴" : "▾"}</span>
       </button>
       <nav
@@ -209,12 +150,26 @@ export default function LeftNav({
             </div>
           );
         })}
+        {recents.length > 0 && (
+          <div>
+            <h4 className="mx-2 mb-1.5 mt-[18px] text-[11px] uppercase tracking-[1.5px] text-faint">
+              Recent
+            </h4>
+            {recents.map((href) => {
+              const entry = MODULE_REGISTRY.find((e) => e.href === href);
+              return entry ? (
+                <NavLink key={href} item={{ label: entry.label, href }}
+                  active={pathname === href} />
+              ) : null;
+            })}
+          </div>
+        )}
         <div className="mx-2 mt-5 border-t border-panel-border pt-3 text-[13px] text-muted">
           <span
             className="mr-1.5 inline-block h-2 w-2 rounded-full bg-success"
             aria-hidden="true"
           />
-          All systems normal
+          {t(readLocale(), "allSystemsNormal")}
         </div>
       </nav>
     </div>

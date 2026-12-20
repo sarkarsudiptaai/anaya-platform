@@ -22,6 +22,8 @@ public sealed class ExternalSystem : IAuditable
     public const string EInvoice = "EINVOICE";
     public const string Bank = "BANK";
     public const string Sso = "SSO";
+    // Slice 14: the 7th point gets its own type (was unrepresentable).
+    public const string ImportExport = "IMPORT_EXPORT";
 
     public const string Active = "ACTIVE";
     public const string Inactive = "INACTIVE";
@@ -73,10 +75,10 @@ public sealed class ExternalSystem : IAuditable
             ? string.Empty
             : systemType.Trim().ToUpperInvariant();
         if (resolvedType is not Payment and not Marketplace and not Logistics
-            and not EInvoice and not Bank and not Sso)
+            and not EInvoice and not Bank and not Sso and not ImportExport)
         {
             return Result<ExternalSystem>.Failure(Errors.Validation(
-                "SystemType must be PAYMENT, MARKETPLACE, LOGISTICS, EINVOICE, BANK or SSO."));
+                "SystemType must be PAYMENT, MARKETPLACE, LOGISTICS, EINVOICE, BANK, SSO or IMPORT_EXPORT."));
         }
 
         var resolvedUrl = string.IsNullOrWhiteSpace(baseUrl)

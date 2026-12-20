@@ -16,6 +16,10 @@ export default async function AppShell({ children }: { children: React.ReactNode
   const permissions = session?.permissions ?? [];
   return (
     <div className="flex min-h-screen flex-col bg-shell text-ink">
+      <a href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-accent focus:px-3 focus:py-2 focus:text-shell">
+        Skip to main content
+      </a>
       <TopBar
         tenant={DEMO.tenant.name}
         company={
@@ -33,7 +37,7 @@ export default async function AppShell({ children }: { children: React.ReactNode
       />
       <div className="flex flex-1 flex-col items-start md:flex-row">
         <LeftNav permissions={permissions} signedIn={session !== null} />
-        <main className="w-full min-w-0 flex-1 px-4 py-4 md:max-w-[1180px] md:px-6 md:py-6">
+        <main id="main-content" tabIndex={-1} className="w-full min-w-0 flex-1 px-4 py-4 md:max-w-[1180px] md:px-6 md:py-6">
           {children}
         </main>
       </div>

@@ -196,3 +196,82 @@ COMMENT ON TABLE inbox_events IS 'Events received from other services, processed
 
 CREATE INDEX idx_inbox_events_tenant_id ON inbox_events (tenant_id);
 CREATE INDEX idx_inbox_events_status ON inbox_events (status);
+
+-- ============================================================================
+-- Slice 14 (2026-12-20) — integration dispatcher/adapters + import/export
+-- pipeline (S-E15.1–S-E15.5). Idempotent: run once on existing DBs.
+-- External points stay placeholders: no vendor named, secrets are
+-- references only (integration_configs), dispatcher sends only when
+-- Integration:Dispatcher:Enabled=true.
+-- ============================================================================
+SET search_path TO integration;
+
+-- 7th point gets its own system type.
+ALTER TABLE external_systems DROP CONSTRAINT IF EXISTS external_systems_system_type_check;
+ALTER TABLE external_systems ADD CONSTRAINT external_systems_system_type_check
+    CHECK (system_type IN ('PAYMENT','MARKETPLACE','LOGISTICS','EINVOICE','BANK','SSO','IMPORT_EXPORT'));
+
+ALTER TABLE webhooks ADD COLUMN IF NOT EXISTS payload_version integer NOT NULL DEFAULT 1;
+
+ALTER TABLE webhook_deliveries DROP CONSTRAINT IF EXISTS webhook_deliveries_status_check;
+ALTER TABLE webhook_deliveries ADD CONSTRAINT webhook_deliveries_status_check
+    CHECK (status IN ('PENDING','DELIVERED','FAILED','RETRYING','DEAD_LETTER'));
+ALTER TABLE webhook_deliveries ADD COLUMN IF NOT EXISTS event_type text;
+ALTER TABLE webhook_deliveries ADD COLUMN IF NOT EXISTS source_event_id text;
+ALTER TABLE webhook_deliveries ADD COLUMN IF NOT EXISTS payload_version integer NOT NULL DEFAULT 1;
+ALTER TABLE webhook_deliveries ADD COLUMN IF NOT EXISTS next_attempt_at timestamptz;
+ALTER TABLE webhook_deliveries ADD COLUMN IF NOT EXISTS response_status_code integer;
+ALTER TABLE webhook_deliveries ADD COLUMN IF NOT EXISTS signature text;
+ALTER TABLE webhook_deliveries ADD COLUMN IF NOT EXISTS dead_lettered_at timestamptz;
+ALTER TABLE webhook_deliveries ADD COLUMN IF NOT EXISTS replay_count integer NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_due
+    ON webhook_deliveries (status, next_attempt_at);
+CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_source
+    ON webhook_deliveries (webhook_id, source_event_id);
+
+CREATE TABLE IF NOT EXISTS webhook_delivery_attempts (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    webhook_delivery_id uuid NOT NULL REFERENCES webhook_deliveries (id),
+    attempt_number integer NOT NULL,
+    outcome text NOT NULL CHECK (outcome IN ('DELIVERED','FAILED','NOT_CONFIGURED')),
+    response_status_code integer,
+    error text,
+    signature text,
+    attempted_at timestamptz NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid,
+    updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_attempts_delivery
+    ON webhook_delivery_attempts (webhook_delivery_id);
+
+ALTER TABLE import_jobs ADD COLUMN IF NOT EXISTS mapping_json jsonb;
+ALTER TABLE import_jobs ADD COLUMN IF NOT EXISTS commit_policy text NOT NULL DEFAULT 'COMMIT_VALID';
+ALTER TABLE import_jobs ADD COLUMN IF NOT EXISTS dry_run boolean NOT NULL DEFAULT false;
+ALTER TABLE import_jobs ADD COLUMN IF NOT EXISTS validation_report_json jsonb;
+ALTER TABLE import_jobs ADD COLUMN IF NOT EXISTS committed_rows integer NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS import_job_rows (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    import_job_id uuid NOT NULL REFERENCES import_jobs (id),
+    row_number integer NOT NULL,
+    row_json jsonb NOT NULL,
+    status text NOT NULL CHECK (status IN ('COMMITTED','REJECTED','DRY_RUN_VALID')),
+    error text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid,
+    updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_import_rows_job ON import_job_rows (import_job_id);
+
+ALTER TABLE export_jobs ADD COLUMN IF NOT EXISTS format text NOT NULL DEFAULT 'CSV';
+ALTER TABLE export_jobs ADD COLUMN IF NOT EXISTS content_hash text;
+ALTER TABLE export_jobs ADD COLUMN IF NOT EXISTS schedule_cron text;
+ALTER TABLE export_jobs ADD COLUMN IF NOT EXISTS next_run_at timestamptz;
+ALTER TABLE export_jobs ADD COLUMN IF NOT EXISTS row_count integer NOT NULL DEFAULT 0;

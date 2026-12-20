@@ -1009,3 +1009,21 @@ public sealed record ProductionActualRecorded(Guid TenantId, Guid WorkOrderId, G
 public sealed record ReportDeliveryIntentRecorded(Guid TenantId, Guid ScheduleId,
     string ReportCode, string RecipientRole, string Channel, string IntentStatus,
     DateTimeOffset OccurredAt);
+
+// ---------------------------------------------------------------------------
+// Slice 14 integration dispatcher/adapters (E15). External points stay
+// placeholders: these events record dispatcher/import outcomes inside
+// Anaya; no vendor is named and no live vendor call is implied.
+// ---------------------------------------------------------------------------
+
+public sealed record WebhookDeliveryDeadLettered(Guid TenantId, Guid DeliveryId,
+    Guid WebhookId, string? EventType, int Attempts, string? LastError,
+    DateTimeOffset OccurredAt);
+
+public sealed record ImportRowsCommitted(Guid TenantId, Guid ImportJobId,
+    string EntityType, int CommittedRows, int RejectedRows,
+    DateTimeOffset OccurredAt);
+
+public sealed record ExportGenerated(Guid TenantId, Guid ExportJobId,
+    string EntityType, string Format, int RowCount, string ContentHash,
+    DateTimeOffset OccurredAt);

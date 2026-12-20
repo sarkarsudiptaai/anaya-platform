@@ -362,7 +362,7 @@ Exceptions/Reporting/Production — AI timing answered 2026-12-20
 RQ-06/RQ-08/17.8 if open.
 Not pushed — awaiting Babi's check-in approval.
 
-## Slice 13 — Planning / Exceptions / Reporting / Production (built 2026-12-20, not checked in)
+## Slice 13 — Planning / Exceptions / Reporting / Production (built 2026-12-20, checked in as `1939f8bf`)
 
 Deterministic engines only. AI direction (Babi, 2026-12-20, verbatim):
 "We will not use python rathen we will create small agents with AI
@@ -387,3 +387,33 @@ exit-check addenda. Next: Slice 14 Integration dispatcher/adapters +
 remaining frontend; e-commerce build-vs-buy is not a Slice 14 gate per
 plan (still Babi's when reached). Not pushed — awaiting Babi's check-in
 approval.
+
+## Slice 14 — Integration dispatcher/adapters + remaining frontend (built 2026-12-20, not checked in)
+
+Slice 13 checked in as `1939f8bf`. Babi 2026-12-20: "Ok complete till
+14 make logical end." Slice 14 built locally, nothing pushed: signed
+webhook dispatcher (HMAC-SHA256, retry/backoff, DEAD_LETTER DLQ,
+append-only receipts, operator replay; transport config-gated, default
+off — nothing sent), typed adapters for all 7 external points
+(payment, marketplace/OMS, logistics, e-invoice/e-way, bank, SSO,
+import/export) as NOT_CONFIGURED placeholders + fake contract tests —
+no vendor named/frozen, no live vendor call. E-commerce build-vs-buy
+NOT frozen: reversible default is channel adapter only, no storefront
+built (flagged for Babi). Import/export pipeline (mapping, validation,
+dry-run, partial-commit, staged rows + event, export hash/schedule),
+event→webhook routing tenant-scoped with versioned envelopes,
+`/app/integration` admin. Carry-overs closed: consumer DLQ on all 46
+workers (retry queue + DLQ; delete old RabbitMQ queues once before
+restart), offline RETURN consumer in Returns. Frontend waves:
+onboarding checklist (any-code demo verify removed), global search +
+registry nav, audit page, a11y/responsive/theme/print, i18n en+hi,
+shell polish, lookup-cache perf. Permissions 95 → 97 — re-seed +
+re-login. DDL Slice 14 block in 16_integration, all 4 copies
+md5-identical, run once. Full solution Release 0/0, harness 41/41,
+frontend tsc/Vitest 188/188/ESLint/next build green. Partials: 182 SCR
+screens remain consolidated workbenches; import appliers downstream;
+Slice 11 engine-enforcement wiring deferred (outside Slice 14 scope).
+Live proof owed on Babi's machine. Program logical end: Slices 1–14
+built; remaining = Babi decisions (e-commerce, vendor freezes, M01,
+17.8), live proof, future C# SLM agent phase. Not pushed — awaiting
+Babi's check-in approval.

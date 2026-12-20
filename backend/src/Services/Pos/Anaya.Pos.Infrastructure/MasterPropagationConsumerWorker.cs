@@ -95,7 +95,7 @@ public sealed class MasterPropagationConsumerWorker : BackgroundService
         _connection = factory.CreateConnection();
         _channel = _connection.CreateModel();
         _channel.ExchangeDeclare(Exchange, ExchangeType.Topic, durable: true);
-        _channel.QueueDeclare(Queue, durable: true, exclusive: false, autoDelete: false);
+        ConsumerDeadLetter.DeclareConsumerQueue(_channel, Queue); // Slice 14 S-E12.1 DLQ+retry
         foreach (var key in RoutingKeys) _channel.QueueBind(Queue, Exchange, key);
         var consumer = new AsyncEventingBasicConsumer(_channel);
         consumer.Received += OnMessageAsync;
@@ -200,13 +200,13 @@ public sealed class MasterPropagationConsumerWorker : BackgroundService
             {
                 _logger.LogWarning("Master event {RoutingKey} failed: {Error}; requeueing.",
                     args.RoutingKey, result.Error!.Message);
-                channel.BasicNack(args.DeliveryTag, multiple: false, requeue: true);
+                ConsumerDeadLetter.NackOrDeadLetter(channel, args, Queue); // Slice 14 S-E12.1
             }
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to record master event; requeueing.");
-            channel.BasicNack(args.DeliveryTag, multiple: false, requeue: true);
+            ConsumerDeadLetter.NackOrDeadLetter(channel, args, Queue); // Slice 14 S-E12.1
         }
     }
 

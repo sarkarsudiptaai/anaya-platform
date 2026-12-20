@@ -85,6 +85,9 @@ builder.Services.AddSwaggerGen(options =>
 // outbox relay runs. The tenant-override registration above stays in place
 // for the first consumer (§7).
 builder.Services.AddHostedService<OutboxRelayWorker>();
+// Slice 14 (E15): signed dispatcher worker + event->webhook router.
+builder.Services.AddHostedService<WebhookDispatcherWorker>();
+builder.Services.AddHostedService<EventRouterConsumerWorker>();
 builder.Services.AddHealthChecks().AddDbContextCheck<IntegrationDbContext>("integration-db");
 
 var app = builder.Build();

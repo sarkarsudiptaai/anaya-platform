@@ -46,6 +46,8 @@ public sealed class IntegrationDbContext : DbContext, IIntegrationDbContext, IUn
     public DbSet<WebhookDelivery> WebhookDeliveries => Set<WebhookDelivery>();
     public DbSet<ImportJob> ImportJobs => Set<ImportJob>();
     public DbSet<ExportJob> ExportJobs => Set<ExportJob>();
+    public DbSet<WebhookDeliveryAttempt> WebhookDeliveryAttempts => Set<WebhookDeliveryAttempt>();
+    public DbSet<ImportJobRow> ImportJobRows => Set<ImportJobRow>();
     public DbSet<OutboxEvent> OutboxEvents => Set<OutboxEvent>();
     public DbSet<InboxEvent> InboxEvents => Set<InboxEvent>();
 
@@ -57,6 +59,8 @@ public sealed class IntegrationDbContext : DbContext, IIntegrationDbContext, IUn
         ConfigureWebhookDelivery(modelBuilder.Entity<WebhookDelivery>());
         ConfigureImportJob(modelBuilder.Entity<ImportJob>());
         ConfigureExportJob(modelBuilder.Entity<ExportJob>());
+        ConfigureAttempt(modelBuilder.Entity<WebhookDeliveryAttempt>());
+        ConfigureImportRow(modelBuilder.Entity<ImportJobRow>());
         ConfigureOutbox(modelBuilder.Entity<OutboxEvent>());
         ConfigureInbox(modelBuilder.Entity<InboxEvent>());
     }
@@ -123,7 +127,7 @@ public sealed class IntegrationDbContext : DbContext, IIntegrationDbContext, IUn
     {
         ConfigureAuditable(e, "external_systems", tb =>
         {
-            tb.HasCheckConstraint("CK_ExternalSystems_SystemType", "system_type IN ('PAYMENT', 'MARKETPLACE', 'LOGISTICS', 'EINVOICE', 'BANK', 'SSO')");
+            tb.HasCheckConstraint("CK_ExternalSystems_SystemType", "system_type IN ('PAYMENT', 'MARKETPLACE', 'LOGISTICS', 'EINVOICE', 'BANK', 'SSO', 'IMPORT_EXPORT')");
             tb.HasCheckConstraint("CK_ExternalSystems_Status", "status IN ('ACTIVE', 'INACTIVE')");
         });
         e.Property(x => x.Code).HasColumnName("code");
@@ -164,6 +168,7 @@ public sealed class IntegrationDbContext : DbContext, IIntegrationDbContext, IUn
         e.Property(x => x.EventType).HasColumnName("event_type");
         e.Property(x => x.TargetUrl).HasColumnName("target_url");
         e.Property(x => x.Status).HasColumnName("status");
+        e.Property(x => x.PayloadVersion).HasColumnName("payload_version");
         // A webhook subscription belongs to its system. Restrict — a
         // subscription must never disappear with its system.
         e.HasOne<ExternalSystem>()
@@ -177,13 +182,22 @@ public sealed class IntegrationDbContext : DbContext, IIntegrationDbContext, IUn
     private void ConfigureWebhookDelivery(EntityTypeBuilder<WebhookDelivery> e)
     {
         ConfigureAuditable(e, "webhook_deliveries", tb =>
-            tb.HasCheckConstraint("CK_WebhookDeliveries_Status", "status IN ('PENDING', 'DELIVERED', 'FAILED')"));
+            tb.HasCheckConstraint("CK_WebhookDeliveries_Status", "status IN ('PENDING', 'DELIVERED', 'FAILED', 'RETRYING', 'DEAD_LETTER')"));
         e.Property(x => x.WebhookId).HasColumnName("webhook_id");
         e.Property(x => x.Payload).HasColumnName("payload").HasColumnType("jsonb");
         e.Property(x => x.Status).HasColumnName("status");
         e.Property(x => x.Attempts).HasColumnName("attempts");
         e.Property(x => x.LastError).HasColumnName("last_error");
         e.Property(x => x.DeliveredAt).HasColumnName("delivered_at");
+        e.Property(x => x.EventType).HasColumnName("event_type");
+        e.Property(x => x.SourceEventId).HasColumnName("source_event_id");
+        e.Property(x => x.PayloadVersion).HasColumnName("payload_version");
+        e.Property(x => x.NextAttemptAt).HasColumnName("next_attempt_at");
+        e.Property(x => x.ResponseStatusCode).HasColumnName("response_status_code");
+        e.Property(x => x.Signature).HasColumnName("signature");
+        e.Property(x => x.DeadLetteredAt).HasColumnName("dead_lettered_at");
+        e.Property(x => x.ReplayCount).HasColumnName("replay_count");
+        e.HasIndex(x => new { x.WebhookId, x.SourceEventId });
         // A delivery attempt belongs to its webhook. Restrict — delivery
         // history must never disappear with its subscription.
         e.HasOne<Webhook>()
@@ -205,6 +219,11 @@ public sealed class IntegrationDbContext : DbContext, IIntegrationDbContext, IUn
         e.Property(x => x.TotalRows).HasColumnName("total_rows");
         e.Property(x => x.ProcessedRows).HasColumnName("processed_rows");
         e.Property(x => x.FailedRows).HasColumnName("failed_rows");
+        e.Property(x => x.MappingJson).HasColumnName("mapping_json").HasColumnType("jsonb");
+        e.Property(x => x.CommitPolicy).HasColumnName("commit_policy");
+        e.Property(x => x.DryRun).HasColumnName("dry_run");
+        e.Property(x => x.ValidationReportJson).HasColumnName("validation_report_json").HasColumnType("jsonb");
+        e.Property(x => x.CommittedRows).HasColumnName("committed_rows");
         e.HasIndex(x => x.TenantId);
     }
 
@@ -215,7 +234,44 @@ public sealed class IntegrationDbContext : DbContext, IIntegrationDbContext, IUn
         e.Property(x => x.EntityType).HasColumnName("entity_type");
         e.Property(x => x.Status).HasColumnName("status");
         e.Property(x => x.FileLocation).HasColumnName("file_location");
+        e.Property(x => x.Format).HasColumnName("format");
+        e.Property(x => x.ContentHash).HasColumnName("content_hash");
+        e.Property(x => x.ScheduleCron).HasColumnName("schedule_cron");
+        e.Property(x => x.NextRunAt).HasColumnName("next_run_at");
+        e.Property(x => x.RowCount).HasColumnName("row_count");
         e.HasIndex(x => x.TenantId);
+    }
+
+    private void ConfigureAttempt(EntityTypeBuilder<WebhookDeliveryAttempt> e)
+    {
+        ConfigureAuditable(e, "webhook_delivery_attempts", tb =>
+            tb.HasCheckConstraint("CK_Attempts_Outcome", "outcome IN ('DELIVERED', 'FAILED', 'NOT_CONFIGURED')"));
+        e.Property(x => x.WebhookDeliveryId).HasColumnName("webhook_delivery_id");
+        e.Property(x => x.AttemptNumber).HasColumnName("attempt_number");
+        e.Property(x => x.Outcome).HasColumnName("outcome");
+        e.Property(x => x.ResponseStatusCode).HasColumnName("response_status_code");
+        e.Property(x => x.Error).HasColumnName("error");
+        e.Property(x => x.Signature).HasColumnName("signature");
+        e.Property(x => x.AttemptedAt).HasColumnName("attempted_at");
+        e.HasOne<WebhookDelivery>().WithMany()
+            .HasForeignKey(x => x.WebhookDeliveryId)
+            .OnDelete(DeleteBehavior.Restrict);
+        e.HasIndex(x => x.WebhookDeliveryId);
+    }
+
+    private void ConfigureImportRow(EntityTypeBuilder<ImportJobRow> e)
+    {
+        ConfigureAuditable(e, "import_job_rows", tb =>
+            tb.HasCheckConstraint("CK_ImportRows_Status", "status IN ('COMMITTED', 'REJECTED', 'DRY_RUN_VALID')"));
+        e.Property(x => x.ImportJobId).HasColumnName("import_job_id");
+        e.Property(x => x.RowNumber).HasColumnName("row_number");
+        e.Property(x => x.RowJson).HasColumnName("row_json").HasColumnType("jsonb");
+        e.Property(x => x.Status).HasColumnName("status");
+        e.Property(x => x.Error).HasColumnName("error");
+        e.HasOne<ImportJob>().WithMany()
+            .HasForeignKey(x => x.ImportJobId)
+            .OnDelete(DeleteBehavior.Restrict);
+        e.HasIndex(x => x.ImportJobId);
     }
 
     private void ConfigureOutbox(EntityTypeBuilder<OutboxEvent> e)

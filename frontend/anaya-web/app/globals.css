@@ -16,7 +16,7 @@
   --anaya-ink: #e2e8f0;
   --anaya-ink-strong: #f8fafc;
   --anaya-muted: #94a3b8;
-  --anaya-faint: #64748b;
+  --anaya-faint: #94a3b8;
   --anaya-accent: #14b8a6;
   --anaya-accent-dark: #0f766e;
   --anaya-accent-soft: #2dd4bf;
@@ -92,4 +92,23 @@ html[data-theme="light"] {
   a {
     color: var(--anaya-accent-soft);
   }
+}
+
+/* Slice 14 (S-E11.30/31): WCAG 2.2 AA shell gates — visible focus,
+   reduced motion, print styles, stronger faint-text contrast. */
+:focus-visible {
+  outline: 2px solid var(--anaya-accent-soft);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+@media print {
+  header, nav, button { display: none !important; }
+  body { background: #fff; color: #000; }
+  main { max-width: none !important; }
 }

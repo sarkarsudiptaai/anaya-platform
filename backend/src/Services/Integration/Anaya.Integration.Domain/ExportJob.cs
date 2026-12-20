@@ -24,6 +24,12 @@ public sealed class ExportJob : IAuditable
     public string EntityType { get; private set; } = string.Empty;
     public string Status { get; private set; } = Pending;
     public string? FileLocation { get; private set; }
+    // Slice 14 S-E15.3 export pipeline / scheduling fields.
+    public string Format { get; private set; } = "CSV";
+    public string? ContentHash { get; private set; }
+    public string? ScheduleCron { get; private set; }
+    public DateTimeOffset? NextRunAt { get; private set; }
+    public int RowCount { get; private set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }
@@ -94,4 +100,28 @@ public sealed class ExportJob : IAuditable
         Status = Failed;
         return Result.Success();
     }
+
+    /// <summary>Slice 14: generated export receipt (content itself is
+    /// returned to the caller / stored by the file seam, hash kept here).</summary>
+    public Result RecordGenerated(string format, int rowCount, string contentHash,
+        string fileLocation, string? scheduleCron, DateTimeOffset? nextRunAt)
+    {
+        var fmt = (format ?? "CSV").Trim().ToUpperInvariant();
+        if (fmt is not ("CSV" or "JSON"))
+            return Result.Failure(Errors.Validation("Format must be CSV or JSON."));
+        Format = fmt; RowCount = rowCount; ContentHash = contentHash;
+        FileLocation = fileLocation; ScheduleCron = scheduleCron;
+        NextRunAt = nextRunAt; Status = Completed;
+        return Result.Success();
+    }
+
+    /// <summary>Daily/weekly schedule shorthand → next run (cron stored verbatim).</summary>
+    public static DateTimeOffset? NextRunFor(string? schedule, DateTimeOffset now)
+        => (schedule ?? string.Empty).Trim().ToUpperInvariant() switch
+        {
+            "DAILY" => now.AddDays(1),
+            "WEEKLY" => now.AddDays(7),
+            "HOURLY" => now.AddHours(1),
+            _ => null,
+        };
 }

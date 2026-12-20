@@ -58,6 +58,22 @@ public static class DependencyInjection
         services.AddScoped<IInboxStore, EfInboxStore>();
         services.AddScoped<IOutboxWriter, OutboxWriter>();
         services.AddScoped<IWebhookDispatcher, LogOnlyWebhookDispatcher>();
+        // Slice 14 (E15): dispatcher transport (config-gated), secret
+        // resolver, ops service, typed adapters (NOT_CONFIGURED defaults —
+        // no vendor frozen, no live call), new repositories.
+        services.AddHttpClient("anaya-webhooks");
+        services.AddScoped<IWebhookTransport, HttpWebhookTransport>();
+        services.AddScoped<IWebhookSecretResolver, ConfigWebhookSecretResolver>();
+        services.AddScoped<IntegrationOpsService>();
+        services.AddScoped<IWebhookDeliveryAttemptRepository, WebhookDeliveryAttemptRepository>();
+        services.AddScoped<IImportJobRowRepository, ImportJobRowRepository>();
+        services.AddScoped<IPaymentGatewayAdapter, NotConfiguredPaymentAdapter>();
+        services.AddScoped<IMarketplaceAdapter, NotConfiguredMarketplaceAdapter>();
+        services.AddScoped<ILogisticsAdapter, NotConfiguredLogisticsAdapter>();
+        services.AddScoped<IEInvoiceAdapter, NotConfiguredEInvoiceAdapter>();
+        services.AddScoped<IBankAdapter, NotConfiguredBankAdapter>();
+        services.AddScoped<ISsoAdapter, NotConfiguredSsoAdapter>();
+        services.AddScoped<IImportExportAdapter, NotConfiguredImportExportAdapter>();
         return services;
     }
 

@@ -186,3 +186,40 @@ Python analytics layer. This service itself has **no consumers**.
   Jobs: PENDING / RUNNING / COMPLETED / FAILED.
 - URL rule: BaseUrl (optional) and TargetUrl (required) must be valid absolute
   http(s) URLs — enforced in factory and validators.
+
+## Slice 14 addendum — dispatcher/adapters/import-export (2026-12-20, NOT live-proven)
+
+Prereqs: run the Slice 14 block in `sql/16_integration.sql` once;
+re-seed permissions (97: +`integration.dispatch`,
+`integration.importexport`) + re-login. **RabbitMQ:** consumer queues
+changed shape (S-E12.1 retry/DLQ) — delete existing consumer queues
+once before restarting services, or declare fails as inequivalent.
+Poison flow: fail → `<queue>.retry` (30s TTL) → main, 5 retries →
+`<queue>.dlq`. Replay = republish DLQ messages back to the main queue
+(management UI / shovel); handlers are inbox-idempotent.
+
+1. `GET /integration/api/ops/adapters` → 7 points, NOT_CONFIGURED note.
+   Typed calls (e.g. POST `/integration/api/ops/adapters/payment/authorize`)
+   answer NOT_CONFIGURED — no vendor frozen, nothing sent.
+2. Register system (type IMPORT_EXPORT accepted) + webhook
+   `PosSaleCompleted` → your test receiver. With dispatcher disabled
+   (default): POST `/integration/api/ops/dispatch/run` → notConfigured
+   count, receipt outcome NOT_CONFIGURED, delivery stays PENDING.
+3. Set `Integration:WebhookSigningSecret` + `Integration:Dispatcher:Enabled=true`,
+   dispatch again → receiver gets HMAC-signed versioned envelope
+   (`X-Anaya-Signature: t=…,v1=…`); verify signature receiver-side.
+   Point webhook at a 500 endpoint → RETRYING with backoff → after 5
+   attempts DEAD_LETTER + WebhookDeliveryDeadLettered event; replay via
+   POST `/integration/api/ops/deliveries/{id}/replay` (integration.dispatch).
+4. Publish/raise a domain event → matching subscription gets a delivery
+   (tenant-scoped; other tenant's subscription gets nothing); redelivery
+   creates no duplicate.
+5. Import dry-run: POST `/integration/api/ops/import/run`
+   {entityType:"SKU", format:"CSV", content:"code,name,mrp\nSKU1,Soap,45\nSKU2,,30\n",
+   dryRun:true} → 1 valid/1 invalid, 0 committed. Commit with
+   COMMIT_VALID → 1 staged row + ImportRowsCommitted event;
+   ALL_OR_NOTHING → 0 committed.
+6. Export: POST `/integration/api/ops/export/run` → CSV content +
+   contentHash + schedule nextRunAt.
+7. Frontend `/app/integration`: health, adapters, systems, webhooks,
+   failure queue replay, import/export centre (permission-gated).

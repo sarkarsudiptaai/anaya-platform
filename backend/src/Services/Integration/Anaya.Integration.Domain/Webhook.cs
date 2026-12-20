@@ -24,6 +24,8 @@ public sealed class Webhook : IAuditable
     public string EventType { get; private set; } = string.Empty;
     public string TargetUrl { get; private set; } = string.Empty;
     public string Status { get; private set; } = Active;
+    /// <summary>Slice 14 S-E15.4: payload contract version stamped on deliveries.</summary>
+    public int PayloadVersion { get; private set; } = 1;
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }
@@ -67,6 +69,25 @@ public sealed class Webhook : IAuditable
 
         return Result<Webhook>.Success(new Webhook(externalSystemId,
             eventType.Trim(), targetUrl.Trim()));
+    }
+
+    /// <summary>Slice 14 S-E15.4: subscription pattern match — exact,
+    /// "*" (all), or "Prefix.*" (event family). Tenant scoping is the
+    /// query filter's job; this only decides the event-type match.</summary>
+    public bool MatchesEvent(string eventType)
+    {
+        if (Status != Active || string.IsNullOrWhiteSpace(eventType)) return false;
+        if (EventType == "*") return true;
+        if (EventType.EndsWith(".*", StringComparison.Ordinal))
+            return eventType.StartsWith(EventType[..^1], StringComparison.Ordinal);
+        return string.Equals(EventType, eventType, StringComparison.Ordinal);
+    }
+
+    public Result SetPayloadVersion(int version)
+    {
+        if (version < 1) return Result.Failure(Errors.Validation("PayloadVersion must be >= 1."));
+        PayloadVersion = version;
+        return Result.Success();
     }
 
     /// <summary>Event type and target URL are editable, in either status.</summary>

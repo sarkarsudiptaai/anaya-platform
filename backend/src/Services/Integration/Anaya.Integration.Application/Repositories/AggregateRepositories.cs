@@ -25,3 +25,6 @@ public interface IImportJobRepository : IRepository<ImportJob>
 public interface IExportJobRepository : IRepository<ExportJob>
 {
 }
+
+public interface IWebhookDeliveryAttemptRepository : IRepository<WebhookDeliveryAttempt> { }
+public interface IImportJobRowRepository : IRepository<ImportJobRow> { }

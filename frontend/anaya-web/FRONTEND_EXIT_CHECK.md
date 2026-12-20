@@ -358,3 +358,17 @@ Reporting coverage/KPI compute/schedules, Production capacity/MRP/
 routing/subcontract/costing. Backend unreachable shows the honest
 banner, never demo figures. Verified here: tsc clean, Vitest 182/182,
 ESLint clean on touched files, next build green with the four routes.
+
+## Slice 14 addendum — integration admin + shell waves (2026-12-20, NOT live-proven)
+
+`/app/integration` (health/adapters/systems/webhooks/DLQ replay/
+import-export, permission-gated), `/app/search` (Ctrl-K, registry +
+entity routing), `/app/onboarding` (resumable checklist; any-code demo
+verify removed), `/app/audit` (chain verify + delivery trail). Shell:
+registry nav (no "Soon" placeholders), skip link, focus ring, light/
+dark + EN/हिंदी toggles persisted, env label from config, error/
+loading/not-found boundaries. Offline RETURN capture now requires
+source sale id + skuId:qty lines. Verified here: tsc clean, Vitest
+188/188, ESLint clean on touched files, next build green. Live proof
+owed: pages against running stack, keyboard-only sell/return/receive,
+Hindi shop-floor pass, 360/768/desktop layouts.
