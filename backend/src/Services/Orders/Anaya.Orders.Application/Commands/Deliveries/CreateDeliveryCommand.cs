@@ -31,13 +31,21 @@ public sealed class CreateDeliveryCommandHandler
     private readonly IDeliveryRepository _deliveries;
     private readonly IFulfilmentRepository _fulfilments;
     private readonly IUnitOfWork _uow;
+    private readonly IOrderRepository? _orders;
+    private readonly IOrderInvoiceRepository? _invoices;
+    private readonly ICodCollectionRepository? _cod;
 
     public CreateDeliveryCommandHandler(IDeliveryRepository deliveries,
-        IFulfilmentRepository fulfilments, IUnitOfWork uow)
+        IFulfilmentRepository fulfilments, IUnitOfWork uow,
+        IOrderRepository? orders = null, IOrderInvoiceRepository? invoices = null,
+        ICodCollectionRepository? cod = null)
     {
         _deliveries = deliveries;
         _fulfilments = fulfilments;
         _uow = uow;
+        _orders = orders;
+        _invoices = invoices;
+        _cod = cod;
     }
 
     public async Task<Result<DeliveryResponse>> Handle(CreateDeliveryCommand cmd,
@@ -67,6 +75,30 @@ public sealed class CreateDeliveryCommandHandler
 
         var delivery = created.Value!;
         _deliveries.Add(delivery);
+
+        // Slice 9 (S-E7.12): COD amount due derives from the invoice grand
+        // total (fallback order total) and a collection record opens DUE.
+        if (_orders is not null && _cod is not null)
+        {
+            var order = await _orders.GetByIdAsync(fulfilment.OrderId, ct);
+            if (order is not null && order.PaymentMode == Domain.Order.Cod)
+            {
+                var due = order.TotalAmount;
+                if (_invoices is not null)
+                {
+                    var invoices = await _invoices.ListAsync(
+                        i => i.OrderId == order.Id
+                            && i.Status != Domain.OrderInvoice.Cancelled,
+                        new PaginationParams(1, 1), ct);
+                    if (invoices.Items.Count > 0)
+                        due = invoices.Items[0].GrandTotal - invoices.Items[0].RefundedAmount;
+                }
+                delivery.SetCodAmountDue(due);
+                var collection = Domain.CodCollection.Create(delivery.Id, order.Id, due);
+                if (collection.IsSuccess) _cod.Add(collection.Value!);
+            }
+        }
+
         await _uow.SaveChangesAsync(ct);
         return Result<DeliveryResponse>.Success(DeliveryResponse.From(delivery));
     }

@@ -311,7 +311,7 @@ public sealed class OrdersApiTests : IClassFixture<TestFixture>, IDisposable
             {
                 skuId,
                 qtyOrdered = 2m,
-                unitPrice = 100m,
+                unitPrice = 100m, taxRatePercent = 18m, hsnCode = "0401",
             });
             line.StatusCode.Should().Be(HttpStatusCode.OK);
             var lineBody = await line.Content.ReadFromJsonAsync<JsonElement>();
@@ -420,7 +420,8 @@ public sealed class OrdersApiTests : IClassFixture<TestFixture>, IDisposable
             var inTransitBody = await inTransit.Content.ReadFromJsonAsync<JsonElement>();
             inTransitBody.GetProperty("status").GetString().Should().Be("IN_TRANSIT");
 
-            var delivered = await client.PostAsync($"/api/deliveries/{deliveryId}/delivered", null);
+            var delivered = await client.PostAsJsonAsync($"/api/deliveries/{deliveryId}/delivered",
+                new { recipientName = "Receiver", signatureRef = "sig-ref" });
             delivered.StatusCode.Should().Be(HttpStatusCode.OK);
             var deliveredBody = await delivered.Content.ReadFromJsonAsync<JsonElement>();
             deliveredBody.GetProperty("status").GetString().Should().Be("DELIVERED");
@@ -434,6 +435,9 @@ public sealed class OrdersApiTests : IClassFixture<TestFixture>, IDisposable
             // The order is marked delivered by the operator, then closed.
             var orderDelivered = await client.PostAsync($"/api/orders/{orderId}/delivered", null);
             orderDelivered.StatusCode.Should().Be(HttpStatusCode.OK);
+            // Slice 9: invoice before close (orders.write implies billing.write).
+            var invoice = await client.PostAsync($"/api/orders/{orderId}/invoice", null);
+            invoice.StatusCode.Should().Be(HttpStatusCode.OK);
             var closed = await client.PostAsync($"/api/orders/{orderId}/close", null);
             closed.StatusCode.Should().Be(HttpStatusCode.OK);
             var closedBody = await closed.Content.ReadFromJsonAsync<JsonElement>();
@@ -573,7 +577,7 @@ public sealed class OrdersApiTests : IClassFixture<TestFixture>, IDisposable
             {
                 skuId = Guid.NewGuid(),
                 qtyOrdered = 2m,
-                unitPrice = 100m,
+                unitPrice = 100m, taxRatePercent = 18m, hsnCode = "0401",
             });
             await client.PostAsJsonAsync("/api/credit-checks", new
             {
@@ -642,7 +646,7 @@ public sealed class OrdersApiTests : IClassFixture<TestFixture>, IDisposable
             {
                 skuId = Guid.NewGuid(),
                 qtyOrdered = 5m,
-                unitPrice = 100m,
+                unitPrice = 100m, taxRatePercent = 18m, hsnCode = "0401",
             });
             var lineBody = await line.Content.ReadFromJsonAsync<JsonElement>();
             var lineId = lineBody.GetProperty("id").GetGuid();
@@ -800,7 +804,7 @@ public sealed class OrdersApiTests : IClassFixture<TestFixture>, IDisposable
             {
                 skuId = Guid.NewGuid(),
                 qtyOrdered = 1m,
-                unitPrice = 100m,
+                unitPrice = 100m, taxRatePercent = 18m, hsnCode = "0401",
             });
 
             // The check approves while the customer is ACTIVE…

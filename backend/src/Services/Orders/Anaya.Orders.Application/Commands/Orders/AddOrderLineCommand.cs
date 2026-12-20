@@ -57,7 +57,8 @@ public sealed class AddOrderLineCommandHandler
         }
 
         var created = Domain.OrderLine.Create(cmd.OrderId, cmd.Request.SkuId,
-            cmd.Request.QtyOrdered, cmd.Request.UnitPrice);
+            cmd.Request.QtyOrdered, cmd.Request.UnitPrice, cmd.Request.TaxRatePercent,
+            cmd.Request.HsnCode);
         if (created.IsFailure)
         {
             return Result<OrderLineResponse>.Failure(created.Error!);

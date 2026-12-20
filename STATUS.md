@@ -255,10 +255,10 @@ Live proof (Postgres, RabbitMQ, gateway, enrolled handheld, camera/
 wedge/printer hardware) still owed on Babi's machine. Next: Slice 8
 inventory depth on scan truth.
 
-## Slice 8 — inventory depth (built 2026-12-20, not checked in)
+## Slice 8 — inventory depth (built 2026-12-20, checked in as `0af31aa1`)
 
-Slice 7 checked in as `ea70cc38`. Slice 8 built in template + frontend,
-nothing pushed: allocation dispatch → in-transit → receipt confirmation
+Slice 7 checked in as `ea70cc38`. Slice 8 built in template + frontend
+and checked in as `0af31aa1`: allocation dispatch → in-transit → receipt confirmation
 (no teleport, variance cased), batch balances + FEFO + recall quarantine
 + trace, replenishment parameters + signal engine → pending suggestion
 with linkage (human approval), cycle-count recount/SoD, adjustment
@@ -272,3 +272,23 @@ BUILD_NOTES Slice 8. Verification: Anaya.sln Release 0/0, harness
 15/15 new facts, regression 450 pass / 10 pre-existing stale fails,
 frontend tsc/vitest 163/163/lint/next build green. Live proof owed on
 Babi's machine. Next: Slice 9 billing + delivery + POD + settlement.
+
+## Slice 9 — billing + delivery + POD + settlement (built 2026-12-20, not checked in)
+
+Slice 8 checked in as `0af31aa1`. Slice 9 built locally, nothing pushed:
+home-delivery address/slot/serviceability/source, delivery charge rules
+derived into totals, order tax invoice (server serial per store+FY, GST
+breakup fail-closed), pick/pack record with short-pick visibility,
+dispatch challan/manifest (AWB/e-way placeholder), rider assignment +
+out-for-delivery + POD (OTP hash-only/signature/photo, offline replay),
+failed delivery + reattempt + RTO stock leg (Inventory IN + quarantine),
+partial delivery with pro-rata refund, returns pickup / exchange visit,
+partial allocation + backorder + substitution + cancel-after-pick,
+tracking + notification placeholder log, COD collection + courier
+settlement with maker-checker, channel-order ingestion staging,
+`/app/orders` screen. Permissions 66 → 70 (re-seed + re-login); Slice 9
+SQL block in 09_orders, all copies diff-identical, run once on existing
+DBs. Partials in BUILD_NOTES Slice 9. Verification: Anaya.sln Release
+0/0, harness 16/16 new facts, frontend tsc/vitest 165/165/lint/next
+build green. Live proof owed on Babi's machine. Next: Slice 10 customer
+/ loyalty identity (D-3 identity-key freeze is Babi's input at start).

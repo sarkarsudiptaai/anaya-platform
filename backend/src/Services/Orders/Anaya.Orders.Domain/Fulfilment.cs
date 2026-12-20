@@ -18,6 +18,7 @@ public sealed class Fulfilment : IAuditable
     public const string Dispatched = "DISPATCHED";
     public const string Delivered = "DELIVERED";
     public const string Cancelled = "CANCELLED";
+    public const string PartiallyDelivered = "PARTIALLY_DELIVERED";
 
     public Guid Id { get; private set; }
     public Guid TenantId { get; set; }
@@ -27,6 +28,11 @@ public sealed class Fulfilment : IAuditable
     public Guid? WarehouseId { get; private set; }
     public string Status { get; private set; } = Draft;
     public DateTimeOffset? ShippedAt { get; private set; }
+    // Slice 9 (S-E7.6): pack record feeding label + delivery charge.
+    public int? CartonCount { get; private set; }
+    public decimal? WeightKg { get; private set; }
+    public string? Dimensions { get; private set; }
+    public string? PackNote { get; private set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }
@@ -74,6 +80,31 @@ public sealed class Fulfilment : IAuditable
         return Result.Success();
     }
 
+    public Result RecordPack(int cartonCount, decimal? weightKg, string? dimensions, string? note)
+    {
+        if (Status is not (Picked or Packed))
+        {
+            return Result.Failure(Errors.Validation(
+                $"Pack can only be recorded on a PICKED or PACKED fulfilment (current status: {Status})."));
+        }
+
+        if (cartonCount <= 0)
+        {
+            return Result.Failure(Errors.Validation("Carton count must be greater than zero."));
+        }
+
+        if (weightKg is < 0)
+        {
+            return Result.Failure(Errors.Validation("Weight cannot be negative."));
+        }
+
+        CartonCount = cartonCount;
+        WeightKg = weightKg;
+        Dimensions = string.IsNullOrWhiteSpace(dimensions) ? null : dimensions.Trim();
+        PackNote = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
+        return Result.Success();
+    }
+
     public Result MarkPacked()
     {
         if (Status != Picked)
@@ -105,12 +136,24 @@ public sealed class Fulfilment : IAuditable
     }
 
     /// <summary>Marks a DISPATCHED fulfilment delivered (driven by the delivery completing).</summary>
-    public Result MarkDelivered()
+    public Result MarkPartiallyDelivered()
     {
         if (Status != Dispatched)
         {
             return Result.Failure(Errors.Validation(
-                $"Only a DISPATCHED fulfilment can be marked delivered (current status: {Status})."));
+                $"Only a DISPATCHED fulfilment can become PARTIALLY_DELIVERED (current status: {Status})."));
+        }
+
+        Status = PartiallyDelivered;
+        return Result.Success();
+    }
+
+    public Result MarkDelivered()
+    {
+        if (Status is not (Dispatched or PartiallyDelivered))
+        {
+            return Result.Failure(Errors.Validation(
+                $"Only a DISPATCHED or PARTIALLY_DELIVERED fulfilment can be marked delivered (current status: {Status})."));
         }
 
         Status = Delivered;

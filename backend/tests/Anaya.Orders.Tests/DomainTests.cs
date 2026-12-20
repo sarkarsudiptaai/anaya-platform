@@ -925,7 +925,7 @@ public sealed class DomainTests
         delivery.MarkInTransit().IsSuccess.Should().BeTrue();
         delivery.Status.Should().Be(Delivery.InTransit);
 
-        delivery.MarkDelivered().IsSuccess.Should().BeTrue();
+        delivery.MarkDelivered("Receiver", false, "sig-ref", null, null, null, null, null, null).IsSuccess.Should().BeTrue();
         delivery.Status.Should().Be(Delivery.Delivered);
         delivery.DeliveredAt.Should().NotBeNull();
     }
@@ -974,7 +974,7 @@ public sealed class DomainTests
     {
         var delivery = Delivery.Create(Guid.NewGuid(), "Delhivery", null).Value!;
         delivery.MarkInTransit();
-        delivery.MarkDelivered();
+        delivery.MarkDelivered("Receiver", false, "sig-ref", null, null, null, null, null, null);
 
         delivery.MarkFailed().IsFailure.Should().BeTrue();
         delivery.Status.Should().Be(Delivery.Delivered);

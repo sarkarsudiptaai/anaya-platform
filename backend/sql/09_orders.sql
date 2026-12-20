@@ -237,3 +237,216 @@ COMMENT ON TABLE inbox_events IS 'Events received from other services, each proc
 
 CREATE INDEX idx_inbox_events_tenant ON inbox_events (tenant_id);
 CREATE INDEX idx_inbox_events_status ON inbox_events (status);
+
+-- ============================================================================
+-- Slice 9 — billing + delivery + POD + settlement (E7, 2026-12-20)
+-- Existing DBs: run this whole block once (all statements are idempotent:
+-- ADD COLUMN IF NOT EXISTS / CREATE TABLE IF NOT EXISTS / constraint swap).
+-- Fresh DBs: runs after the base schema above in the same file.
+-- ============================================================================
+
+-- Orders: home-delivery / billing fields (S-E7.1/S-E7.10).
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS fulfilment_type text NOT NULL DEFAULT 'STANDARD';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_mode text NOT NULL DEFAULT 'PREPAID';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS source_type text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_name text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_phone text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_address text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_city text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_pincode text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_latitude numeric(10,7);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_longitude numeric(10,7);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_slot_id uuid;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_charge numeric(18,2) NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS cod_fee numeric(18,2) NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS promise_date date;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancel_reason text;
+ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_status_check;
+ALTER TABLE orders ADD CONSTRAINT orders_status_check CHECK (status IN ('DRAFT', 'CONFIRMED', 'ALLOCATED', 'PARTIALLY_ALLOCATED', 'PICKED', 'PACKED', 'DISPATCHED', 'DELIVERED', 'PARTIALLY_DELIVERED', 'CLOSED', 'CANCELLED'));
+
+-- Order lines: tax snapshot + delivery outcome split (S-E7.2/S-E7.5).
+ALTER TABLE order_lines ADD COLUMN IF NOT EXISTS tax_rate_percent numeric(9,4);
+ALTER TABLE order_lines ADD COLUMN IF NOT EXISTS hsn_code text;
+ALTER TABLE order_lines ADD COLUMN IF NOT EXISTS qty_delivered numeric(18,4) NOT NULL DEFAULT 0;
+ALTER TABLE order_lines ADD COLUMN IF NOT EXISTS qty_refused numeric(18,4) NOT NULL DEFAULT 0;
+ALTER TABLE order_lines ADD COLUMN IF NOT EXISTS qty_damaged numeric(18,4) NOT NULL DEFAULT 0;
+
+-- Fulfilments: pack record (S-E7.6) + partial status.
+ALTER TABLE fulfilments ADD COLUMN IF NOT EXISTS carton_count integer;
+ALTER TABLE fulfilments ADD COLUMN IF NOT EXISTS weight_kg numeric(18,4);
+ALTER TABLE fulfilments ADD COLUMN IF NOT EXISTS dimensions text;
+ALTER TABLE fulfilments ADD COLUMN IF NOT EXISTS pack_note text;
+ALTER TABLE fulfilments DROP CONSTRAINT IF EXISTS fulfilments_status_check;
+ALTER TABLE fulfilments ADD CONSTRAINT fulfilments_status_check CHECK (status IN ('DRAFT', 'PICKED', 'PACKED', 'DISPATCHED', 'DELIVERED', 'PARTIALLY_DELIVERED', 'CANCELLED'));
+ALTER TABLE fulfilment_lines ADD COLUMN IF NOT EXISTS qty_picked numeric(18,4);
+ALTER TABLE fulfilment_lines ADD COLUMN IF NOT EXISTS short_reason text;
+
+-- Deliveries: rider, attempts, failure/RTO, POD evidence (S-E7.3–S-E7.5).
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS rider_id uuid;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS rider_name text;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS rider_phone text;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS attempt_count integer NOT NULL DEFAULT 0;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS failure_reason text;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS next_attempt_at timestamptz;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS pod_recipient_name text;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS pod_otp_verified boolean NOT NULL DEFAULT false;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS pod_otp_hash text;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS pod_otp_expires_at timestamptz;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS pod_signature_ref text;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS pod_photo_ref text;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS pod_latitude numeric(10,7);
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS pod_longitude numeric(10,7);
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS pod_captured_at timestamptz;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS pod_captured_by uuid;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS pod_idempotency_key text;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS cod_amount_due numeric(18,2) NOT NULL DEFAULT 0;
+ALTER TABLE deliveries DROP CONSTRAINT IF EXISTS deliveries_status_check;
+ALTER TABLE deliveries ADD CONSTRAINT deliveries_status_check CHECK (status IN ('CREATED', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'DELIVERED', 'PARTIALLY_DELIVERED', 'FAILED', 'RTO_INITIATED', 'RTO_RECEIVED'));
+
+CREATE TABLE IF NOT EXISTS delivery_slots (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL,
+    store_id uuid, slot_date date NOT NULL, start_time time NOT NULL,
+    end_time time NOT NULL, capacity integer NOT NULL CHECK (capacity > 0),
+    booked_count integer NOT NULL DEFAULT 0 CHECK (booked_count >= 0),
+    is_active boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1);
+CREATE INDEX IF NOT EXISTS idx_delivery_slots_tenant_date ON delivery_slots (tenant_id, slot_date);
+
+CREATE TABLE IF NOT EXISTS serviceable_areas (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL,
+    pincode text NOT NULL, store_id uuid, area_name text,
+    is_active boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1);
+CREATE INDEX IF NOT EXISTS idx_serviceable_areas_tenant_pincode ON serviceable_areas (tenant_id, pincode);
+
+CREATE TABLE IF NOT EXISTS delivery_charge_rules (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL,
+    code text NOT NULL, flat_charge numeric(18,2) NOT NULL DEFAULT 0,
+    free_above_amount numeric(18,2), cod_fee numeric(18,2) NOT NULL DEFAULT 0,
+    per_km_charge numeric(18,2) NOT NULL DEFAULT 0,
+    slot_surcharge numeric(18,2) NOT NULL DEFAULT 0,
+    is_active boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1);
+CREATE INDEX IF NOT EXISTS idx_delivery_charge_rules_tenant_code ON delivery_charge_rules (tenant_id, code);
+
+CREATE TABLE IF NOT EXISTS order_invoices (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL,
+    order_id uuid NOT NULL REFERENCES orders (id), store_id uuid,
+    invoice_number text NOT NULL, series text NOT NULL, serial bigint NOT NULL,
+    status text NOT NULL CHECK (status IN ('ISSUED', 'CANCELLED', 'PARTIALLY_REFUNDED')),
+    goods_total numeric(18,2) NOT NULL, taxable_amount numeric(18,2) NOT NULL,
+    cgst_amount numeric(18,2) NOT NULL DEFAULT 0, sgst_amount numeric(18,2) NOT NULL DEFAULT 0,
+    igst_amount numeric(18,2) NOT NULL DEFAULT 0,
+    delivery_charge numeric(18,2) NOT NULL DEFAULT 0, cod_fee numeric(18,2) NOT NULL DEFAULT 0,
+    grand_total numeric(18,2) NOT NULL, refunded_amount numeric(18,2) NOT NULL DEFAULT 0,
+    payment_mode text NOT NULL DEFAULT 'PREPAID', place_of_supply text,
+    issued_at timestamptz NOT NULL DEFAULT now(),
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_order_invoices_serial ON order_invoices (tenant_id, store_id, series, serial);
+CREATE INDEX IF NOT EXISTS idx_order_invoices_order ON order_invoices (order_id);
+
+CREATE TABLE IF NOT EXISTS order_invoice_lines (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL,
+    invoice_id uuid NOT NULL REFERENCES order_invoices (id),
+    order_line_id uuid NOT NULL, sku_id uuid NOT NULL, hsn_code text,
+    qty numeric(18,4) NOT NULL, unit_price numeric(18,2) NOT NULL,
+    tax_rate_percent numeric(9,4) NOT NULL, taxable_amount numeric(18,2) NOT NULL,
+    tax_amount numeric(18,2) NOT NULL, line_total numeric(18,2) NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1);
+CREATE INDEX IF NOT EXISTS idx_order_invoice_lines_invoice ON order_invoice_lines (invoice_id);
+
+CREATE TABLE IF NOT EXISTS dispatch_documents (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL,
+    fulfilment_id uuid NOT NULL REFERENCES fulfilments (id),
+    order_id uuid NOT NULL, challan_number text NOT NULL, manifest_number text NOT NULL,
+    vehicle_number text, driver_name text, driver_phone text, route_code text,
+    carrier_code text, awb_number text, eway_status text NOT NULL DEFAULT 'NOT_CONFIGURED',
+    gate_pass_number text,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_dispatch_documents_fulfilment ON dispatch_documents (fulfilment_id);
+
+CREATE TABLE IF NOT EXISTS delivery_lines (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL,
+    delivery_id uuid NOT NULL REFERENCES deliveries (id),
+    order_line_id uuid NOT NULL, sku_id uuid NOT NULL,
+    qty_dispatched numeric(18,4) NOT NULL, qty_delivered numeric(18,4) NOT NULL DEFAULT 0,
+    qty_refused numeric(18,4) NOT NULL DEFAULT 0, qty_damaged numeric(18,4) NOT NULL DEFAULT 0,
+    note text,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1,
+    CHECK (qty_delivered + qty_refused + qty_damaged <= qty_dispatched));
+CREATE INDEX IF NOT EXISTS idx_delivery_lines_delivery ON delivery_lines (delivery_id);
+
+CREATE TABLE IF NOT EXISTS cod_collections (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL,
+    delivery_id uuid NOT NULL REFERENCES deliveries (id), order_id uuid NOT NULL,
+    amount_due numeric(18,2) NOT NULL, amount_collected numeric(18,2) NOT NULL DEFAULT 0,
+    status text NOT NULL CHECK (status IN ('DUE', 'COLLECTED', 'SHORT', 'SETTLED')),
+    method text, reference text, collected_by uuid, collected_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_cod_collections_delivery ON cod_collections (delivery_id);
+CREATE INDEX IF NOT EXISTS idx_cod_collections_status ON cod_collections (status);
+
+CREATE TABLE IF NOT EXISTS courier_settlements (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL,
+    courier text NOT NULL, remittance_reference text NOT NULL,
+    expected_amount numeric(18,2) NOT NULL, remitted_amount numeric(18,2) NOT NULL,
+    courier_charge_payable numeric(18,2) NOT NULL DEFAULT 0,
+    status text NOT NULL CHECK (status IN ('DRAFT', 'MATCHED', 'SHORTAGE', 'APPROVED')),
+    approved_by uuid,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1);
+CREATE INDEX IF NOT EXISTS idx_courier_settlements_tenant_ref ON courier_settlements (tenant_id, remittance_reference);
+
+CREATE TABLE IF NOT EXISTS courier_settlement_lines (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL,
+    settlement_id uuid NOT NULL REFERENCES courier_settlements (id),
+    cod_collection_id uuid NOT NULL, amount numeric(18,2) NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1);
+CREATE INDEX IF NOT EXISTS idx_courier_settlement_lines_settlement ON courier_settlement_lines (settlement_id);
+
+CREATE TABLE IF NOT EXISTS pickup_requests (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL,
+    order_id uuid NOT NULL REFERENCES orders (id), return_id uuid, delivery_id uuid,
+    pickup_type text NOT NULL CHECK (pickup_type IN ('RETURN', 'EXCHANGE')),
+    status text NOT NULL CHECK (status IN ('SCHEDULED', 'PICKED_UP', 'FAILED', 'CANCELLED')),
+    slot_id uuid, address text, phone text, courier text, failure_reason text,
+    picked_up_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1);
+CREATE INDEX IF NOT EXISTS idx_pickup_requests_status ON pickup_requests (status);
+
+CREATE TABLE IF NOT EXISTS notification_logs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL,
+    order_id uuid NOT NULL, channel text NOT NULL, template_code text NOT NULL,
+    recipient text NOT NULL, status text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1);
+CREATE INDEX IF NOT EXISTS idx_notification_logs_order ON notification_logs (order_id);
+
+CREATE TABLE IF NOT EXISTS channel_order_imports (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL,
+    channel_id uuid NOT NULL REFERENCES channels (id), external_order_id text NOT NULL,
+    status text NOT NULL CHECK (status IN ('RECEIVED', 'MAPPING_REQUIRED', 'IMPORTED', 'REJECTED')),
+    order_id uuid, mapping_note text, payload_json jsonb NOT NULL DEFAULT '{}',
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_channel_order_imports_external ON channel_order_imports (tenant_id, channel_id, external_order_id);
+CREATE INDEX IF NOT EXISTS idx_channel_order_imports_status ON channel_order_imports (status);
+
+CREATE TABLE IF NOT EXISTS order_line_substitutions (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL,
+    order_line_id uuid NOT NULL REFERENCES order_lines (id),
+    substitute_sku_id uuid NOT NULL, qty numeric(18,4) NOT NULL,
+    reason text, approved_by uuid,
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1);
+CREATE INDEX IF NOT EXISTS idx_order_line_substitutions_line ON order_line_substitutions (order_line_id);

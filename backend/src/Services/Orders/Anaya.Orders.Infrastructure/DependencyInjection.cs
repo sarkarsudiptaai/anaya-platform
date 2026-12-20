@@ -1,5 +1,6 @@
 using Anaya.Orders.Application;
 using Anaya.Orders.Application.Repositories;
+using Anaya.Orders.Application.Services;
 using Anaya.Orders.Infrastructure.Repositories;
 using Anaya.Shared.Kernel;
 using Microsoft.EntityFrameworkCore;
@@ -48,6 +49,31 @@ public static class DependencyInjection
         services.AddScoped<IFulfilmentRepository, FulfilmentRepository>();
         services.AddScoped<IFulfilmentLineRepository, FulfilmentLineRepository>();
         services.AddScoped<IDeliveryRepository, DeliveryRepository>();
+        services.AddScoped<IDeliverySlotRepository, DeliverySlotRepository>();
+        services.AddScoped<IServiceableAreaRepository, ServiceableAreaRepository>();
+        services.AddScoped<IDeliveryChargeRuleRepository, DeliveryChargeRuleRepository>();
+        services.AddScoped<IOrderInvoiceRepository, OrderInvoiceRepository>();
+        services.AddScoped<IOrderInvoiceLineRepository, OrderInvoiceLineRepository>();
+        services.AddScoped<IDispatchDocumentRepository, DispatchDocumentRepository>();
+        services.AddScoped<IDeliveryLineRepository, DeliveryLineRepository>();
+        services.AddScoped<ICodCollectionRepository, CodCollectionRepository>();
+        services.AddScoped<ICourierSettlementRepository, CourierSettlementRepository>();
+        services.AddScoped<ICourierSettlementLineRepository, CourierSettlementLineRepository>();
+        services.AddScoped<IPickupRequestRepository, PickupRequestRepository>();
+        services.AddScoped<INotificationLogRepository, NotificationLogRepository>();
+        services.AddScoped<IChannelOrderImportRepository, ChannelOrderImportRepository>();
+        services.AddScoped<IOrderLineSubstitutionRepository, OrderLineSubstitutionRepository>();
+        // Slice 9 placeholder seams: interface + config only, no live vendor.
+        var deliveryOptions = new DeliveryOptions
+        {
+            NotificationProvider = config["Notifications:Provider"],
+            LogisticsProvider = config["Logistics:Provider"],
+            InterStateTax = bool.TryParse(config["Orders:InterStateTax"], out var inter) && inter,
+            PlaceOfSupply = config["Orders:PlaceOfSupply"],
+        };
+        services.AddSingleton(deliveryOptions);
+        services.AddScoped<INotificationGateway, PlaceholderNotificationGateway>();
+        services.AddScoped<ICourierGateway, PlaceholderCourierGateway>();
         services.AddScoped<IInboxStore, EfInboxStore>();
         services.AddScoped<IOutboxWriter, OutboxWriter>();
         return services;

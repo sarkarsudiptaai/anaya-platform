@@ -20,6 +20,20 @@ public interface IOrdersDbContext
     DbSet<Fulfilment> Fulfilments { get; }
     DbSet<FulfilmentLine> FulfilmentLines { get; }
     DbSet<Delivery> Deliveries { get; }
+    DbSet<DeliverySlot> DeliverySlots { get; }
+    DbSet<ServiceableArea> ServiceableAreas { get; }
+    DbSet<DeliveryChargeRule> DeliveryChargeRules { get; }
+    DbSet<OrderInvoice> OrderInvoices { get; }
+    DbSet<OrderInvoiceLine> OrderInvoiceLines { get; }
+    DbSet<DispatchDocument> DispatchDocuments { get; }
+    DbSet<DeliveryLine> DeliveryLines { get; }
+    DbSet<CodCollection> CodCollections { get; }
+    DbSet<CourierSettlement> CourierSettlements { get; }
+    DbSet<CourierSettlementLine> CourierSettlementLines { get; }
+    DbSet<PickupRequest> PickupRequests { get; }
+    DbSet<NotificationLog> NotificationLogs { get; }
+    DbSet<ChannelOrderImport> ChannelOrderImports { get; }
+    DbSet<OrderLineSubstitution> OrderLineSubstitutions { get; }
     DbSet<OutboxEvent> OutboxEvents { get; }
     DbSet<InboxEvent> InboxEvents { get; }
 

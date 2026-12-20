@@ -111,6 +111,9 @@ builder.Services.AddScoped<WarehouseStockTransferReceivedHandler>();
 
 // Slice 7 handheld downstream consumer (offline documents).
 builder.Services.AddScoped<PosOfflineDocumentIngestedHandler>();
+// Slice 9 (S-E7.4/S-E7.5): RTO + refused/damaged goods post IN + quarantine.
+builder.Services.AddScoped<OrderDeliveryRtoReceivedHandler>();
+builder.Services.AddScoped<OrderDeliveryPartiallyDeliveredHandler>();
 builder.Services.AddHostedService<OutboxRelayWorker>();
 builder.Services.AddHostedService<ReservationExpiryWorker>();
 builder.Services.AddHostedService<PosOfflineDocumentIngestedConsumerWorker>();
@@ -130,6 +133,8 @@ builder.Services.AddHostedService<ReturnRefundedConsumerWorker>();
 builder.Services.AddHostedService<ProcurementSupplierReturnCompletedConsumerWorker>();
 builder.Services.AddHostedService<WarehouseStockTransferDispatchedConsumerWorker>();
 builder.Services.AddHostedService<WarehouseStockTransferReceivedConsumerWorker>();
+builder.Services.AddHostedService<OrderDeliveryRtoReceivedConsumerWorker>();
+builder.Services.AddHostedService<OrderDeliveryPartiallyDeliveredConsumerWorker>();
 // All consumers are wired: each event carries its store (GRN and POS events
 // carry StoreId; Production events carry the work order's store — store_id
 // on work_orders, added 2026-12-04; OrderConfirmed carries the fulfilling

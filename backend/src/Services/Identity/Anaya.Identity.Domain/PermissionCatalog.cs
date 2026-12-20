@@ -83,6 +83,12 @@ public static class PermissionCatalog
     // Orders.
     public const string OrdersRead = "orders.read";
     public const string OrdersWrite = "orders.write";
+    // Slice 9 billing/delivery/settlement (E7). Legacy orders.write implies
+    // billing/delivery writes at enforcement, never settlement approval.
+    public const string OrdersBillingWrite = "orders.billing.write";
+    public const string OrdersDeliveryWrite = "orders.delivery.write";
+    public const string OrdersSettlementWrite = "orders.settlement.write";
+    public const string OrdersSettlementApprove = "orders.settlement.approve";
 
     // Returns.
     public const string ReturnsRead = "returns.read";
@@ -133,7 +139,8 @@ public static class PermissionCatalog
         PosStoreUnrestricted, PosDeviceRead, PosDeviceManage, PosOfflineOverride,
         PosPriceOverride, PosTaxOverride, PosHold, PosTraining,
         PosHandheldRead, PosHandheldManage, PosLabelPrint,
-        OrdersRead, OrdersWrite,
+        OrdersRead, OrdersWrite, OrdersBillingWrite, OrdersDeliveryWrite,
+        OrdersSettlementWrite, OrdersSettlementApprove,
         ReturnsRead, ReturnsWrite,
         CustomerRead, CustomerWrite,
         FinanceRead, FinanceWrite,

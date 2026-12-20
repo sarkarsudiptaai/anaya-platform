@@ -1744,7 +1744,7 @@ public sealed class HandlerTests
         world.Outbox.Written.Clear();
 
         var result = await world.MarkDeliveryDeliveredHandler().Handle(
-            new MarkDeliveryDeliveredCommand(delivery.Id), CancellationToken.None);
+            new MarkDeliveryDeliveredCommand(delivery.Id, new PodRequest("Receiver", null, "sig-ref", null, null, null, null, null, null)), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
         result.Value!.Status.Should().Be(Delivery.Delivered);
@@ -1771,7 +1771,7 @@ public sealed class HandlerTests
         var delivery = await world.SeedDeliveryAsync(fulfilment.Id);
 
         var result = await world.MarkDeliveryDeliveredHandler().Handle(
-            new MarkDeliveryDeliveredCommand(delivery.Id), CancellationToken.None);
+            new MarkDeliveryDeliveredCommand(delivery.Id, new PodRequest("Receiver", null, "sig-ref", null, null, null, null, null, null)), CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("validation");
@@ -1792,7 +1792,7 @@ public sealed class HandlerTests
         delivery.MarkInTransit();
 
         var result = await world.MarkDeliveryDeliveredHandler().Handle(
-            new MarkDeliveryDeliveredCommand(delivery.Id), CancellationToken.None);
+            new MarkDeliveryDeliveredCommand(delivery.Id, new PodRequest("Receiver", null, "sig-ref", null, null, null, null, null, null)), CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("not_found");
@@ -1827,7 +1827,7 @@ public sealed class HandlerTests
         await world.MarkDeliveryInTransitHandler().Handle(
             new MarkDeliveryInTransitCommand(delivery.Id), CancellationToken.None);
         await world.MarkDeliveryDeliveredHandler().Handle(
-            new MarkDeliveryDeliveredCommand(delivery.Id), CancellationToken.None);
+            new MarkDeliveryDeliveredCommand(delivery.Id, new PodRequest("Receiver", null, "sig-ref", null, null, null, null, null, null)), CancellationToken.None);
 
         var result = await world.MarkDeliveryFailedHandler().Handle(
             new MarkDeliveryFailedCommand(delivery.Id), CancellationToken.None);

@@ -39,10 +39,11 @@ public sealed class ConfirmOrderCommandHandler
     private readonly IUnitOfWork _uow;
     private readonly IOutboxWriter _outbox;
     private readonly ITenantProvider _tenant;
+    private readonly IDeliverySlotRepository? _slots;
 
     public ConfirmOrderCommandHandler(IOrderRepository orders, IOrderLineRepository lines,
         IB2bCustomerRepository customers, ICreditCheckRepository checks, IUnitOfWork uow,
-        IOutboxWriter outbox, ITenantProvider tenant)
+        IOutboxWriter outbox, ITenantProvider tenant, IDeliverySlotRepository? slots = null)
     {
         _orders = orders;
         _lines = lines;
@@ -51,6 +52,7 @@ public sealed class ConfirmOrderCommandHandler
         _uow = uow;
         _outbox = outbox;
         _tenant = tenant;
+        _slots = slots;
     }
 
     public async Task<Result<OrderResponse>> Handle(ConfirmOrderCommand cmd,
@@ -111,6 +113,26 @@ public sealed class ConfirmOrderCommandHandler
             if (reserved.IsFailure)
             {
                 return Result<OrderResponse>.Failure(reserved.Error!);
+            }
+        }
+
+        // Slice 9 (S-E7.1): home delivery confirms only with address/slot/
+        // source recorded, and the slot capacity is booked at confirm.
+        if (order.FulfilmentType == Domain.Order.HomeDelivery)
+        {
+            if (order.DeliverySlotId is null || string.IsNullOrWhiteSpace(order.DeliveryPincode)
+                || string.IsNullOrWhiteSpace(order.DeliveryAddress))
+                return Result<OrderResponse>.Failure(Errors.Validation(
+                    "Home-delivery order cannot confirm without address, pincode and slot."));
+            if (_slots is not null)
+            {
+                var slot = await _slots.GetByIdAsync(order.DeliverySlotId.Value, ct);
+                if (slot is null)
+                    return Result<OrderResponse>.Failure(Errors.Validation(
+                        "Delivery slot not found."));
+                var booked = slot.Book();
+                if (booked.IsFailure)
+                    return Result<OrderResponse>.Failure(booked.Error!);
             }
         }
 

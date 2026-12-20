@@ -1,5 +1,7 @@
 using Anaya.Orders.Application;
 using Anaya.Orders.Application.Commands.Fulfilments;
+using Anaya.Orders.Application.Commands.DeliveryCycle;
+using Anaya.Orders.Application.Queries.DeliveryCycle;
 using Anaya.Orders.Application.Queries.Fulfilments;
 using Anaya.Shared.Kernel;
 using Anaya.Shared.Security;
@@ -119,6 +121,30 @@ public sealed class FulfilmentsController : ApiControllerBase
         var result = await _sender.Send(new MarkFulfilmentDeliveredCommand(id), ct);
         return ToActionResult(result);
     }
+
+    // Slice 9 (S-E7.6/S-E7.7): pick/pack record + dispatch documentation.
+    [HttpPost("{id:guid}/record-pick")]
+    [RequirePermission("orders.delivery.write")]
+    public async Task<ActionResult<FulfilmentResponse>> RecordPick(Guid id,
+        [FromBody] RecordPickRequest request, CancellationToken ct)
+        => ToActionResult(await _sender.Send(new RecordPickCommand(id, request), ct));
+
+    [HttpPost("{id:guid}/record-pack")]
+    [RequirePermission("orders.delivery.write")]
+    public async Task<ActionResult<FulfilmentResponse>> RecordPack(Guid id,
+        [FromBody] RecordPackRequest request, CancellationToken ct)
+        => ToActionResult(await _sender.Send(new RecordPackCommand(id, request), ct));
+
+    [HttpPost("{id:guid}/dispatch-document")]
+    [RequirePermission("orders.delivery.write")]
+    public async Task<ActionResult<DispatchDocumentResponse>> DispatchDocument(Guid id,
+        [FromBody] CreateDispatchDocumentRequest request, CancellationToken ct)
+        => ToActionResult(await _sender.Send(new CreateDispatchDocumentCommand(id, request), ct));
+
+    [HttpGet("{id:guid}/dispatch-document")]
+    [RequirePermission("orders.read")]
+    public async Task<ActionResult<DispatchDocumentResponse>> GetDispatchDocument(Guid id, CancellationToken ct)
+        => ToActionResult(await _sender.Send(new GetDispatchDocumentQuery(id), ct));
 
     [HttpPost("{id:guid}/cancel")]
     [RequirePermission("orders.write")]

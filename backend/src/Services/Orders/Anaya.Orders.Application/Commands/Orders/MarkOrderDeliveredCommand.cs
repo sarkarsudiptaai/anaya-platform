@@ -6,7 +6,7 @@ using MediatR;
 
 namespace Anaya.Orders.Application.Commands.Orders;
 
-/// <summary>Marks a DISPATCHED order delivered.</summary>
+/// <summary>Marks a DISPATCHED order delivered. Idempotent when POD already marked it DELIVERED (Slice 9).</summary>
 public sealed record MarkOrderDeliveredCommand(Guid OrderId) : ICommand<OrderResponse>;
 
 public sealed class MarkOrderDeliveredCommandValidator
@@ -37,6 +37,11 @@ public sealed class MarkOrderDeliveredCommandHandler
         if (order is null)
         {
             return Result<OrderResponse>.Failure(Errors.NotFound("Order"));
+        }
+
+        if (order.Status == Domain.Order.Delivered)
+        {
+            return Result<OrderResponse>.Success(OrderResponse.From(order));
         }
 
         var moved = order.MarkDelivered();

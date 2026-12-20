@@ -1,5 +1,7 @@
 using Anaya.Orders.Application;
 using Anaya.Orders.Application.Commands.Orders;
+using Anaya.Orders.Application.Commands.DeliveryCycle;
+using Anaya.Orders.Application.Queries.DeliveryCycle;
 using Anaya.Orders.Application.Queries.Orders;
 using Anaya.Shared.Kernel;
 using Anaya.Shared.Security;
@@ -151,6 +153,52 @@ public sealed class OrdersController : ApiControllerBase
         var result = await _sender.Send(new CloseOrderCommand(id), ct);
         return ToActionResult(result);
     }
+
+    // ---- Slice 9 (E7) ----
+    [HttpPost("{id:guid}/delivery-details")]
+    [RequirePermission("orders.delivery.write")]
+    public async Task<ActionResult<OrderResponse>> SetDeliveryDetails(Guid id,
+        [FromBody] SetDeliveryDetailsRequest request, CancellationToken ct)
+        => ToActionResult(await _sender.Send(new SetDeliveryDetailsCommand(id, request), ct));
+
+    [HttpPost("{id:guid}/invoice")]
+    [RequirePermission("orders.billing.write")]
+    public async Task<ActionResult<OrderInvoiceResponse>> GenerateInvoice(Guid id, CancellationToken ct)
+        => ToActionResult(await _sender.Send(new GenerateOrderInvoiceCommand(id), ct));
+
+    [HttpGet("{id:guid}/invoice")]
+    [RequirePermission("orders.read")]
+    public async Task<ActionResult<OrderInvoiceResponse>> GetInvoice(Guid id, CancellationToken ct)
+        => ToActionResult(await _sender.Send(new GetOrderInvoiceQuery(id), ct));
+
+    [HttpGet("{id:guid}/tracking")]
+    [RequirePermission("orders.read")]
+    public async Task<ActionResult<OrderTrackingResponse>> Tracking(Guid id, CancellationToken ct)
+        => ToActionResult(await _sender.Send(new GetOrderTrackingQuery(id), ct));
+
+    [HttpGet("{id:guid}/notifications")]
+    [RequirePermission("orders.read")]
+    public async Task<ActionResult<IReadOnlyList<NotificationLogResponse>>> Notifications(
+        Guid id, CancellationToken ct)
+        => ToActionResult(await _sender.Send(new ListNotificationLogsQuery(id), ct));
+
+    [HttpPost("{id:guid}/allocate-partial")]
+    [RequirePermission("orders.write")]
+    public async Task<ActionResult<OrderResponse>> AllocatePartial(Guid id,
+        [FromBody] AllocatePartialRequest request, CancellationToken ct)
+        => ToActionResult(await _sender.Send(new AllocatePartialOrderCommand(id, request), ct));
+
+    [HttpPost("{id:guid}/lines/{lineId:guid}/substitute")]
+    [RequirePermission("orders.write")]
+    public async Task<ActionResult<OrderLineResponse>> Substitute(Guid id, Guid lineId,
+        [FromBody] SubstituteLineRequest request, CancellationToken ct)
+        => ToActionResult(await _sender.Send(new SubstituteOrderLineCommand(id, lineId, request), ct));
+
+    [HttpPost("{id:guid}/cancel-after-pick")]
+    [RequirePermission("orders.write")]
+    public async Task<ActionResult<OrderResponse>> CancelAfterPick(Guid id,
+        [FromBody] CancelAfterPickRequest request, CancellationToken ct)
+        => ToActionResult(await _sender.Send(new CancelOrderAfterPickCommand(id, request), ct));
 
     [HttpPost("{id:guid}/cancel")]
     [RequirePermission("orders.write")]

@@ -315,6 +315,45 @@ public sealed record OrderDelivered(Guid TenantId, Guid OrderId, Guid Fulfilment
     Guid DeliveryId, string Courier, string? TrackingNumber,
     DateTimeOffset OccurredAt);
 
+// Slice 9 (E7) billing/delivery/POD/settlement events. Payloads are complete
+// statements (no follow-up read): invoice totals for Finance/GST, POD
+// evidence summary, RTO/refusal lines for the Inventory stock leg
+// (post IN + quarantine, same shape as returns L6), COD/settlement money.
+public sealed record OrderInvoiceIssued(Guid TenantId, Guid InvoiceId, Guid OrderId,
+    string InvoiceNumber, Guid? StoreId, decimal GoodsTotal, decimal TaxableAmount,
+    decimal CgstAmount, decimal SgstAmount, decimal IgstAmount,
+    decimal DeliveryCharge, decimal CodFee, decimal GrandTotal,
+    string PaymentMode, DateTimeOffset OccurredAt);
+
+public sealed record OrderDeliveryOutForDelivery(Guid TenantId, Guid DeliveryId,
+    Guid OrderId, Guid FulfilmentId, string? RiderName, int AttemptCount,
+    DateTimeOffset OccurredAt);
+
+public sealed record OrderDeliveryFailed(Guid TenantId, Guid DeliveryId, Guid OrderId,
+    string? Reason, int AttemptCount, DateTimeOffset? NextAttemptAt,
+    DateTimeOffset OccurredAt);
+
+public sealed record OrderDeliveryPartiallyDelivered(Guid TenantId, Guid DeliveryId,
+    Guid OrderId, decimal DeliveredValue, decimal RefundAmount,
+    IReadOnlyList<OrderLineItem> RefusedOrDamagedLines, Guid StoreId,
+    DateTimeOffset OccurredAt);
+
+/// <summary>RTO goods physically back at the fulfilling store: Inventory posts IN + quarantine.</summary>
+public sealed record OrderDeliveryRtoReceived(Guid TenantId, Guid DeliveryId, Guid OrderId,
+    Guid StoreId, IReadOnlyList<OrderLineItem> Lines, DateTimeOffset OccurredAt);
+
+public sealed record OrderCodCollected(Guid TenantId, Guid CodCollectionId, Guid DeliveryId,
+    Guid OrderId, decimal AmountDue, decimal AmountCollected, string Status,
+    DateTimeOffset OccurredAt);
+
+public sealed record CourierSettlementApproved(Guid TenantId, Guid SettlementId,
+    string Courier, decimal ExpectedAmount, decimal RemittedAmount,
+    decimal ShortageAmount, decimal CourierChargePayable, DateTimeOffset OccurredAt);
+
+public sealed record ReturnsPickupReceived(Guid TenantId, Guid PickupId, Guid OrderId,
+    Guid? ReturnId, string PickupType, DateTimeOffset OccurredAt);
+
+
 /// <summary>
 /// Event contracts published by the Returns service (port 5010).
 /// Returns owns the return document: goods come back against a POS sale or an

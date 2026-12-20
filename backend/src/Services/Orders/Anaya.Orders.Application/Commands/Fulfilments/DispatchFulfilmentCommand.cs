@@ -151,7 +151,13 @@ public sealed class DispatchFulfilmentCommandHandler
                 var fulfilmentLines = await FulfilmentLinesHelper.ListAllAsync(
                     _lines, line.FulfilmentId, ct);
                 var fulfilment = await _fulfilments.GetByIdAsync(line.FulfilmentId, ct);
-                if (fulfilment is not null && fulfilment.Status != Domain.Fulfilment.Cancelled)
+                // Slice 9 fix: already-dispatched fulfilments are counted in
+                // QtyFulfilled; including them here double-counted and made
+                // every split fulfilment's second dispatch fail the guard.
+                if (fulfilment is not null && fulfilment.Status is not (
+                    Domain.Fulfilment.Cancelled or Domain.Fulfilment.Dispatched
+                    or Domain.Fulfilment.Delivered
+                    or Domain.Fulfilment.PartiallyDelivered))
                 {
                     planned += fulfilmentLines
                         .Where(fl => fl.OrderLineId == orderLineId)

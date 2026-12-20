@@ -17,6 +17,11 @@ public sealed class FulfilmentLine : IHasTenant, IHasCreatedAt
     /// <summary>References order_lines; in-service FK.</summary>
     public Guid OrderLineId { get; private set; }
     public decimal Qty { get; private set; }
+    // Slice 9 (S-E7.6): ordered qty is Qty; picked/short make a warehouse
+    // shortfall visible to Orders instead of silently dispatching less.
+    public decimal? QtyPicked { get; private set; }
+    public decimal QtyShort => QtyPicked.HasValue ? Qty - QtyPicked.Value : 0;
+    public string? ShortReason { get; private set; }
     public DateTimeOffset CreatedAt { get; set; }
 
     // EF Core.
@@ -55,5 +60,24 @@ public sealed class FulfilmentLine : IHasTenant, IHasCreatedAt
 
         return Result<FulfilmentLine>.Success(new FulfilmentLine(fulfilmentId, orderLineId,
             qty));
+    }
+
+    public Result RecordPick(decimal qtyPicked, string? shortReason)
+    {
+        if (qtyPicked < 0 || qtyPicked > Qty)
+        {
+            return Result.Failure(Errors.Validation(
+                $"Picked qty must be between 0 and the ordered qty {Qty}."));
+        }
+
+        if (qtyPicked < Qty && string.IsNullOrWhiteSpace(shortReason))
+        {
+            return Result.Failure(Errors.Validation(
+                "A short-pick reason is required when picked qty is below ordered qty."));
+        }
+
+        QtyPicked = qtyPicked;
+        ShortReason = qtyPicked < Qty ? shortReason!.Trim() : null;
+        return Result.Success();
     }
 }

@@ -26,6 +26,8 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<HttpContextTenantProvider>();
 builder.Services.AddScoped<ITenantProvider>(sp => sp.GetRequiredService<HttpContextTenantProvider>());
 builder.Services.AddScoped<IOverrideableTenantProvider>(sp => sp.GetRequiredService<HttpContextTenantProvider>());
+builder.Services.AddScoped<HttpContextActorProvider>();
+builder.Services.AddScoped<IActorProvider>(sp => sp.GetRequiredService<HttpContextActorProvider>());
 
 // Cache: Redis when a connection string is configured, in-memory otherwise.
 var redisConnection = builder.Configuration["Redis:ConnectionString"];

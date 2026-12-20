@@ -1,6 +1,8 @@
 using Anaya.Orders.Application;
 using Anaya.Orders.Application.Commands.Deliveries;
+using Anaya.Orders.Application.Commands.DeliveryCycle;
 using Anaya.Orders.Application.Queries.Deliveries;
+using Anaya.Orders.Application.Queries.DeliveryCycle;
 using Anaya.Shared.Kernel;
 using Anaya.Shared.Security;
 using MediatR;
@@ -67,19 +69,61 @@ public sealed class DeliveriesController : ApiControllerBase
         return ToActionResult(result);
     }
 
+    // Slice 9 (S-E7.3): delivered requires POD evidence in the body.
     [HttpPost("{id:guid}/delivered")]
-    [RequirePermission("orders.write")]
-    public async Task<ActionResult<DeliveryResponse>> MarkDelivered(Guid id, CancellationToken ct)
+    [RequirePermission("orders.delivery.write")]
+    public async Task<ActionResult<DeliveryResponse>> MarkDelivered(Guid id,
+        [FromBody] PodRequest? pod, CancellationToken ct)
     {
-        var result = await _sender.Send(new MarkDeliveryDeliveredCommand(id), ct);
+        var result = await _sender.Send(new MarkDeliveryDeliveredCommand(id, pod), ct);
         return ToActionResult(result);
     }
 
     [HttpPost("{id:guid}/failed")]
-    [RequirePermission("orders.write")]
-    public async Task<ActionResult<DeliveryResponse>> MarkFailed(Guid id, CancellationToken ct)
+    [RequirePermission("orders.delivery.write")]
+    public async Task<ActionResult<DeliveryResponse>> MarkFailed(Guid id,
+        [FromBody] FailDeliveryRequest? request, CancellationToken ct)
     {
-        var result = await _sender.Send(new MarkDeliveryFailedCommand(id), ct);
+        var result = await _sender.Send(new FailDeliveryCommand(id,
+            request ?? new FailDeliveryRequest("FAILED", null)), ct);
         return ToActionResult(result);
     }
+
+    [HttpPost("{id:guid}/assign-rider")]
+    [RequirePermission("orders.delivery.write")]
+    public async Task<ActionResult<DeliveryResponse>> AssignRider(Guid id,
+        [FromBody] AssignRiderRequest request, CancellationToken ct)
+        => ToActionResult(await _sender.Send(new AssignRiderCommand(id, request), ct));
+
+    [HttpPost("{id:guid}/out-for-delivery")]
+    [RequirePermission("orders.delivery.write")]
+    public async Task<ActionResult<DeliveryResponse>> OutForDelivery(Guid id, CancellationToken ct)
+        => ToActionResult(await _sender.Send(new MarkOutForDeliveryCommand(id), ct));
+
+    [HttpPost("{id:guid}/pod-otp")]
+    [RequirePermission("orders.delivery.write")]
+    public async Task<ActionResult<PodOtpResponse>> IssuePodOtp(Guid id, CancellationToken ct)
+        => ToActionResult(await _sender.Send(new IssuePodOtpCommand(id), ct));
+
+    [HttpPost("{id:guid}/rto")]
+    [RequirePermission("orders.delivery.write")]
+    public async Task<ActionResult<DeliveryResponse>> InitiateRto(Guid id,
+        [FromBody] RtoRequest request, CancellationToken ct)
+        => ToActionResult(await _sender.Send(new InitiateRtoCommand(id, request), ct));
+
+    [HttpPost("{id:guid}/rto-received")]
+    [RequirePermission("orders.delivery.write")]
+    public async Task<ActionResult<DeliveryResponse>> ReceiveRto(Guid id, CancellationToken ct)
+        => ToActionResult(await _sender.Send(new ReceiveRtoCommand(id), ct));
+
+    [HttpGet("{id:guid}/lines")]
+    [RequirePermission("orders.read")]
+    public async Task<ActionResult<IReadOnlyList<DeliveryLineResponse>>> Lines(Guid id, CancellationToken ct)
+        => ToActionResult(await _sender.Send(new ListDeliveryLinesQuery(id), ct));
+
+    [HttpPost("{id:guid}/cod-collection")]
+    [RequirePermission("orders.settlement.write")]
+    public async Task<ActionResult<CodCollectionResponse>> RecordCod(Guid id,
+        [FromBody] RecordCodCollectionRequest request, CancellationToken ct)
+        => ToActionResult(await _sender.Send(new RecordCodCollectionCommand(id, request), ct));
 }

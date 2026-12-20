@@ -54,6 +54,12 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    heading: "Orders & delivery",
+    items: [
+      { label: "Orders, POD & settlement", href: "/app/orders", permission: "orders.read" },
+    ],
+  },
+  {
     heading: "Stock",
     items: [
       { label: "Receive stock", href: "/app/stock/receive", permission: "procurement.read" },

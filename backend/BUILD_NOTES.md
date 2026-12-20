@@ -1551,3 +1551,76 @@ Stories S-E8.1–S-E8.13, core built, partials exact below.
   green with /app/stock/depth. `dotnet test` cannot run in this VM.
   Not verified live: Postgres DDL/EF translation, RabbitMQ consumers,
   gateway routing, expiry worker against live DB, recall propagation live.
+
+## Slice 9 — billing + delivery + POD + settlement (built 2026-12-20, not checked in)
+
+Stories S-E7.1–S-E7.13, S-E11.8. Slice 8 checked in as `0af31aa1`.
+- **Home delivery (S-E7.1):** address/contact/geo/slot/source on the order
+  (customer identity key NOT assumed — no address master invented),
+  serviceable-pincode master fail-closed, delivery slots with capacity
+  booked at confirm, store-vs-warehouse sourcing recorded.
+- **Invoice (S-E7.2):** order tax invoice at pack/dispatch, server serial
+  per store+FY (`ORD-INV/2026-27/000001`), GST breakup derived from line
+  tax snapshots (fail-closed, no silent 0%; explicit 0 = exempt),
+  tax-inclusive back-calc, CGST/SGST vs IGST by config, one per order,
+  `OrderInvoiceIssued` for Finance/GST. Close blocked without invoice;
+  COD close blocked before collection recorded. Credit release against
+  invoice stays Finance (Slice 12) — partial.
+- **POD (S-E7.3):** delivered requires recipient + verified OTP (hash-only
+  storage, 12h expiry) / signature ref / photo ref; rider assignment,
+  out-for-delivery, attempts, geo, captured-by from JWT, offline POD
+  idempotency-key replay. No vendor invented (refs are opaque).
+- **Failed/RTO (S-E7.4):** reason + reattempt scheduling; RTO initiate →
+  receipt emits stock leg; Inventory consumers post IN + quarantine for
+  RTO and refused/damaged (2 new RabbitMQ queues), never straight to
+  available, negative stock impossible on this leg.
+- **Partial (S-E7.5):** delivery lines delivered/refused/damaged, derived
+  PARTIALLY_DELIVERED (delivery/fulfilment/order), pro-rata goods +
+  delivery-charge refund recorded on invoice, refused stock leg event.
+- **Pick/pack (S-E7.6):** ordered qty on fulfilment lines, picked/short
+  with reason (shortfall visible to Orders), pack record
+  cartons/weight/dimensions feeding label/charge. Dispatch guard
+  double-count fixed (split fulfilment second dispatch previously failed).
+- **Dispatch docs (S-E7.7):** challan + manifest derived server-side,
+  vehicle/driver/route/gate pass; AWB/e-way placeholder NOT_CONFIGURED
+  until a carrier is frozen (Integration Slice 14).
+- **Pickup (S-E7.8):** return pickup + exchange deliver-and-collect visit
+  (exchange must link delivery), receipt emits `ReturnsPickupReceived`;
+  return document stays in Returns.
+- **Allocation (S-E7.9):** partial allocation + explicit backorder +
+  promise date (full-allocation assertion retired as only path),
+  substitution record capped at backorder, cancel-after-pick supervised
+  (approver JWT ≠ creator, reason, reservation release via OrderCancelled).
+- **Charges (S-E7.10):** charge rules flat/free-above/per-km/slot
+  surcharge/COD fee, derived into order total, pro-rata refund on partial.
+- **Tracking/notifications (S-E7.11):** tracking query (status/slot ETA/
+  courier/rider/attempts/invoice), notification intent log config-gated
+  via `INotificationGateway` placeholder — nothing sent, no vendor named.
+- **COD/settlement (S-E7.12):** COD due derived from invoice at delivery
+  creation, collection record (SHORT cased), courier remittance matching
+  (expected derived from collections, shortage cased, courier charge
+  payable), maker-checker approval (JWT approver ≠ creator).
+- **Channel ingestion (S-E7.13):** staging + mapping queue, idempotent
+  import to DRAFT order; marketplace contract placeholder, payload opaque.
+  Finance-owned credit limit/receivable remains Slice 12 — partial
+  (B2B credit gate unchanged in Orders).
+- **Permissions:** catalog 66 → 70 (`orders.billing.write`,
+  `orders.delivery.write`, `orders.settlement.write`,
+  `orders.settlement.approve`; legacy `orders.write` implies
+  billing/delivery only, never settlement approval). Re-seed + re-login.
+- **DDL:** Slice 9 block appended to `sql/09_orders.sql`, all copies
+  diff-identical, idempotent ALTERs — run once on existing DBs.
+- **Frontend:** `/app/orders` (orders, deliveries/POD, COD outstanding,
+  settlement, pickups; honest unreachable state) + nav, `lib/orders-api.ts`.
+- **Verification:** full `Anaya.sln` Release 0 warnings/0 errors (real
+  path); reflection harness Slice 9 facts 16/16; regression Orders
+  HandlerTests 107 pass / 3 pre-existing stale outbox-empty assertions,
+  DomainTests 95/1 pre-existing CreatedAt assertion, ValidatorTests
+  40/6 pre-existing, Identity DomainTests 16/3 pre-existing stale role
+  sets; frontend tsc clean, vitest 165/165, eslint clean on touched
+  files, `next build` green with /app/orders. `dotnet test` cannot run
+  in this VM.
+  Not verified live: Postgres DDL/EF translation, RabbitMQ RTO/refusal
+  consumers + 2 new queues, gateway routing for new endpoints, OTP
+  delivery channel (placeholder), rider device offline POD sync,
+  invoice serial race (DB unique index backstop), permission re-seed.

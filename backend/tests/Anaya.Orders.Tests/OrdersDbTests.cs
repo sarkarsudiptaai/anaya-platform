@@ -169,7 +169,7 @@ public sealed class OrdersDbTests : IClassFixture<TestFixture>
 
             var line = await new AddOrderLineCommandHandler(orders, lines, db)
                 .Handle(new AddOrderLineCommand(orderId,
-                    new AddOrderLineRequest(skuId, 2m, 100m)),
+                    new AddOrderLineRequest(skuId, 2m, 100m, 18m, "0401")),
                     CancellationToken.None);
             line.IsSuccess.Should().BeTrue();
             lineId = line.Value!.Id;
@@ -226,14 +226,23 @@ public sealed class OrdersDbTests : IClassFixture<TestFixture>
             inTransit.IsSuccess.Should().BeTrue();
 
             var delivered = await new MarkDeliveryDeliveredCommandHandler(deliveries, fulfilments, db, outbox, tenant)
-                .Handle(new MarkDeliveryDeliveredCommand(deliveryId), CancellationToken.None);
+                .Handle(new MarkDeliveryDeliveredCommand(deliveryId, new PodRequest("Receiver", null, "sig-ref", null, null, null, null, null, null)), CancellationToken.None);
             delivered.IsSuccess.Should().BeTrue();
 
             var orderDelivered = await new MarkOrderDeliveredCommandHandler(orders, db)
                 .Handle(new MarkOrderDeliveredCommand(orderId), CancellationToken.None);
             orderDelivered.IsSuccess.Should().BeTrue();
 
-            var closed = await new CloseOrderCommandHandler(orders, db)
+            var invoice = await new Anaya.Orders.Application.Commands.DeliveryCycle.GenerateOrderInvoiceCommandHandler(
+                    orders, lines, new Anaya.Orders.Infrastructure.Repositories.OrderInvoiceRepository(db),
+                    new Anaya.Orders.Infrastructure.Repositories.OrderInvoiceLineRepository(db),
+                    db, outbox, tenant)
+                .Handle(new Anaya.Orders.Application.Commands.DeliveryCycle.GenerateOrderInvoiceCommand(orderId),
+                    CancellationToken.None);
+            invoice.IsSuccess.Should().BeTrue();
+
+            var closed = await new CloseOrderCommandHandler(orders, db,
+                    new Anaya.Orders.Infrastructure.Repositories.OrderInvoiceRepository(db))
                 .Handle(new CloseOrderCommand(orderId), CancellationToken.None);
             closed.IsSuccess.Should().BeTrue();
             closed.Value!.Status.Should().Be(Order.Closed);

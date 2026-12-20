@@ -26,6 +26,19 @@ public sealed class Order : IAuditable
     public const string Delivered = "DELIVERED";
     public const string Closed = "CLOSED";
     public const string Cancelled = "CANCELLED";
+    // Slice 9 (E7): derived when some, not all, dispatched qty is delivered.
+    public const string PartiallyDelivered = "PARTIALLY_DELIVERED";
+    public const string PartiallyAllocated = "PARTIALLY_ALLOCATED";
+
+    // Fulfilment types / payment modes / sourcing node (Slice 9, S-E7.1).
+    public const string Standard = "STANDARD";
+    public const string HomeDelivery = "HOME_DELIVERY";
+    public const string StorePickup = "STORE_PICKUP";
+    public const string Prepaid = "PREPAID";
+    public const string Cod = "COD";
+    public const string Credit = "CREDIT";
+    public const string SourceStore = "STORE";
+    public const string SourceWarehouse = "WAREHOUSE";
 
     public Guid Id { get; private set; }
     public Guid TenantId { get; set; }
@@ -42,6 +55,24 @@ public sealed class Order : IAuditable
     public DateOnly OrderDate { get; private set; }
     public decimal TotalAmount { get; private set; }
     public string IdempotencyKey { get; private set; } = string.Empty;
+    // Slice 9 home-delivery / billing fields (S-E7.1/S-E7.10). Address is
+    // captured on the order itself — the customer identity key (D-3) is NOT
+    // assumed, so no customer-address master is invented here.
+    public string FulfilmentType { get; private set; } = Standard;
+    public string PaymentMode { get; private set; } = Prepaid;
+    public string? SourceType { get; private set; }
+    public string? DeliveryName { get; private set; }
+    public string? DeliveryPhone { get; private set; }
+    public string? DeliveryAddress { get; private set; }
+    public string? DeliveryCity { get; private set; }
+    public string? DeliveryPincode { get; private set; }
+    public decimal? DeliveryLatitude { get; private set; }
+    public decimal? DeliveryLongitude { get; private set; }
+    public Guid? DeliverySlotId { get; private set; }
+    public decimal DeliveryCharge { get; private set; }
+    public decimal CodFee { get; private set; }
+    public DateOnly? PromiseDate { get; private set; }
+    public string? CancelReason { get; private set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }
@@ -124,7 +155,8 @@ public sealed class Order : IAuditable
                 $"Only a DRAFT order's total can be recalculated (current status: {Status})."));
         }
 
-        TotalAmount = lines.Sum(l => l.LineTotal);
+        // Derived, never typed: goods + delivery charge + COD fee (S-E7.10).
+        TotalAmount = lines.Sum(l => l.LineTotal) + DeliveryCharge + CodFee;
         return Result.Success();
     }
 
@@ -151,22 +183,47 @@ public sealed class Order : IAuditable
     /// </summary>
     public Result Allocate()
     {
-        if (Status != Confirmed)
+        if (Status is not (Confirmed or PartiallyAllocated))
         {
             return Result.Failure(Errors.Validation(
-                $"Only a CONFIRMED order can be allocated (current status: {Status})."));
+                $"Only a CONFIRMED or PARTIALLY_ALLOCATED order can be allocated (current status: {Status})."));
         }
 
         Status = Allocated;
         return Result.Success();
     }
 
-    public Result MarkPicked()
+    /// <summary>Slice 9 (S-E7.9): some lines allocated, rest backordered.</summary>
+    public Result MarkPartiallyAllocated()
     {
-        if (Status != Allocated)
+        if (Status is not (Confirmed or PartiallyAllocated))
         {
             return Result.Failure(Errors.Validation(
-                $"Only an ALLOCATED order can be marked picked (current status: {Status})."));
+                $"Only a CONFIRMED order can become PARTIALLY_ALLOCATED (current status: {Status})."));
+        }
+
+        Status = PartiallyAllocated;
+        return Result.Success();
+    }
+
+    public Result MarkPickedFromPartial()
+    {
+        if (Status != PartiallyAllocated)
+        {
+            return Result.Failure(Errors.Validation(
+                $"Only a PARTIALLY_ALLOCATED order can be picked partially (current status: {Status})."));
+        }
+
+        Status = Picked;
+        return Result.Success();
+    }
+
+    public Result MarkPicked()
+    {
+        if (Status is not (Allocated or PartiallyAllocated))
+        {
+            return Result.Failure(Errors.Validation(
+                $"Only an ALLOCATED or PARTIALLY_ALLOCATED order can be marked picked (current status: {Status})."));
         }
 
         Status = Picked;
@@ -199,22 +256,35 @@ public sealed class Order : IAuditable
 
     public Result MarkDelivered()
     {
-        if (Status != Dispatched)
+        if (Status is not (Dispatched or PartiallyDelivered))
         {
             return Result.Failure(Errors.Validation(
-                $"Only a DISPATCHED order can be marked delivered (current status: {Status})."));
+                $"Only a DISPATCHED or PARTIALLY_DELIVERED order can be marked delivered (current status: {Status})."));
         }
 
         Status = Delivered;
         return Result.Success();
     }
 
-    public Result Close()
+    /// <summary>Slice 9 (S-E7.5): derived from delivery lines, never typed.</summary>
+    public Result MarkPartiallyDelivered()
     {
-        if (Status != Delivered)
+        if (Status is not (Dispatched or PartiallyDelivered))
         {
             return Result.Failure(Errors.Validation(
-                $"Only a DELIVERED order can be closed (current status: {Status})."));
+                $"Only a DISPATCHED order can become PARTIALLY_DELIVERED (current status: {Status})."));
+        }
+
+        Status = PartiallyDelivered;
+        return Result.Success();
+    }
+
+    public Result Close()
+    {
+        if (Status is not (Delivered or PartiallyDelivered))
+        {
+            return Result.Failure(Errors.Validation(
+                $"Only a DELIVERED or PARTIALLY_DELIVERED order can be closed (current status: {Status})."));
         }
 
         Status = Closed;
@@ -235,6 +305,104 @@ public sealed class Order : IAuditable
         }
 
         Status = Cancelled;
+        return Result.Success();
+    }
+
+    /// <summary>
+    /// Slice 9 (S-E7.9) cancel-after-pick: PICKED/PACKED orders cancel only
+    /// through this supervised path (handler enforces approver != actor and
+    /// a reason; reservation release rides OrderCancelled wasConfirmed).
+    /// </summary>
+    public Result CancelAfterPick(string reason)
+    {
+        if (Status is not (Picked or Packed))
+        {
+            return Result.Failure(Errors.Validation(
+                $"Cancel-after-pick applies only to PICKED or PACKED orders (current status: {Status})."));
+        }
+
+        if (string.IsNullOrWhiteSpace(reason))
+        {
+            return Result.Failure(Errors.Validation("A cancel reason is required."));
+        }
+
+        CancelReason = reason.Trim();
+        Status = Cancelled;
+        return Result.Success();
+    }
+
+    /// <summary>
+    /// Slice 9 (S-E7.1/S-E7.10): home-delivery details + derived charges,
+    /// settable while DRAFT. Handler validates serviceability/slot and
+    /// computes charge/COD fee from the charge rule — amounts are derived
+    /// there, never typed by the caller into TotalAmount.
+    /// </summary>
+    public Result SetDeliveryDetails(string fulfilmentType, string paymentMode,
+        string? sourceType, string? name, string? phone, string? address,
+        string? city, string? pincode, decimal? latitude, decimal? longitude,
+        Guid? slotId, decimal deliveryCharge, decimal codFee, DateOnly? promiseDate)
+    {
+        if (Status != Draft)
+        {
+            return Result.Failure(Errors.Validation(
+                $"Delivery details can only change on a DRAFT order (current status: {Status})."));
+        }
+
+        if (fulfilmentType is not (Standard or HomeDelivery or StorePickup))
+        {
+            return Result.Failure(Errors.Validation($"Unknown fulfilment type '{fulfilmentType}'."));
+        }
+
+        if (paymentMode is not (Prepaid or Cod or Credit))
+        {
+            return Result.Failure(Errors.Validation($"Unknown payment mode '{paymentMode}'."));
+        }
+
+        if (sourceType is not (null or SourceStore or SourceWarehouse))
+        {
+            return Result.Failure(Errors.Validation($"Unknown source type '{sourceType}'."));
+        }
+
+        if (deliveryCharge < 0 || codFee < 0)
+        {
+            return Result.Failure(Errors.Validation("Delivery charge and COD fee cannot be negative."));
+        }
+
+        if (fulfilmentType == HomeDelivery
+            && (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(phone)
+                || string.IsNullOrWhiteSpace(address) || string.IsNullOrWhiteSpace(pincode)
+                || slotId is null || slotId == Guid.Empty))
+        {
+            return Result.Failure(Errors.Validation(
+                "Home delivery requires recipient name, phone, address, pincode and a delivery slot."));
+        }
+
+        FulfilmentType = fulfilmentType;
+        PaymentMode = paymentMode;
+        SourceType = sourceType;
+        DeliveryName = name?.Trim();
+        DeliveryPhone = phone?.Trim();
+        DeliveryAddress = address?.Trim();
+        DeliveryCity = city?.Trim();
+        DeliveryPincode = pincode?.Trim();
+        DeliveryLatitude = latitude;
+        DeliveryLongitude = longitude;
+        DeliverySlotId = slotId;
+        DeliveryCharge = deliveryCharge;
+        CodFee = codFee;
+        PromiseDate = promiseDate;
+        return Result.Success();
+    }
+
+    public Result SetPromiseDate(DateOnly promiseDate)
+    {
+        if (Status is Closed or Cancelled)
+        {
+            return Result.Failure(Errors.Validation(
+                $"A {Status} order cannot take a promise date."));
+        }
+
+        PromiseDate = promiseDate;
         return Result.Success();
     }
 }

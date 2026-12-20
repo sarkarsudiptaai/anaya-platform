@@ -15,7 +15,11 @@ public sealed class PermissionAuthorizationHandler : AuthorizationHandler<Permis
             // Slice 3 (S-E2.2): legacy pos.write implies only non-sensitive
             // till actions. It never implies void/close/resolve/approve.
             || (context.User.HasClaim("perm", "pos.write")
-                && requirement.Code is "pos.sell" or "pos.day.open" or "pos.sync.write"))
+                && requirement.Code is "pos.sell" or "pos.day.open" or "pos.sync.write")
+            // Slice 9: legacy orders.write implies billing/delivery writes,
+            // never settlement approval (maker-checker stays granular).
+            || (context.User.HasClaim("perm", "orders.write")
+                && requirement.Code is "orders.billing.write" or "orders.delivery.write"))
         {
             context.Succeed(requirement);
         }

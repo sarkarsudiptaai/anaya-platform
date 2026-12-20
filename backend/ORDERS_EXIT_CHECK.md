@@ -195,3 +195,58 @@ consumes nothing.
   the place they are proven.
 - **Docker:** `orders-api` is in `docker-compose.yml` (port 5009, database
   `anaya_orders` on the shared `postgres` container).
+
+## 7. Slice 9 — billing + delivery + POD + settlement (2026-12-20)
+
+Prerequisites: run the Slice 9 block at the end of `sql/09_orders.sql`
+once on existing DBs (idempotent). Permission catalog 66 → 70
+(`orders.billing.write`, `orders.delivery.write`,
+`orders.settlement.write`, `orders.settlement.approve`) — re-seed
+Identity permissions and re-login; legacy `orders.write` implies
+billing/delivery writes only, never settlement approval.
+
+1. Setup: `POST /api/delivery-setup/serviceable-areas`
+   `{"pincode":"700001","storeId":"<store>","areaName":"Central"}`;
+   `POST /api/delivery-setup/slots` (capacity 5);
+   `POST /api/delivery-setup/charge-rules`
+   `{"code":"STD","flatCharge":40,"freeAboveAmount":499,"codFee":10,"perKmCharge":0,"slotSurcharge":0}`.
+2. Home order: create order + line with tax snapshot
+   (`{"skuId":"<sku>","qtyOrdered":2,"unitPrice":66,"taxRatePercent":5,"hsnCode":"0401"}`),
+   then `POST /api/orders/<id>/delivery-details` HOME_DELIVERY/COD with
+   address, pincode 700001, slot and charge rule → `deliveryCharge` 40,
+   `codFee` 10, total 182. Unserviceable pincode → 400. Confirm books
+   the slot (`bookedCount` +1).
+3. Allocate (or `allocate-partial` for a backorder + promise date),
+   fulfilment → pick (`record-pick` with a short line + reason) → pack
+   (`record-pack` cartons/weight) → dispatch → `dispatch-document`
+   (challan/manifest derived, `ewayStatus` NOT_CONFIGURED).
+4. Invoice: `POST /api/orders/<id>/invoice` → `ORD-INV/<FY>/000001`,
+   GST breakup derived; a line without `taxRatePercent` → 400 (no
+   silent 0%). Second invoice → 409.
+5. Delivery: create (COD collection opens DUE 182), `assign-rider`,
+   `out-for-delivery` (attempt 1), `pod-otp` (code returned once, only
+   hash stored), `delivered` with `{"recipientName":"…","otp":"…"}` →
+   DELIVERED, order DELIVERED. Delivered without POD evidence → 400.
+   Partial: `delivered` with `lines` (1 delivered / 1 refused) →
+   PARTIALLY_DELIVERED, invoice refund recorded, refused goods post
+   IN + quarantine in Inventory (check ledger/balance: physical +1,
+   quarantine +1, available unchanged).
+6. Failure/RTO: `failed` with reason + next attempt → `out-for-delivery`
+   again (attempt 2) → `failed` → `rto` → `rto-received` → Inventory
+   physical/quarantine up, available unchanged.
+7. COD/settlement: `POST /api/deliveries/<id>/cod-collection`
+   `{"amount":182,"method":"CASH"}` → COLLECTED. Close before invoice
+   or before COD collection → 400. `POST /api/settlements` naming the
+   collection with remitted 150 → SHORTAGE 32; approve as the same user
+   → 400 (maker-checker), approve as another user with
+   `orders.settlement.approve` → APPROVED.
+8. Pickup/tracking/import: `POST /api/pickups` EXCHANGE without
+   deliveryId → 400, with it → SCHEDULED → `picked-up`;
+   `GET /api/orders/<id>/tracking`; `POST /api/channel-imports` twice
+   with same external id → same import (replay), mapping-required row
+   stays in the queue.
+9. DB proof: `order_invoices`, `delivery_lines`, `cod_collections`,
+   `courier_settlements`, `notification_logs` (SKIPPED_NOT_CONFIGURED
+   until a provider is configured), outbox `OrderInvoiceIssued`,
+   `OrderDeliveryPartiallyDelivered`, `OrderDeliveryRtoReceived`,
+   `OrderCodCollected`, `CourierSettlementApproved`.
