@@ -337,3 +337,14 @@ location/product; dispatch needs the exact scanned manifest; labels
 queue and are marked printed only after real printing. Offline:
 count/receive/register queue on-device and sync through ingestion.
 Live device/camera/printer proof still owed.
+
+## Slice 11 addendum — admin & domain config (2026-12-20)
+
+`/app/admin` (nav: Administration & config / Approvals / Settings &
+templates, permission-gated). Verify against live gateway: templates
+apply, flag toggle, numbering allocate, approval decide, workflow and
+reference-code create, calendar/periods, attribute create, tax preview,
+pricing quote explain, stock policy, tenant KPI compute. Backend down =
+honest unreachable banner, no demo figures. Partial: org hierarchy,
+roles/permissions matrix, invite/user admin, variant/UoM/barcode/
+device-master UI.

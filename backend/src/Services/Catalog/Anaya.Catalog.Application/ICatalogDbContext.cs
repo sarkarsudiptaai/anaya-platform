@@ -22,6 +22,13 @@ public interface ICatalogDbContext
     DbSet<SkuVariant> SkuVariants { get; }
     DbSet<TaxSlab> TaxSlabs { get; }
     DbSet<HsnMaster> HsnMasters { get; }
+    DbSet<AttributeDefinition> AttributeDefinitions { get; }
+    DbSet<AttributeValue> AttributeValues { get; }
+    DbSet<HsnTenantRate> HsnTenantRates { get; }
+    DbSet<SkuUomPolicy> SkuUomPolicies { get; }
+    DbSet<SkuMedia> SkuMedias { get; }
+    DbSet<KitComponent> KitComponents { get; }
+    DbSet<SkuSubstitute> SkuSubstitutes { get; }
     DbSet<OutboxEvent> OutboxEvents { get; }
     DbSet<InboxEvent> InboxEvents { get; }
 

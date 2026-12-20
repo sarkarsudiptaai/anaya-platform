@@ -546,3 +546,12 @@ excluded — verify), re-seed permissions (catalog 63 → 66:
    counter when variance out of tolerance.
 7. Allocation policy: create policies, `POST /api/stock-depth/allocation-evaluate`
    splits scarce ATP by channel priority with safety-stock floor.
+
+## Slice 11 addendum — stock policy (2026-12-20)
+
+Run `sql/06_inventory.sql` Slice 11 block once. Verify: tenant-default
+and SKU policies, effective resolution; pick-order FEFO/FIFO/LIFO with
+expired/recalled batches excluded; near-expiry within alert window;
+validate-sale refuses missing serial, unknown batch and expired batch
+when policy blocks. Partial: gate not yet enforced in POS completion /
+Inventory posting consumers.

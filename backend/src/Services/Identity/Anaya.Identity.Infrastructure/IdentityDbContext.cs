@@ -37,6 +37,21 @@ public sealed class IdentityDbContext : DbContext, IIdentityDbContext, IUnitOfWo
     public DbSet<ApprovalLimit> ApprovalLimits => Set<ApprovalLimit>();
     public DbSet<UserIdentity> UserIdentities => Set<UserIdentity>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+    public DbSet<TenantSetting> TenantSettings => Set<TenantSetting>();
+    public DbSet<TerminologyLabel> TerminologyLabels => Set<TerminologyLabel>();
+    public DbSet<NumberingSeries> NumberingSeries => Set<NumberingSeries>();
+    public DbSet<NumberingAllocation> NumberingAllocations => Set<NumberingAllocation>();
+    public DbSet<ApprovalChain> ApprovalChains => Set<ApprovalChain>();
+    public DbSet<ApprovalStep> ApprovalSteps => Set<ApprovalStep>();
+    public DbSet<ApprovalRequest> ApprovalRequests => Set<ApprovalRequest>();
+    public DbSet<ApprovalAction> ApprovalActions => Set<ApprovalAction>();
+    public DbSet<WorkflowDefinition> WorkflowDefinitions => Set<WorkflowDefinition>();
+    public DbSet<ReferenceCode> ReferenceCodes => Set<ReferenceCode>();
+    public DbSet<TenantCalendar> TenantCalendars => Set<TenantCalendar>();
+    public DbSet<FiscalPeriod> FiscalPeriods => Set<FiscalPeriod>();
+    public DbSet<TenantTemplateApplication> TenantTemplateApplications => Set<TenantTemplateApplication>();
+    public DbSet<PlatformConfigAudit> PlatformConfigAudits => Set<PlatformConfigAudit>();
+    public DbSet<UserDataScope> UserDataScopes => Set<UserDataScope>();
     public DbSet<OutboxEvent> OutboxEvents => Set<OutboxEvent>();
     public DbSet<InboxEvent> InboxEvents => Set<InboxEvent>();
 
@@ -56,6 +71,7 @@ public sealed class IdentityDbContext : DbContext, IIdentityDbContext, IUnitOfWo
         ConfigureApprovalLimit(modelBuilder.Entity<ApprovalLimit>());
         ConfigureUserIdentity(modelBuilder.Entity<UserIdentity>());
         ConfigureRefreshToken(modelBuilder.Entity<RefreshToken>());
+        ConfigurePlatform(modelBuilder);
         ConfigureOutbox(modelBuilder.Entity<OutboxEvent>());
         ConfigureInbox(modelBuilder.Entity<InboxEvent>());
     }
@@ -367,6 +383,160 @@ public sealed class IdentityDbContext : DbContext, IIdentityDbContext, IUnitOfWo
             .OnDelete(DeleteBehavior.Restrict);
         e.HasIndex(x => x.TokenHash).IsUnique();
         e.HasIndex(x => x.UserId);
+    }
+
+
+    // Slice 11 platform tables (sql/01_identity.sql Slice 11 block).
+    private void ConfigurePlatform(ModelBuilder modelBuilder)
+    {
+        var setting = modelBuilder.Entity<TenantSetting>();
+        ConfigureAuditable(setting, "tenant_settings");
+        setting.Property(x => x.Key).HasColumnName("setting_key");
+        setting.Property(x => x.Category).HasColumnName("category");
+        setting.Property(x => x.ValueType).HasColumnName("value_type");
+        setting.Property(x => x.Value).HasColumnName("setting_value");
+        setting.Property(x => x.StoreId).HasColumnName("store_id");
+        setting.Property(x => x.IsFeatureFlag).HasColumnName("is_feature_flag");
+        setting.Property(x => x.Description).HasColumnName("description");
+        setting.HasIndex(x => new { x.TenantId, x.Key, x.StoreId }).IsUnique();
+
+        var label = modelBuilder.Entity<TerminologyLabel>();
+        ConfigureAuditable(label, "terminology_labels");
+        label.Property(x => x.LabelKey).HasColumnName("label_key");
+        label.Property(x => x.Locale).HasColumnName("locale");
+        label.Property(x => x.Label).HasColumnName("label");
+        label.HasIndex(x => new { x.TenantId, x.LabelKey, x.Locale }).IsUnique();
+
+        var series = modelBuilder.Entity<NumberingSeries>();
+        ConfigureAuditable(series, "numbering_series");
+        series.Property(x => x.DocumentType).HasColumnName("document_type");
+        series.Property(x => x.StoreId).HasColumnName("store_id");
+        series.Property(x => x.Prefix).HasColumnName("prefix");
+        series.Property(x => x.Suffix).HasColumnName("suffix");
+        series.Property(x => x.Padding).HasColumnName("padding");
+        series.Property(x => x.ResetPolicy).HasColumnName("reset_policy");
+        series.Property(x => x.PeriodKey).HasColumnName("period_key");
+        series.Property(x => x.NextNumber).HasColumnName("next_number");
+        series.Property(x => x.OfflineBlockSize).HasColumnName("offline_block_size");
+        series.Property(x => x.IsActive).HasColumnName("is_active");
+        series.Property(x => x.Version).IsConcurrencyToken();
+        series.HasIndex(x => new { x.TenantId, x.DocumentType, x.StoreId }).IsUnique();
+
+        var alloc = modelBuilder.Entity<NumberingAllocation>();
+        ConfigureAuditable(alloc, "numbering_allocations");
+        alloc.Property(x => x.SeriesId).HasColumnName("series_id");
+        alloc.Property(x => x.DocumentType).HasColumnName("document_type");
+        alloc.Property(x => x.StoreId).HasColumnName("store_id");
+        alloc.Property(x => x.PeriodKey).HasColumnName("period_key");
+        alloc.Property(x => x.FromNumber).HasColumnName("from_number");
+        alloc.Property(x => x.ToNumber).HasColumnName("to_number");
+        alloc.Property(x => x.UsedUpTo).HasColumnName("used_up_to");
+        alloc.Property(x => x.Purpose).HasColumnName("purpose");
+        alloc.Property(x => x.DeviceRef).HasColumnName("device_ref");
+        alloc.HasIndex(x => new { x.TenantId, x.SeriesId, x.PeriodKey });
+
+        var chain = modelBuilder.Entity<ApprovalChain>();
+        ConfigureAuditable(chain, "approval_chains");
+        chain.Property(x => x.DocumentType).HasColumnName("document_type");
+        chain.Property(x => x.MinAmount).HasColumnName("min_amount").HasColumnType("numeric(18,2)");
+        chain.Property(x => x.MaxAmount).HasColumnName("max_amount").HasColumnType("numeric(18,2)");
+        chain.Property(x => x.Mode).HasColumnName("mode");
+        chain.Property(x => x.SlaHours).HasColumnName("sla_hours");
+        chain.Property(x => x.IsActive).HasColumnName("is_active");
+
+        var step = modelBuilder.Entity<ApprovalStep>();
+        ConfigureAuditable(step, "approval_steps");
+        step.Property(x => x.ChainId).HasColumnName("chain_id");
+        step.Property(x => x.Sequence).HasColumnName("sequence");
+        step.Property(x => x.RoleCode).HasColumnName("role_code");
+        step.Property(x => x.PermissionCode).HasColumnName("permission_code");
+        step.HasIndex(x => new { x.TenantId, x.ChainId, x.Sequence }).IsUnique();
+
+        var req = modelBuilder.Entity<ApprovalRequest>();
+        ConfigureAuditable(req, "approval_requests");
+        req.Property(x => x.ChainId).HasColumnName("chain_id");
+        req.Property(x => x.DocumentType).HasColumnName("document_type");
+        req.Property(x => x.DocumentId).HasColumnName("document_id");
+        req.Property(x => x.Amount).HasColumnName("amount").HasColumnType("numeric(18,2)");
+        req.Property(x => x.RequestedBy).HasColumnName("requested_by");
+        req.Property(x => x.Status).HasColumnName("status");
+        req.Property(x => x.Mode).HasColumnName("mode");
+        req.Property(x => x.CurrentStep).HasColumnName("current_step");
+        req.Property(x => x.TotalSteps).HasColumnName("total_steps");
+        req.Property(x => x.DueAt).HasColumnName("due_at");
+        req.Property(x => x.DelegateToUserId).HasColumnName("delegate_to_user_id");
+        req.Property(x => x.Reason).HasColumnName("reason");
+        req.Property(x => x.Version).IsConcurrencyToken();
+        req.HasIndex(x => new { x.TenantId, x.Status, x.DueAt });
+
+        var act = modelBuilder.Entity<ApprovalAction>();
+        ConfigureAuditable(act, "approval_actions");
+        act.Property(x => x.RequestId).HasColumnName("request_id");
+        act.Property(x => x.StepSequence).HasColumnName("step_sequence");
+        act.Property(x => x.ActorId).HasColumnName("actor_id");
+        act.Property(x => x.Decision).HasColumnName("decision");
+        act.Property(x => x.Reason).HasColumnName("reason");
+        act.Property(x => x.WasDelegated).HasColumnName("was_delegated");
+
+        var wf = modelBuilder.Entity<WorkflowDefinition>();
+        ConfigureAuditable(wf, "workflow_definitions");
+        wf.Property(x => x.DocumentType).HasColumnName("document_type");
+        wf.Property(x => x.VersionNo).HasColumnName("version_no");
+        wf.Property(x => x.Status).HasColumnName("status");
+        wf.Property(x => x.DefinitionJson).HasColumnName("definition_json").HasColumnType("jsonb");
+        wf.HasIndex(x => new { x.TenantId, x.DocumentType, x.VersionNo }).IsUnique();
+
+        var rc = modelBuilder.Entity<ReferenceCode>();
+        ConfigureAuditable(rc, "reference_codes");
+        rc.Property(x => x.ListCode).HasColumnName("list_code");
+        rc.Property(x => x.Code).HasColumnName("code");
+        rc.Property(x => x.Label).HasColumnName("label");
+        rc.Property(x => x.SortOrder).HasColumnName("sort_order");
+        rc.Property(x => x.IsActive).HasColumnName("is_active");
+        rc.Property(x => x.IsSystem).HasColumnName("is_system");
+        rc.HasIndex(x => new { x.TenantId, x.ListCode, x.Code }).IsUnique();
+
+        var cal = modelBuilder.Entity<TenantCalendar>();
+        ConfigureAuditable(cal, "tenant_calendars");
+        cal.Property(x => x.FiscalYearStartMonth).HasColumnName("fiscal_year_start_month");
+        cal.Property(x => x.CurrencyCode).HasColumnName("currency_code");
+        cal.Property(x => x.RoundingPlaces).HasColumnName("rounding_places");
+        cal.Property(x => x.RoundingMode).HasColumnName("rounding_mode");
+        cal.Property(x => x.TimeZoneId).HasColumnName("time_zone_id");
+        cal.Property(x => x.LanguageCode).HasColumnName("language_code");
+        cal.Property(x => x.PeriodLockDate).HasColumnName("period_lock_date");
+        cal.HasIndex(x => x.TenantId).IsUnique();
+
+        var fp = modelBuilder.Entity<FiscalPeriod>();
+        ConfigureAuditable(fp, "fiscal_periods");
+        fp.Property(x => x.Code).HasColumnName("code");
+        fp.Property(x => x.StartsOn).HasColumnName("starts_on");
+        fp.Property(x => x.EndsOn).HasColumnName("ends_on");
+        fp.Property(x => x.Status).HasColumnName("status");
+        fp.HasIndex(x => new { x.TenantId, x.Code }).IsUnique();
+
+        var app = modelBuilder.Entity<TenantTemplateApplication>();
+        ConfigureAuditable(app, "tenant_template_applications");
+        app.Property(x => x.TemplateCode).HasColumnName("template_code");
+        app.Property(x => x.TemplateVersion).HasColumnName("template_version");
+        app.Property(x => x.AppliedBy).HasColumnName("applied_by");
+        app.Property(x => x.Summary).HasColumnName("summary");
+
+        var audit = modelBuilder.Entity<PlatformConfigAudit>();
+        ConfigureAuditable(audit, "platform_config_audit");
+        audit.Property(x => x.EntityType).HasColumnName("entity_type");
+        audit.Property(x => x.EntityKey).HasColumnName("entity_key");
+        audit.Property(x => x.Action).HasColumnName("action");
+        audit.Property(x => x.ActorId).HasColumnName("actor_id");
+        audit.Property(x => x.BeforeValue).HasColumnName("before_value");
+        audit.Property(x => x.AfterValue).HasColumnName("after_value");
+
+        var scope = modelBuilder.Entity<UserDataScope>();
+        ConfigureAuditable(scope, "user_data_scopes");
+        scope.Property(x => x.UserId).HasColumnName("user_id");
+        scope.Property(x => x.ScopeType).HasColumnName("scope_type");
+        scope.Property(x => x.ScopeId).HasColumnName("scope_id");
+        scope.HasIndex(x => new { x.TenantId, x.UserId, x.ScopeType, x.ScopeId }).IsUnique();
     }
 
     private void ConfigureOutbox(EntityTypeBuilder<OutboxEvent> e)

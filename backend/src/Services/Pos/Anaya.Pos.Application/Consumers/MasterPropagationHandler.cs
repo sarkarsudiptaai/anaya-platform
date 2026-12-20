@@ -161,6 +161,9 @@ public sealed class MasterPropagationHandler
                     promotionId = evt.PromotionId, code = evt.Code, name = evt.Name,
                     promotionType = evt.PromotionType, startsAt = evt.StartsAt,
                     endsAt = evt.EndsAt, status = evt.Status,
+                    percentOff = evt.PercentOff, thresholdAmount = evt.ThresholdAmount,
+                    amountOff = evt.AmountOff, buyQty = evt.BuyQty, getQty = evt.GetQty,
+                    skuId = evt.RuleSkuId, stackable = evt.Stackable,
                 });
                 await Writer.ApplyAsync("ALL", MasterPackItem.Promotion, evt.PromotionId,
                     null, MasterChange.Upsert, payload, true, false, evt.StartsAt, ct);

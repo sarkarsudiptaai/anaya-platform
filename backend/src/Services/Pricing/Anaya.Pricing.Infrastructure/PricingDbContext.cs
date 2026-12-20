@@ -33,6 +33,7 @@ public sealed class PricingDbContext : DbContext, IPricingUnitOfWork
     public DbSet<PromotionSku> PromotionSkus => Set<PromotionSku>();
     public DbSet<PriceChangeRequest> PriceChangeRequests => Set<PriceChangeRequest>();
     public DbSet<PriceHistory> PriceHistory => Set<PriceHistory>();
+    public DbSet<PricingRule> PricingRules => Set<PricingRule>();
     public DbSet<OutboxEvent> OutboxEvents => Set<OutboxEvent>();
     public DbSet<InboxEvent> InboxEvents => Set<InboxEvent>();
 
@@ -45,6 +46,7 @@ public sealed class PricingDbContext : DbContext, IPricingUnitOfWork
         ConfigurePromotionSku(modelBuilder.Entity<PromotionSku>());
         ConfigurePriceChangeRequest(modelBuilder.Entity<PriceChangeRequest>());
         ConfigurePriceHistory(modelBuilder.Entity<PriceHistory>());
+        ConfigurePricingRule(modelBuilder.Entity<PricingRule>());
         ConfigureOutbox(modelBuilder.Entity<OutboxEvent>());
         ConfigureInbox(modelBuilder.Entity<InboxEvent>());
     }
@@ -156,6 +158,39 @@ public sealed class PricingDbContext : DbContext, IPricingUnitOfWork
         e.Property(x => x.StartsAt).HasColumnName("starts_at");
         e.Property(x => x.EndsAt).HasColumnName("ends_at");
         e.Property(x => x.Status).HasColumnName("status");
+        e.Property(x => x.PercentOff).HasColumnName("percent_off").HasColumnType("numeric(5,2)");
+        e.Property(x => x.ThresholdAmount).HasColumnName("threshold_amount").HasColumnType("numeric(18,2)");
+        e.Property(x => x.AmountOff).HasColumnName("amount_off").HasColumnType("numeric(18,2)");
+        e.Property(x => x.BuyQty).HasColumnName("buy_qty").HasColumnType("numeric(18,4)");
+        e.Property(x => x.GetQty).HasColumnName("get_qty").HasColumnType("numeric(18,4)");
+        e.Property(x => x.RuleSkuId).HasColumnName("rule_sku_id");
+        e.Property(x => x.Stackable).HasColumnName("stackable");
+        e.HasIndex(x => new { x.TenantId, x.Code }).IsUnique();
+    }
+
+    private void ConfigurePricingRule(EntityTypeBuilder<PricingRule> e)
+    {
+        ConfigureAuditable(e, "pricing_rules");
+        e.Property(x => x.Code).HasColumnName("code");
+        e.Property(x => x.Name).HasColumnName("name");
+        e.Property(x => x.RuleType).HasColumnName("rule_type");
+        e.Property(x => x.Priority).HasColumnName("priority");
+        e.Property(x => x.Stackable).HasColumnName("stackable");
+        e.Property(x => x.ExclusivityGroup).HasColumnName("exclusivity_group");
+        e.Property(x => x.SkuId).HasColumnName("sku_id");
+        e.Property(x => x.CategoryId).HasColumnName("category_id");
+        e.Property(x => x.MinQty).HasColumnName("min_qty").HasColumnType("numeric(18,4)");
+        e.Property(x => x.ThresholdAmount).HasColumnName("threshold_amount").HasColumnType("numeric(18,2)");
+        e.Property(x => x.Value).HasColumnName("value").HasColumnType("numeric(18,2)");
+        e.Property(x => x.MaxDiscountAmount).HasColumnName("max_discount_amount").HasColumnType("numeric(18,2)");
+        e.Property(x => x.BuyQty).HasColumnName("buy_qty").HasColumnType("numeric(18,4)");
+        e.Property(x => x.GetQty).HasColumnName("get_qty").HasColumnType("numeric(18,4)");
+        e.Property(x => x.BundleSkuIdsJson).HasColumnName("bundle_sku_ids_json").HasColumnType("jsonb");
+        e.Property(x => x.CouponCode).HasColumnName("coupon_code");
+        e.Property(x => x.ValidFrom).HasColumnName("valid_from");
+        e.Property(x => x.ValidTo).HasColumnName("valid_to");
+        e.Property(x => x.Status).HasColumnName("status");
+        e.Ignore(x => x.BundleSkuIds);
         e.HasIndex(x => new { x.TenantId, x.Code }).IsUnique();
     }
 

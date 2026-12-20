@@ -590,12 +590,27 @@ public sealed class ApplyPromotionCommandHandler
         if (lines.Count == 0)
             return Result<SaleResponse>.Failure(Errors.Validation(
                 "Add lines before applying a promotion."));
-        if (lines.Any(l => l.PromotionCode is not null))
+        var appliedCodes = lines
+            .SelectMany(l => (l.PromotionCode ?? "").Split(',',
+                StringSplitOptions.RemoveEmptyEntries))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (appliedCodes.Contains(code, StringComparer.OrdinalIgnoreCase))
+            return Result<SaleResponse>.Failure(Errors.Conflict(
+                $"Promotion {code} is already applied to this basket."));
+        var packPromos = await _pack.ListItemsAsync("ALL", MasterPackItem.Promotion, ct);
+        bool IsStackable(string promoCode) => packPromos.Any(i =>
+            string.Equals(MoneyAuthorityResolver.ReadString(i.Payload, "code"),
+                promoCode, StringComparison.OrdinalIgnoreCase)
+            && MoneyAuthorityResolver.ReadBool(i.Payload, "stackable") == true);
+        if (appliedCodes.Count > 0 && (!IsStackable(code)
+                || appliedCodes.Any(c => !IsStackable(c))))
             return Result<SaleResponse>.Failure(Errors.Validation(
-                "A promotion is already applied to this basket " +
-                "(stacking rules arrive with the pricing engine S-E9.7)."));
+                "Promotion stacking refused: this promotion or an applied " +
+                "promotion is exclusive (stackable=true required on all)."));
 
         var gross = lines.Sum(l => l.Qty * l.UnitPrice);
+        // Stacked discounts apply to the remaining net, not the original gross.
+        var netBasket = gross - lines.Sum(l => l.Discount);
         decimal discount;
         var percentOff = MoneyAuthorityResolver.ReadDecimal(promo.Payload, "percentOff");
         var threshold = MoneyAuthorityResolver.ReadDecimal(promo.Payload, "thresholdAmount");
@@ -605,14 +620,14 @@ public sealed class ApplyPromotionCommandHandler
         var promoSku = MoneyAuthorityResolver.ReadString(promo.Payload, "skuId");
         if (percentOff is > 0)
         {
-            discount = Math.Round(gross * percentOff.Value / 100m, 2,
+            discount = Math.Round(netBasket * percentOff.Value / 100m, 2,
                 MidpointRounding.AwayFromZero);
         }
         else if (threshold is > 0 && amountOff is > 0)
         {
-            if (gross < threshold.Value)
+            if (netBasket < threshold.Value)
                 return Result<SaleResponse>.Failure(Errors.Validation(
-                    $"Basket {gross:0.00} is below the {threshold.Value:0.00} " +
+                    $"Basket {netBasket:0.00} is below the {threshold.Value:0.00} " +
                     "promotion threshold."));
             discount = amountOff.Value;
         }
@@ -638,7 +653,7 @@ public sealed class ApplyPromotionCommandHandler
         }
 
         var applied = BillDiscountCommandHandler.Prorate(lines,
-            Math.Min(discount, gross), code.ToUpperInvariant());
+            Math.Min(discount, netBasket), code.ToUpperInvariant());
         if (applied.IsFailure)
             return Result<SaleResponse>.Failure(applied.Error!);
         var recalculated = sale.Recalculate(lines);

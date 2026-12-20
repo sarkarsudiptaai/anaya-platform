@@ -183,3 +183,11 @@ behaving correctly.
   resize dashlets, charts) are the separate artifact after this backend
   — they read `GET /api/dashboards/{id}/with-dashlets` and the KPI/report
   endpoints above.
+
+## Slice 11 addendum — tenant KPI definitions (2026-12-20)
+
+Mongo only (`tenant_kpi_definitions`), no SQL. Verify: create KPI with
+formula over stored components, compute for a period, export-now CSV;
+missing component and division by zero fail with the component named;
+invalid formula refused at create. Partial: scheduled export execution
+and attribute-dimension aggregation deferred.

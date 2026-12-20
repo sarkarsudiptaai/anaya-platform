@@ -573,3 +573,13 @@ and re-login (cashier must NOT have it, manager must).
    walk-in), points/udhaar shown, Udhaar/Points/Coupon tenders,
    receipt attach-after; `/app/customers` search/profile/merge/erase
    gating. Demo figures only with `ANAYA_DEMO=1`.
+
+## Slice 11 addendum — tax engine + promotion stacking (2026-12-20)
+
+No POS DDL. Verify: inclusive bill totals unchanged from Slice 6
+(1180 @18% → taxable 1000, CGST/SGST 90/90; inter-state IGST 180);
+two stackable promotions combine on remaining net and both codes show
+on the line; exclusive promotion refuses a second; duplicate code
+refused; offline charged-price-stands unchanged. Partial: multiple
+coupon tenders at till; POS resolves tax rate from master pack, not
+online Catalog resolver.

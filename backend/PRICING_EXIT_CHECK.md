@@ -177,3 +177,14 @@ order: **Procurement (5004)** — PO → GRN → supplier invoice, the first ser
 that writes stock-affecting documents. The Catalog v2 exit check and this
 check can both be run from the same machine session: Identity on 5001,
 Catalog on 5002, Pricing on 5003.
+
+## Slice 11 addendum — pricing rules engine (2026-12-20)
+
+Run `sql/03_pricing.sql` Slice 11 block once. Verify: create/activate
+stackable percent rules and quote a basket (second discount on
+remaining net, explain lists both); exclusive rule stops stacking;
+exclusivity group picks first only; BOGO free unit at cheapest eligible
+price; bundle needs every SKU; coupon rule without code is rejected
+with reason, with code stacks; promotion created with rule fields
+publishes them in the master pack. Partial: POS does not call quote
+online; bundle value percent-vs-amount rule per BUILD_NOTES.

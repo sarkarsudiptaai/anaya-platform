@@ -52,11 +52,16 @@ public sealed class CreatePromotionHandler(
         var created = Domain.Promotion.Create(command.Code, command.Name, command.PromotionType, command.StartsAt, command.EndsAt);
         if (created.IsFailure) return Result<PromotionResponse>.Failure(created.Error!);
         var promotion = created.Value!;
+        var ruleFields = promotion.SetRuleFields(command.PercentOff, command.ThresholdAmount,
+            command.AmountOff, command.BuyQty, command.GetQty, command.RuleSkuId, command.Stackable);
+        if (ruleFields.IsFailure) return Result<PromotionResponse>.Failure(ruleFields.Error!);
         promotions.Add(promotion);
         await outbox.AddAsync("Promotion", promotion.Id, nameof(PricingPromotionCreated),
             new PricingPromotionCreated(tenant.TenantId, promotion.Id, promotion.Code, DateTimeOffset.UtcNow,
                 promotion.Name, promotion.PromotionType, promotion.StartsAt, promotion.EndsAt,
-                promotion.Status), ct);
+                promotion.Status, promotion.PercentOff, promotion.ThresholdAmount,
+                promotion.AmountOff, promotion.BuyQty, promotion.GetQty,
+                promotion.RuleSkuId, promotion.Stackable), ct);
         await uow.SaveChangesAsync(ct);
         return Result<PromotionResponse>.Success(PromotionResponse.From(promotion));
     }

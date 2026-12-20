@@ -21,6 +21,11 @@ public sealed class Sku : IAuditable
     /// <summary>Short PLU key for weighed/loose items (S-E2.13); unique per tenant when set.</summary>
     public string? PluCode { get; private set; }
     public bool IsActive { get; private set; } = true;
+    /// <summary>Slice 11 lifecycle (S-E9.17): ACTIVE | DISCONTINUED | DRAFT.
+    /// Discontinued = unsellable but returnable (history/returns still work).</summary>
+    public string LifecycleStatus { get; private set; } = "ACTIVE";
+    public bool IsSellable => IsActive && LifecycleStatus == "ACTIVE";
+    public bool IsReturnable => true;
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }
@@ -119,6 +124,16 @@ public sealed class Sku : IAuditable
     public void Deactivate()
     {
         IsActive = false;
+    }
+
+    public Result SetLifecycle(string status)
+    {
+        var normalized = (status ?? "").Trim().ToUpperInvariant();
+        if (normalized is not ("ACTIVE" or "DISCONTINUED" or "DRAFT"))
+            return Result.Failure(Errors.Validation("LifecycleStatus must be ACTIVE, DISCONTINUED or DRAFT."));
+        LifecycleStatus = normalized;
+        IsActive = normalized == "ACTIVE";
+        return Result.Success();
     }
 
     private static string? NormalizeMakeOrBuy(string value)

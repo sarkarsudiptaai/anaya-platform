@@ -56,4 +56,25 @@ public sealed class TaxSlab : IAuditable
 
         return Result<TaxSlab>.Success(new TaxSlab(code.Trim(), cgstRate, sgstRate, igstRate, effectiveFrom, effectiveTo));
     }
+
+    /// <summary>Slice 11 (S-E9.18): rate update + end-dating, no longer create-only.
+    /// Callers preview impact (affected SKUs) before applying a future rate.</summary>
+    public Result UpdateRates(decimal? cgstRate, decimal? sgstRate, decimal? igstRate)
+    {
+        if (cgstRate is < 0 || sgstRate is < 0 || igstRate is < 0)
+            return Result.Failure(Errors.Validation("Tax rates cannot be negative."));
+        CgstRate = cgstRate; SgstRate = sgstRate; IgstRate = igstRate;
+        return Result.Success();
+    }
+
+    public Result EndDate(DateOnly effectiveTo)
+    {
+        if (EffectiveFrom.HasValue && effectiveTo < EffectiveFrom)
+            return Result.Failure(Errors.Validation("EffectiveTo cannot be before EffectiveFrom."));
+        EffectiveTo = effectiveTo;
+        return Result.Success();
+    }
+
+    public bool EffectiveOn(DateOnly date) =>
+        (EffectiveFrom is null || EffectiveFrom <= date) && (EffectiveTo is null || EffectiveTo >= date);
 }

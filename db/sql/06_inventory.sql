@@ -326,3 +326,23 @@ CREATE TABLE IF NOT EXISTS allocation_policies (
     created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS idx_allocation_policies_tenant_channel ON allocation_policies (tenant_id, channel, store_id);
+
+-- ============================================================
+-- Slice 11 (2026-12-20) industry stock policies as config (S-E9.11).
+-- Idempotent; run once on existing DBs.
+-- ============================================================
+SET search_path TO inventory;
+CREATE TABLE IF NOT EXISTS sku_stock_policies (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    sku_id uuid, batch_tracked boolean NOT NULL DEFAULT true,
+    serial_tracked boolean NOT NULL DEFAULT false,
+    pick_policy text NOT NULL DEFAULT 'FEFO' CHECK (pick_policy IN ('FEFO','FIFO','LIFO')),
+    expiry_alert_days integer NOT NULL DEFAULT 30, expiry_block_sale boolean NOT NULL DEFAULT true,
+    recall_trace_enabled boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sku_stock_policies ON sku_stock_policies (tenant_id, sku_id);

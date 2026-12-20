@@ -7,7 +7,9 @@ using Microsoft.AspNetCore.Mvc;
 namespace Anaya.Pricing.Api;
 
 public sealed record CreatePromotionRequest(string Code, string Name, string? PromotionType,
-    DateTimeOffset? StartsAt, DateTimeOffset? EndsAt);
+    DateTimeOffset? StartsAt, DateTimeOffset? EndsAt,
+    decimal? PercentOff = null, decimal? ThresholdAmount = null, decimal? AmountOff = null,
+    decimal? BuyQty = null, decimal? GetQty = null, Guid? RuleSkuId = null, bool Stackable = false);
 
 public sealed record AddPromotionSkuRequest(Guid SkuId, string DiscountType, decimal Value);
 
@@ -22,7 +24,9 @@ public sealed class PromotionsController(ISender sender) : ApiControllerBase
     [RequirePermission(PricingPermissions.Write)]
     public async Task<ActionResult> Create([FromBody] CreatePromotionRequest request, CancellationToken ct = default)
         => ToActionResult(await sender.Send(new CreatePromotionCommand(request.Code, request.Name,
-            request.PromotionType, request.StartsAt, request.EndsAt), ct));
+            request.PromotionType, request.StartsAt, request.EndsAt, request.PercentOff,
+            request.ThresholdAmount, request.AmountOff, request.BuyQty, request.GetQty,
+            request.RuleSkuId, request.Stackable), ct));
 
     [HttpPost("{id:guid}/activate")]
     [RequirePermission(PricingPermissions.Write)]

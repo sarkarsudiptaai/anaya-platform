@@ -26,6 +26,22 @@ public interface IIdentityDbContext
     DbSet<ApprovalLimit> ApprovalLimits { get; }
     DbSet<UserIdentity> UserIdentities { get; }
     DbSet<RefreshToken> RefreshTokens { get; }
+    // Slice 11 platform (E9).
+    DbSet<TenantSetting> TenantSettings { get; }
+    DbSet<TerminologyLabel> TerminologyLabels { get; }
+    DbSet<NumberingSeries> NumberingSeries { get; }
+    DbSet<NumberingAllocation> NumberingAllocations { get; }
+    DbSet<ApprovalChain> ApprovalChains { get; }
+    DbSet<ApprovalStep> ApprovalSteps { get; }
+    DbSet<ApprovalRequest> ApprovalRequests { get; }
+    DbSet<ApprovalAction> ApprovalActions { get; }
+    DbSet<WorkflowDefinition> WorkflowDefinitions { get; }
+    DbSet<ReferenceCode> ReferenceCodes { get; }
+    DbSet<TenantCalendar> TenantCalendars { get; }
+    DbSet<FiscalPeriod> FiscalPeriods { get; }
+    DbSet<TenantTemplateApplication> TenantTemplateApplications { get; }
+    DbSet<PlatformConfigAudit> PlatformConfigAudits { get; }
+    DbSet<UserDataScope> UserDataScopes { get; }
     DbSet<OutboxEvent> OutboxEvents { get; }
     DbSet<InboxEvent> InboxEvents { get; }
 

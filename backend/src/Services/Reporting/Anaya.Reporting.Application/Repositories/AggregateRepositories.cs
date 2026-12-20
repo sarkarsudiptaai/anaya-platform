@@ -41,3 +41,8 @@ public interface IDashletRepository : IRepository<Dashlet>
     Task<IReadOnlyList<Dashlet>> ListByDashboardAsync(Guid dashboardId,
         CancellationToken ct = default);
 }
+
+public interface ITenantKpiDefinitionRepository : IRepository<TenantKpiDefinition>
+{
+    Task<TenantKpiDefinition?> GetByCodeAsync(string code, CancellationToken ct = default);
+}

@@ -49,7 +49,10 @@ public sealed record PricingPriceChangeApproved(Guid TenantId, Guid RequestId, G
 
 public sealed record PricingPromotionCreated(Guid TenantId, Guid PromotionId, string Code, DateTimeOffset OccurredAt,
     string? Name = null, string? PromotionType = null, DateTimeOffset? StartsAt = null,
-    DateTimeOffset? EndsAt = null, string? Status = null);
+    DateTimeOffset? EndsAt = null, string? Status = null,
+    // Slice 11 S-E9.7 rule fields for the POS pack (trailing, back-compatible).
+    decimal? PercentOff = null, decimal? ThresholdAmount = null, decimal? AmountOff = null,
+    decimal? BuyQty = null, decimal? GetQty = null, Guid? RuleSkuId = null, bool Stackable = false);
 
 /// <summary>
 /// Event contracts published by the Identity service (and consumed by other
@@ -887,3 +890,15 @@ public sealed record ExportJobCompleted(Guid TenantId, Guid ExportJobId,
 
 public sealed record ExportJobFailed(Guid TenantId, Guid ExportJobId,
     string EntityType, DateTimeOffset OccurredAt);
+
+// Slice 11 domain-agnostic platform (E9). Config changes are events so other
+// services can invalidate caches / re-evaluate flags; payloads carry the key
+// and new value, never secrets (settings are operational config).
+public sealed record PlatformConfigChanged(Guid TenantId, string EntityType, string EntityKey,
+    string Action, DateTimeOffset OccurredAt, string? Value = null, Guid? StoreId = null);
+public sealed record PlatformTemplateApplied(Guid TenantId, string TemplateCode, int TemplateVersion,
+    DateTimeOffset OccurredAt);
+public sealed record ApprovalRequested(Guid TenantId, Guid RequestId, string DocumentType,
+    string DocumentId, decimal Amount, Guid RequestedBy, DateTimeOffset OccurredAt);
+public sealed record ApprovalDecided(Guid TenantId, Guid RequestId, string DocumentType,
+    string DocumentId, string Status, Guid ActorId, DateTimeOffset OccurredAt);

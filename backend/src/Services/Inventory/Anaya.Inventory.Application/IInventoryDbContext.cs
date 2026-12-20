@@ -21,6 +21,8 @@ public interface IInventoryDbContext
     DbSet<CycleCount> CycleCounts { get; }
     DbSet<CycleCountLine> CycleCountLines { get; }
     DbSet<ReasonCode> ReasonCodes { get; }
+    DbSet<BatchBalance> BatchBalances { get; }
+    DbSet<SkuStockPolicy> SkuStockPolicies { get; }
     DbSet<OutboxEvent> OutboxEvents { get; }
     DbSet<InboxEvent> InboxEvents { get; }
 

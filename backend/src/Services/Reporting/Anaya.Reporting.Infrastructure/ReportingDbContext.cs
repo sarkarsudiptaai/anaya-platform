@@ -50,6 +50,9 @@ public sealed class ReportingDbContext : IReportingDbContext, IUnitOfWork
     public IMongoCollection<Dashlet> Dashlets =>
         Database.GetCollection<Dashlet>("dashlets");
 
+    public IMongoCollection<TenantKpiDefinition> TenantKpiDefinitions =>
+        Database.GetCollection<TenantKpiDefinition>("tenant_kpi_definitions");
+
     public IMongoCollection<OutboxEvent> OutboxEvents =>
         Database.GetCollection<OutboxEvent>("outbox_events");
 

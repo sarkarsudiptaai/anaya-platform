@@ -232,3 +232,18 @@ been written yet.
 - Existing tenants: seed/map the 15 new codes manually (catalog code alone
   does not migrate a tenant DB) and have every user re-login. Migration
   detail + proof steps: POS_EXIT_CHECK §8.
+
+## Slice 11 addendum — platform config (2026-12-20)
+
+Run `sql/01_identity.sql` Slice 11 block once, re-seed permissions
+(catalog 81 → 84: `platform.config.read/manage`,
+`platform.approval.act`) and re-login. Then verify: apply RETAIL
+template twice (second apply seeds nothing new, tenant edits kept);
+toggle a flag and read effective config with/without store override;
+create a numbering series, allocate an offline block, report-used and
+check the gap; approval chain by amount band, requester cannot approve
+own document, ordered + parallel decisions, delegation; workflow
+transition check with required fields; calendar + generate 12 periods,
+close one and confirm posting-allowed refuses; reference code
+system-deactivate refused; data-scope grant/revoke. Partial by design:
+step-level claim enforcement, consumer wiring, JWT flag embedding.

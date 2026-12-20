@@ -1,7 +1,7 @@
 namespace Anaya.Identity.Domain;
 
 /// <summary>
-/// The platform permission catalog (blueprint section 8): 81 codes, seeded as one
+/// The platform permission catalog (blueprint section 8): 84 codes, seeded as one
 /// permission row per code for every new tenant, plus the four standard roles and
 /// their v1 mappings. Roles are just named bundles of these codes — a service
 /// never checks a role name, only the <c>perm</c> claims in the JWT.
@@ -135,11 +135,18 @@ public static class PermissionCatalog
     public const string ReportingRead = "reporting.read";
     public const string ReportingWrite = "reporting.write";
 
+    // Slice 11 domain-agnostic platform (E9): config read for every role
+    // (flags/labels evaluation), manage for owner/manager, approval act for
+    // approvers. Re-seed + re-login required.
+    public const string PlatformConfigRead = "platform.config.read";
+    public const string PlatformConfigManage = "platform.config.manage";
+    public const string PlatformApprovalAct = "platform.approval.act";
+
     // Integration.
     public const string IntegrationRead = "integration.read";
     public const string IntegrationWrite = "integration.write";
 
-    /// <summary>All 81 codes (70 through Slice 9 + 10 Slice 10 Part A + 1 Part B).</summary>
+    /// <summary>All 84 codes (81 through Slice 10 + 3 Slice 11 platform).</summary>
     public static readonly IReadOnlyList<string> All = new[]
     {
         TenantsManage, UsersManage, RolesManage, PermissionsManage, StoresManage, ApprovalLimitsManage,
@@ -168,6 +175,7 @@ public static class PermissionCatalog
         PlanningRead, PlanningWrite,
         ExceptionsRead, ExceptionsWrite,
         ReportingRead, ReportingWrite,
+        PlatformConfigRead, PlatformConfigManage, PlatformApprovalAct,
         IntegrationRead, IntegrationWrite,
     };
 
@@ -182,7 +190,7 @@ public static class PermissionCatalog
     public const string CashierName = "Cashier";
     public const string StockKeeperName = "Stock Keeper";
 
-    /// <summary>All 81 codes.</summary>
+    /// <summary>All 84 codes.</summary>
     public static readonly IReadOnlyList<string> OwnerPermissions = All;
 
     /// <summary>All except the four identity.*.manage codes for tenants, users, roles and permissions.</summary>
@@ -199,13 +207,13 @@ public static class PermissionCatalog
         OrdersRead, ReturnsRead, ReturnsWrite,
         CustomerRead, CustomerQuickCreate, CustomerConsentWrite,
         CustomerLoyaltyRedeem, CustomerCouponRedeem, CustomerCreditTransact,
-        InventoryRead, CatalogRead,
+        InventoryRead, CatalogRead, PlatformConfigRead,
     };
 
     public static readonly IReadOnlyList<string> StockKeeperPermissions = new[]
     {
         InventoryRead, InventoryWrite, InventoryValuationRead, WarehouseRead, WarehouseWrite, CatalogRead, ProcurementRead, ProductionRead,
-        PosHandheldRead, PosHandheldManage, PosLabelPrint,
+        PosHandheldRead, PosHandheldManage, PosLabelPrint, PlatformConfigRead,
     };
 
     /// <summary>One standard role definition: its code, display name and v1 permission set.</summary>
@@ -259,6 +267,7 @@ public static class PermissionCatalog
         "exceptions" => "Exceptions",
         "reporting" => "Reporting",
         "integration" => "Integration",
+        "platform" => "Platform",
         _ => Capitalize(module),
     };
 

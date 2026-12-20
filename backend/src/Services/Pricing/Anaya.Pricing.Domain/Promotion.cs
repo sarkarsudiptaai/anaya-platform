@@ -13,6 +13,15 @@ public sealed class Promotion : IAuditable
     public DateTimeOffset? StartsAt { get; private set; }
     public DateTimeOffset? EndsAt { get; private set; }
     public string Status { get; private set; } = "DRAFT";
+    // Slice 11 (S-E9.7): rule fields published to the POS master pack so the
+    // till applies the same stacking policy as the Pricing engine.
+    public decimal? PercentOff { get; private set; }
+    public decimal? ThresholdAmount { get; private set; }
+    public decimal? AmountOff { get; private set; }
+    public decimal? BuyQty { get; private set; }
+    public decimal? GetQty { get; private set; }
+    public Guid? RuleSkuId { get; private set; }
+    public bool Stackable { get; private set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }
@@ -70,6 +79,17 @@ public sealed class Promotion : IAuditable
         }
 
         Status = "ACTIVE";
+        return Result.Success();
+    }
+
+    public Result SetRuleFields(decimal? percentOff, decimal? thresholdAmount, decimal? amountOff,
+        decimal? buyQty, decimal? getQty, Guid? ruleSkuId, bool stackable)
+    {
+        if (percentOff is <= 0 or > 100) return Result.Failure(Errors.Validation("PercentOff must be in (0,100]."));
+        if (thresholdAmount is < 0 || amountOff is < 0 || buyQty is < 0 || getQty is < 0)
+            return Result.Failure(Errors.Validation("Promotion rule fields cannot be negative."));
+        PercentOff = percentOff; ThresholdAmount = thresholdAmount; AmountOff = amountOff;
+        BuyQty = buyQty; GetQty = getQty; RuleSkuId = ruleSkuId; Stackable = stackable;
         return Result.Success();
     }
 

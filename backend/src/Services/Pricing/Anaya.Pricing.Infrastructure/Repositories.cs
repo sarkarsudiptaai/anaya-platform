@@ -128,3 +128,9 @@ public sealed class EfInboxStore(PricingDbContext context) : IInboxStore
         return true;
     }
 }
+
+public sealed class EfPricingRuleRepository(PricingDbContext context) : EfRepository<PricingRule>(context), IPricingRuleRepository
+{
+    public async Task<IReadOnlyList<PricingRule>> ListAllAsync(CancellationToken ct = default)
+        => await Set.OrderBy(r => r.Priority).ThenBy(r => r.Code).ToListAsync(ct);
+}

@@ -1815,3 +1815,144 @@ Babi's decision, not an adopted reversible default.
   permission re-seed, browser till/customers, offline PWA
   pack/queue, printer/hardware. Live proof: POS_EXIT_CHECK Part B
   addendum + CUSTOMER_EXIT_CHECK §8.
+
+## Slice 11 — domain-agnostic platform + tax/pricing engines (2026-12-20, NOT checked in)
+
+Stories S-E9.1–S-E9.18, S-E11.16, S-E11.17. Retail is the default seed
+configuration; other industry packs are seed DATA only (flags, labels,
+numbering, reasons, workflows) — no invented vertical functionality or
+regulatory claims. Adopted ownership (reversible): Identity (5001) owns
+platform config — settings/feature flags, terminology labels, numbering,
+approval chains, workflow definitions, reference codes, tenant calendar/
+fiscal periods, industry templates, user data scopes, config audit.
+Catalog owns custom attributes, HSN tenant overrides + tax-rate
+resolution, UoM policy/conversion, media/kit/substitutes/SKU lifecycle,
+variant-matrix generation. Shared Kernel owns the pure TaxEngine;
+Pricing owns pricing rules + basket quote; Inventory owns stock policy;
+Reporting owns tenant KPI definitions.
+
+- **Config/flags/labels (S-E9.3):** typed settings (BOOL/INT/DECIMAL/
+  STRING/JSON, validated), store override wins over tenant,
+  `GET /identity/api/platform/config/effective`; every mutation writes
+  `platform_config_audit` + `PlatformConfigChanged` outbox event in the
+  same transaction. JWT embedding + per-service feature blocking NOT
+  comprehensive (partial).
+- **Numbering (S-E9.4):** series per tenant/store/document with
+  `{FY}`/`{YYYY}`/`{MM}` tokens, fiscal-year/monthly reset, atomic
+  allocation under a version concurrency token (conflict, never
+  duplicate), offline blocks with report-used + gap = unreported tail.
+  Existing POS/Orders serial paths and other caller-supplied document
+  numbers NOT all replaced (partial).
+- **Approvals (S-E9.5):** amount bands (narrowest chain wins), ordered/
+  parallel distinct approvers, maker-checker (requester never approves
+  own), delegation (never to requester), SLA due + overdue flag, audit
+  actions. No covering chain = one-step pending manager approval,
+  fail-closed, never auto-approve. Consumer wiring (PO/refund/
+  adjustment/price/budget/AI), step-level claim enforcement, escalation
+  scheduler/notifications NOT done (partial).
+- **Workflows (S-E9.2):** versioned definitions (activating retires
+  prior), JSON validation, transition check with required fields, retail
+  seeds (PO, POS sale, return, adjustment). Existing aggregates NOT
+  rewired to enforce configured workflows; guards beyond required
+  fields not executed (partial).
+- **Templates (S-E9.10):** RETAIL (default), GROCERY, APPAREL, PHARMA,
+  MANUFACTURING, DISTRIBUTION as data; apply is idempotent, seeds only
+  missing rows, preserves tenant edits. Dashboards/tax masters/full
+  vertical provisioning not seeded (partial).
+- **Calendar (S-E9.13):** tenant fiscal-year start, currency/rounding,
+  timezone/language, 12 generated periods, OPEN/CLOSED/LOCKED (locked
+  terminal), posting-allowed gate. Finance/GST/Planning consumers not
+  yet wired; free-text fiscal year elsewhere not retired (partial).
+- **Reference codes (S-E9.14):** extensible lists, system codes cannot
+  deactivate. Existing reason masters in other services not migrated.
+- **Data scopes (S-E9.12):** grants + fail-closed checker; comprehensive
+  handler enforcement across services NOT done (partial).
+- **Attributes (S-E9.1):** typed/required/searchable definitions per
+  entity, typed values, required-completeness, search by value.
+  Reporting aggregation by attribute dimension not wired (partial).
+- **Tax (S-E9.6, S-E9.16, S-E9.18):** one Shared Kernel TaxEngine —
+  inclusive back-calculation, CGST/SGST split vs IGST, cess over and
+  above, reverse charge, composition/exempt charge no GST, unknown rate
+  fails closed (never silent 0%), explicit 0% allowed, half-away
+  rounding. Wired into POS SaleLine and Orders invoice lines (Slice 6
+  totals preserved); Catalog tax preview uses the same engine. Rate
+  resolution: tenant HSN override (effective-dated) → slab-by-HSN →
+  global HSN → fail closed; slab/HSN update + end-date + rate-change
+  impact preview (existing documents keep snapshots). Procurement
+  supplier-invoice tax remains supplier-document stated; POS still
+  resolves rate from the master pack, not an online Catalog call;
+  GST ledger/filing is Slice 12 (partial).
+- **Pricing (S-E9.7, incl. Slice 10 coupon stacking):** rules
+  PERCENT_OFF/AMOUNT_OFF/THRESHOLD/BOGO/BUNDLE/COUPON_PERCENT/
+  COUPON_FLAT with priority, stackable vs exclusive, exclusivity
+  groups, SKU/category conditions, caps, pro-rata allocation, quote/
+  simulate with applied+rejected trace and explain. Stacked discounts
+  apply to remaining net, never double-discount. Promotion rule fields
+  (percent/threshold/amount/buy/get/SKU/stackable) propagate through
+  the master pack; POS stacking requires every applied promotion
+  stackable, duplicate code rejected, codes accumulate comma-joined per
+  line. POS does not call the Pricing quote service online; bundle
+  value = percent only when ≤100 with a cap set, else amount per set
+  (partial, documented).
+- **Variants/UoM/catalog (S-E9.8, S-E9.9, S-E9.17):** variant matrix
+  cartesian generation (cap 500, idempotent regeneration, children are
+  real SKUs inheriting category/brand/UoM/HSN); barcode assignment +
+  parent roll-up NOT done. RQ-08 adopted: `base_uom_id` stays NOT NULL
+  stock UoM, purchase/sale UoM are policy over conversions (direct/
+  inverse, unknown fails closed, fractional/min-qty rules);
+  transaction-path conversion at GRN/POS/order/production NOT wired.
+  Media (URL/reference only, no invented storage vendor), kit/bundle
+  explosion with cycle guard (Inventory sale leg not rewired),
+  substitutes, lifecycle ACTIVE/DISCONTINUED/DRAFT (discontinued
+  unsellable, always returnable). Search index feed + idempotent
+  creates NOT done.
+- **Stock policy (S-E9.11):** per-SKU/tenant-default batch/serial
+  tracking (serial requires batch), FEFO/FIFO/LIFO pick order with
+  expired/recalled/non-active excluded, expiry alert window, sale gate
+  (serial/batch required, expired blocked). Gate is API/engine; POS/
+  Inventory posting enforcement NOT wired; recall trace = Slice 8.
+- **Tenant KPIs (S-E9.15):** safe formula parser (arithmetic only, no
+  code execution; missing component/div-zero fail closed) over stored
+  KPI components, dimensions incl. attribute codes named, export-now
+  CSV. Scheduled export execution + attribute-dimension aggregation
+  deferred (Slice 13/14 scheduler).
+- **Frontend (S-E11.16/S-E11.17):** `/app/admin` — templates, flags/
+  settings, labels, numbering + allocation, approval chains + pending
+  decisions, workflows, reference codes, calendar/periods, attributes,
+  tax preview/HSN override, pricing rules + quote explain, stock
+  policy, tenant KPIs; permission-gated (`platform.config.read/manage`,
+  `platform.approval.act`), honest unreachable state, no demo figures.
+  Nav Administration/Approvals/Settings now link here. Org hierarchy,
+  roles/permissions matrix, team invite/user admin, variant/UoM/
+  barcode/device-master management UI NOT built (partial).
+- **Permissions 81 → 84:** `platform.config.read`,
+  `platform.config.manage`, `platform.approval.act`. Owner all; Store
+  Manager all three; Cashier/Stock Keeper read only.
+  **Re-seed + re-login required.**
+- **DDL:** idempotent Slice 11 blocks appended to `01_identity.sql`
+  (15 platform tables), `02_catalog.sql` (`skus.lifecycle_status` +
+  attribute/hsn-override/uom-policy/media/kit/substitute tables),
+  `03_pricing.sql` (promotion rule columns + `pricing_rules`),
+  `06_inventory.sql` (`sku_stock_policies`); all 4 SQL copies identical
+  (md5-verified), run once on existing DBs. Reporting is Mongo
+  (`tenant_kpi_definitions`), no SQL. Note: the
+  `anaya-backend-framework/sql/` copies of 02/06 were already stale
+  (missing Slice 4/7/8 blocks) and were synced from the template.
+- **Verification:** full `Anaya.sln` Release 0 warnings/0 errors (real
+  path); reflection harness 33/33 (30 new Slice 11 facts across
+  Identity/Catalog/Pricing/Inventory/Reporting/POS + 2 permission
+  catalog facts + 1 POS money regression). Frontend: `tsc --noEmit`
+  clean, Vitest 176/176 (4 new), ESLint clean on touched files,
+  `next build` green incl. `/app/admin`. `dotnet test` cannot run in
+  this VM. Not verified live: Postgres DDL/EF translation (incl.
+  nullable-scope unique indexes), numbering concurrency under parallel
+  requests, permission re-seed, gateway routing, RabbitMQ/outbox
+  events, POS pack propagation + stacking at a real till, Mongo tenant
+  KPI collection, browser admin page, template apply on existing data.
+  Live proof: IDENTITY/CATALOG/PRICING/POS/INVENTORY/REPORTING exit
+  check Slice 11 addenda + FRONTEND_EXIT_CHECK.
+- **Slice 12 readiness:** Finance/GST needs Babi's D-4 decision —
+  built-in GL vs external accounting as book of record (see backlog
+  Slice 12 row). GST ledger/ITC/settlement/read-model work can proceed
+  without it; journal schema, chart of accounts, account determination
+  and period-lock enforcement cannot be frozen without it.

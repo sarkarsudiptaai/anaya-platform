@@ -262,3 +262,89 @@ COMMENT ON TABLE sku_barcodes IS 'Barcode register: pack/alias barcodes with bas
 CREATE UNIQUE INDEX IF NOT EXISTS uq_sku_barcodes_tenant_barcode_active
     ON sku_barcodes (tenant_id, barcode) WHERE is_active;
 CREATE INDEX IF NOT EXISTS idx_sku_barcodes_sku ON sku_barcodes (sku_id);
+
+-- ============================================================
+-- Slice 11 (2026-12-20) catalog platform (E9): custom attributes, HSN tenant
+-- rates, UoM policy, media/kit/substitutes, SKU lifecycle. Idempotent.
+-- ============================================================
+SET search_path TO catalog;
+ALTER TABLE skus ADD COLUMN IF NOT EXISTS lifecycle_status text NOT NULL DEFAULT 'ACTIVE';
+CREATE TABLE IF NOT EXISTS attribute_definitions (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    entity_type text NOT NULL, code text NOT NULL, label text NOT NULL,
+    data_type text NOT NULL CHECK (data_type IN ('TEXT','NUMBER','BOOL','DATE','ENUM')),
+    is_required boolean NOT NULL DEFAULT false, is_searchable boolean NOT NULL DEFAULT true,
+    enum_values_json jsonb, sort_order integer NOT NULL DEFAULT 0, is_active boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_attribute_definitions ON attribute_definitions (tenant_id, entity_type, code);
+CREATE TABLE IF NOT EXISTS attribute_values (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    definition_id uuid NOT NULL, entity_type text NOT NULL, entity_id uuid NOT NULL,
+    value_text text, value_number numeric(18,4), value_bool boolean, value_date date,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_attribute_values ON attribute_values (tenant_id, definition_id, entity_id);
+CREATE INDEX IF NOT EXISTS idx_attribute_values_search ON attribute_values (tenant_id, entity_type, value_text);
+CREATE TABLE IF NOT EXISTS hsn_tenant_rates (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    hsn_code text NOT NULL, gst_rate numeric(5,2) NOT NULL, cess_rate numeric(5,2) NOT NULL DEFAULT 0,
+    effective_from date NOT NULL, effective_to date, reason text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_hsn_tenant_rates ON hsn_tenant_rates (tenant_id, hsn_code, effective_from);
+CREATE TABLE IF NOT EXISTS sku_uom_policies (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    sku_id uuid NOT NULL, stock_uom_id uuid NOT NULL, purchase_uom_id uuid, sale_uom_id uuid,
+    allow_fractional boolean NOT NULL DEFAULT false, min_sale_qty numeric(18,4),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sku_uom_policies ON sku_uom_policies (tenant_id, sku_id);
+CREATE TABLE IF NOT EXISTS sku_media (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    sku_id uuid NOT NULL, url text NOT NULL, media_type text NOT NULL DEFAULT 'IMAGE',
+    sort_order integer NOT NULL DEFAULT 0, is_primary boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_sku_media ON sku_media (tenant_id, sku_id);
+CREATE TABLE IF NOT EXISTS kit_components (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    kit_sku_id uuid NOT NULL, component_sku_id uuid NOT NULL, qty numeric(18,4) NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_kit_components ON kit_components (tenant_id, kit_sku_id, component_sku_id);
+CREATE TABLE IF NOT EXISTS sku_substitutes (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    sku_id uuid NOT NULL, substitute_sku_id uuid NOT NULL,
+    priority integer NOT NULL DEFAULT 1, reason text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sku_substitutes ON sku_substitutes (tenant_id, sku_id, substitute_sku_id);

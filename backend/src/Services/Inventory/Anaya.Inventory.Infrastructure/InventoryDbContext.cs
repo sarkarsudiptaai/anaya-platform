@@ -45,6 +45,7 @@ public sealed class InventoryDbContext : DbContext, IInventoryDbContext, IUnitOf
     public DbSet<StockValuation> StockValuations => Set<StockValuation>();
     public DbSet<CogsSnapshot> CogsSnapshots => Set<CogsSnapshot>();
     public DbSet<AllocationPolicy> AllocationPolicies => Set<AllocationPolicy>();
+    public DbSet<SkuStockPolicy> SkuStockPolicies => Set<SkuStockPolicy>();
     public DbSet<OutboxEvent> OutboxEvents => Set<OutboxEvent>();
     public DbSet<InboxEvent> InboxEvents => Set<InboxEvent>();
 
@@ -63,6 +64,7 @@ public sealed class InventoryDbContext : DbContext, IInventoryDbContext, IUnitOf
         ConfigureStockValuation(modelBuilder.Entity<StockValuation>());
         ConfigureCogsSnapshot(modelBuilder.Entity<CogsSnapshot>());
         ConfigureAllocationPolicy(modelBuilder.Entity<AllocationPolicy>());
+        ConfigureSkuStockPolicy(modelBuilder.Entity<SkuStockPolicy>());
         ConfigureOutbox(modelBuilder.Entity<OutboxEvent>());
         ConfigureInbox(modelBuilder.Entity<InboxEvent>());
     }
@@ -342,6 +344,20 @@ public sealed class InventoryDbContext : DbContext, IInventoryDbContext, IUnitOf
         e.Property(x => x.AllowOverAllocation).HasColumnName("allow_over_allocation");
         e.HasIndex(x => new { x.TenantId, x.Channel, x.StoreId });
     }
+
+    private void ConfigureSkuStockPolicy(EntityTypeBuilder<SkuStockPolicy> e)
+    {
+        ConfigureAuditable(e, "sku_stock_policies");
+        e.Property(x => x.SkuId).HasColumnName("sku_id");
+        e.Property(x => x.BatchTracked).HasColumnName("batch_tracked");
+        e.Property(x => x.SerialTracked).HasColumnName("serial_tracked");
+        e.Property(x => x.PickPolicy).HasColumnName("pick_policy");
+        e.Property(x => x.ExpiryAlertDays).HasColumnName("expiry_alert_days");
+        e.Property(x => x.ExpiryBlockSale).HasColumnName("expiry_block_sale");
+        e.Property(x => x.RecallTraceEnabled).HasColumnName("recall_trace_enabled");
+        e.HasIndex(x => new { x.TenantId, x.SkuId }).IsUnique();
+    }
+
     private void ConfigureOutbox(EntityTypeBuilder<OutboxEvent> e)
     {
         e.ToTable("outbox_events", "inventory", tb => tb.HasCheckConstraint("CK_OutboxEvents_Status", "status IN ('PENDING', 'PUBLISHED', 'FAILED')"));

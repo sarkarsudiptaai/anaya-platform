@@ -163,14 +163,14 @@ public sealed class SaleLine : IAuditable
                 "Cess rate cannot be negative."));
         var line = created.Value!;
         var discounted = qty * unitPrice - discount;
-        if (taxInclusive)
-        {
-            line.TaxableValue = taxRate == 0 ? discounted
-                : Math.Round(discounted * 100m / (100m + taxRate), 2,
-                    MidpointRounding.AwayFromZero);
-            line.TaxAmount = discounted - line.TaxableValue;
-            line.LineTotal = discounted;
-        }
+        // Slice 11 (S-E9.6): single shared TaxEngine computes every document
+        // type; semantics preserve the Slice 6 adopted defaults exactly.
+        var tax = TaxEngine.Compute(new TaxInput(discounted, taxRate, cessRate,
+            taxInclusive, interState));
+        if (tax.IsFailure) return Result<SaleLine>.Failure(tax.Error!);
+        line.TaxableValue = tax.Value!.TaxableValue;
+        line.TaxAmount = tax.Value.TaxAmount;
+        line.LineTotal = tax.Value.Total;
         line.TaxInclusive = taxInclusive;
         line.HsnCode = string.IsNullOrWhiteSpace(hsnCode) ? null : hsnCode.Trim();
         line.PriceSource = string.IsNullOrWhiteSpace(priceSource)
@@ -186,15 +186,10 @@ public sealed class SaleLine : IAuditable
             ? null : serialNumber.Trim();
         line.ExpiryDate = expiryDate;
         line.CessRate = cessRate;
-        line.CessAmount = Math.Round(line.TaxableValue * cessRate / 100m, 2,
-            MidpointRounding.AwayFromZero);
-        if (line.CessAmount > 0)
-        {
-            // Cess is charged over and above the inclusive price (it is not
-            // part of the MRP back-calculation adopted here).
-            line.LineTotal += line.CessAmount;
-        }
-        line.SplitTax(interState);
+        line.CessAmount = tax.Value!.CessAmount;
+        line.CgstAmount = tax.Value.CgstAmount;
+        line.SgstAmount = tax.Value.SgstAmount;
+        line.IgstAmount = tax.Value.IgstAmount;
         return Result<SaleLine>.Success(line);
     }
 
@@ -223,30 +218,26 @@ public sealed class SaleLine : IAuditable
             return Result.Failure(Errors.Validation(
                 "Discount cannot exceed the line value."));
         Discount += share;
-        // Cess follows the new taxable value (recomputed below).
+        // Slice 11 stacking (S-E9.7): applied codes accumulate comma-joined
+        // so every promotion/coupon on the line stays recorded.
         if (!string.IsNullOrWhiteSpace(promotionCode))
-            PromotionCode = promotionCode.Trim().ToUpperInvariant();
+        {
+            var code = promotionCode.Trim().ToUpperInvariant();
+            var codes = (PromotionCode ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries);
+            if (!codes.Contains(code))
+                PromotionCode = string.Join(",", codes.Append(code));
+        }
         var discounted = Qty * UnitPrice - Discount;
-        if (TaxInclusive)
-        {
-            TaxableValue = TaxRate == 0 ? discounted
-                : Math.Round(discounted * 100m / (100m + TaxRate), 2,
-                    MidpointRounding.AwayFromZero);
-            TaxAmount = discounted - TaxableValue;
-            LineTotal = discounted + CessAmount;
-        }
-        else
-        {
-            TaxableValue = discounted;
-            TaxAmount = Math.Round(discounted * TaxRate / 100m, 2,
-                MidpointRounding.AwayFromZero);
-            LineTotal = discounted + TaxAmount + CessAmount;
-        }
-        var cessBefore = CessAmount;
-        CessAmount = Math.Round(TaxableValue * CessRate / 100m, 2,
-            MidpointRounding.AwayFromZero);
-        LineTotal += CessAmount - cessBefore;
-        SplitTax(IgstAmount > 0);
+        var tax = TaxEngine.Compute(new TaxInput(discounted, TaxRate, CessRate,
+            TaxInclusive, InterState: IgstAmount > 0));
+        if (tax.IsFailure) return Result.Failure(tax.Error!);
+        TaxableValue = tax.Value!.TaxableValue;
+        TaxAmount = tax.Value.TaxAmount;
+        CessAmount = tax.Value.CessAmount;
+        CgstAmount = tax.Value.CgstAmount;
+        SgstAmount = tax.Value.SgstAmount;
+        IgstAmount = tax.Value.IgstAmount;
+        LineTotal = tax.Value.Total;
         return Result.Success();
     }
 

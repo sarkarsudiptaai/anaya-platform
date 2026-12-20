@@ -32,6 +32,13 @@ public sealed class CatalogDbContext : DbContext, ICatalogDbContext, IUnitOfWork
     public DbSet<SkuVariant> SkuVariants => Set<SkuVariant>();
     public DbSet<TaxSlab> TaxSlabs => Set<TaxSlab>();
     public DbSet<HsnMaster> HsnMasters => Set<HsnMaster>();
+    public DbSet<AttributeDefinition> AttributeDefinitions => Set<AttributeDefinition>();
+    public DbSet<AttributeValue> AttributeValues => Set<AttributeValue>();
+    public DbSet<HsnTenantRate> HsnTenantRates => Set<HsnTenantRate>();
+    public DbSet<SkuUomPolicy> SkuUomPolicies => Set<SkuUomPolicy>();
+    public DbSet<SkuMedia> SkuMedias => Set<SkuMedia>();
+    public DbSet<KitComponent> KitComponents => Set<KitComponent>();
+    public DbSet<SkuSubstitute> SkuSubstitutes => Set<SkuSubstitute>();
     public DbSet<OutboxEvent> OutboxEvents => Set<OutboxEvent>();
     public DbSet<InboxEvent> InboxEvents => Set<InboxEvent>();
 
@@ -47,6 +54,7 @@ public sealed class CatalogDbContext : DbContext, ICatalogDbContext, IUnitOfWork
         ConfigureSkuVariant(modelBuilder.Entity<SkuVariant>());
         ConfigureTaxSlab(modelBuilder.Entity<TaxSlab>());
         ConfigureHsnMaster(modelBuilder.Entity<HsnMaster>());
+        ConfigurePlatformCatalog(modelBuilder);
         ConfigureOutbox(modelBuilder.Entity<OutboxEvent>());
         ConfigureInbox(modelBuilder.Entity<InboxEvent>());
     }
@@ -160,6 +168,9 @@ public sealed class CatalogDbContext : DbContext, ICatalogDbContext, IUnitOfWork
         e.HasIndex(x => new { x.TenantId, x.PluCode }).IsUnique()
             .HasFilter("plu_code IS NOT NULL").HasDatabaseName("uq_skus_tenant_plu");
         e.Property(x => x.IsActive).HasColumnName("is_active");
+        e.Property(x => x.LifecycleStatus).HasColumnName("lifecycle_status");
+        e.Ignore(x => x.IsSellable);
+        e.Ignore(x => x.IsReturnable);
         e.HasOne<Category>()
             .WithMany()
             .HasForeignKey(x => x.CategoryId)
@@ -278,6 +289,81 @@ public sealed class CatalogDbContext : DbContext, ICatalogDbContext, IUnitOfWork
         e.Property(x => x.GstRate).HasColumnName("gst_rate").HasColumnType("numeric(5,2)");
         // DDL: hsn_code is UNIQUE across all tenants, not per tenant.
         e.HasIndex(x => x.HsnCode).IsUnique();
+    }
+
+
+    // Slice 11 catalog platform tables (sql/02_catalog.sql Slice 11 block).
+    private void ConfigurePlatformCatalog(ModelBuilder modelBuilder)
+    {
+        var def = modelBuilder.Entity<AttributeDefinition>();
+        ConfigureAuditable(def, "attribute_definitions");
+        def.Property(x => x.EntityType).HasColumnName("entity_type");
+        def.Property(x => x.Code).HasColumnName("code");
+        def.Property(x => x.Label).HasColumnName("label");
+        def.Property(x => x.DataType).HasColumnName("data_type");
+        def.Property(x => x.IsRequired).HasColumnName("is_required");
+        def.Property(x => x.IsSearchable).HasColumnName("is_searchable");
+        def.Property(x => x.EnumValuesJson).HasColumnName("enum_values_json").HasColumnType("jsonb");
+        def.Property(x => x.SortOrder).HasColumnName("sort_order");
+        def.Property(x => x.IsActive).HasColumnName("is_active");
+        def.HasIndex(x => new { x.TenantId, x.EntityType, x.Code }).IsUnique();
+
+        var val = modelBuilder.Entity<AttributeValue>();
+        ConfigureAuditable(val, "attribute_values");
+        val.Property(x => x.DefinitionId).HasColumnName("definition_id");
+        val.Property(x => x.EntityType).HasColumnName("entity_type");
+        val.Property(x => x.EntityId).HasColumnName("entity_id");
+        val.Property(x => x.ValueText).HasColumnName("value_text");
+        val.Property(x => x.ValueNumber).HasColumnName("value_number").HasColumnType("numeric(18,4)");
+        val.Property(x => x.ValueBool).HasColumnName("value_bool");
+        val.Property(x => x.ValueDate).HasColumnName("value_date").HasColumnType("date");
+        val.Ignore(x => x.DisplayValue);
+        val.HasIndex(x => new { x.TenantId, x.DefinitionId, x.EntityId }).IsUnique();
+        val.HasIndex(x => new { x.TenantId, x.EntityType, x.ValueText });
+
+        var rate = modelBuilder.Entity<HsnTenantRate>();
+        ConfigureAuditable(rate, "hsn_tenant_rates");
+        rate.Property(x => x.HsnCode).HasColumnName("hsn_code");
+        rate.Property(x => x.GstRate).HasColumnName("gst_rate").HasColumnType("numeric(5,2)");
+        rate.Property(x => x.CessRate).HasColumnName("cess_rate").HasColumnType("numeric(5,2)");
+        rate.Property(x => x.EffectiveFrom).HasColumnName("effective_from").HasColumnType("date");
+        rate.Property(x => x.EffectiveTo).HasColumnName("effective_to").HasColumnType("date");
+        rate.Property(x => x.Reason).HasColumnName("reason");
+        rate.HasIndex(x => new { x.TenantId, x.HsnCode, x.EffectiveFrom }).IsUnique();
+
+        var pol = modelBuilder.Entity<SkuUomPolicy>();
+        ConfigureAuditable(pol, "sku_uom_policies");
+        pol.Property(x => x.SkuId).HasColumnName("sku_id");
+        pol.Property(x => x.StockUomId).HasColumnName("stock_uom_id");
+        pol.Property(x => x.PurchaseUomId).HasColumnName("purchase_uom_id");
+        pol.Property(x => x.SaleUomId).HasColumnName("sale_uom_id");
+        pol.Property(x => x.AllowFractional).HasColumnName("allow_fractional");
+        pol.Property(x => x.MinSaleQty).HasColumnName("min_sale_qty").HasColumnType("numeric(18,4)");
+        pol.HasIndex(x => new { x.TenantId, x.SkuId }).IsUnique();
+
+        var media = modelBuilder.Entity<SkuMedia>();
+        ConfigureAuditable(media, "sku_media");
+        media.Property(x => x.SkuId).HasColumnName("sku_id");
+        media.Property(x => x.Url).HasColumnName("url");
+        media.Property(x => x.MediaType).HasColumnName("media_type");
+        media.Property(x => x.SortOrder).HasColumnName("sort_order");
+        media.Property(x => x.IsPrimary).HasColumnName("is_primary");
+        media.HasIndex(x => new { x.TenantId, x.SkuId });
+
+        var kit = modelBuilder.Entity<KitComponent>();
+        ConfigureAuditable(kit, "kit_components");
+        kit.Property(x => x.KitSkuId).HasColumnName("kit_sku_id");
+        kit.Property(x => x.ComponentSkuId).HasColumnName("component_sku_id");
+        kit.Property(x => x.Qty).HasColumnName("qty").HasColumnType("numeric(18,4)");
+        kit.HasIndex(x => new { x.TenantId, x.KitSkuId, x.ComponentSkuId }).IsUnique();
+
+        var sub = modelBuilder.Entity<SkuSubstitute>();
+        ConfigureAuditable(sub, "sku_substitutes");
+        sub.Property(x => x.SkuId).HasColumnName("sku_id");
+        sub.Property(x => x.SubstituteSkuId).HasColumnName("substitute_sku_id");
+        sub.Property(x => x.Priority).HasColumnName("priority");
+        sub.Property(x => x.Reason).HasColumnName("reason");
+        sub.HasIndex(x => new { x.TenantId, x.SkuId, x.SubstituteSkuId }).IsUnique();
     }
 
     private void ConfigureOutbox(EntityTypeBuilder<OutboxEvent> e)

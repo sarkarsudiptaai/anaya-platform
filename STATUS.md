@@ -314,3 +314,23 @@ S-E9.7. Verification: Anaya.sln Release 0/0, harness Part A
 lint clean / next build green. Live proof owed on Babi's machine
 (CUSTOMER_EXIT_CHECK §7–8, POS_EXIT_CHECK Part B addendum). Next:
 Slice 11 pricing/promotions depth (incl. S-E9.7 coupon stacking).
+
+## Slice 11 — domain-agnostic platform + tax/pricing engines (built 2026-12-20, not checked in)
+
+Tenant config/feature flags/labels, numbering series with offline
+blocks and gap audit, approval chains, versioned workflows, reference
+codes, tenant calendar/fiscal periods, industry templates as data
+(RETAIL default), data scopes (Identity); custom attributes, tenant
+HSN overrides + tax-rate resolution, UoM policy/conversion, variant
+matrix, media/kit/substitutes/SKU lifecycle (Catalog); one Shared
+TaxEngine wired into POS + Orders + tax preview; pricing rules engine
+with quote/explain and POS promotion/coupon stacking; stock policy
+FEFO/FIFO/LIFO; tenant KPI formulas; `/app/admin` configuration UX.
+Permissions 81 → 84 — re-seed + re-login. DDL blocks in
+01/02/03/06 SQL, all 4 copies identical, run once. Full solution
+Release 0/0, harness 33/33, frontend tsc/Vitest 176/176/ESLint/next
+build green. Partials and live-proof list: BUILD_NOTES Slice 11 +
+exit-check addenda. Next: Slice 12 Finance/GST — needs Babi's D-4
+decision (built-in GL vs external accounting) before posting design
+freezes; GST ledger/ITC/settlement/read-model work can proceed without
+it. Not pushed — awaiting Babi's check-in approval.

@@ -93,7 +93,10 @@ public sealed record CreateDiscountRuleCommand(string Code, string Name, string 
 public sealed record ActivateDiscountRuleCommand(Guid DiscountRuleId) : ICommand<DiscountRuleResponse>;
 
 public sealed record CreatePromotionCommand(string Code, string Name, string? PromotionType,
-    DateTimeOffset? StartsAt, DateTimeOffset? EndsAt) : ICommand<PromotionResponse>;
+    DateTimeOffset? StartsAt, DateTimeOffset? EndsAt,
+    decimal? PercentOff = null, decimal? ThresholdAmount = null, decimal? AmountOff = null,
+    decimal? BuyQty = null, decimal? GetQty = null, Guid? RuleSkuId = null, bool Stackable = false)
+    : ICommand<PromotionResponse>;
 
 public sealed record ActivatePromotionCommand(Guid PromotionId) : ICommand<PromotionResponse>;
 

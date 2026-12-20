@@ -51,6 +51,11 @@ public interface IPromotionSkuRepository : IRepository<PromotionSku>
     Task<IReadOnlyList<PromotionSku>> ListForSkuAsync(Guid skuId, CancellationToken ct = default);
 }
 
+public interface IPricingRuleRepository : IRepository<PricingRule>
+{
+    Task<IReadOnlyList<PricingRule>> ListAllAsync(CancellationToken ct = default);
+}
+
 public interface IPriceChangeRequestRepository : IRepository<PriceChangeRequest>
 {
 }

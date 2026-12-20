@@ -4,7 +4,6 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 
-import { DEMO } from "@/lib/demo-data";
 
 type NavItem = {
   label: string;
@@ -38,9 +37,8 @@ const NAV_GROUPS: NavGroup[] = [
       { label: "Home", href: "/app/dashboard/owner" },
       {
         label: "Approvals",
-        href: "#",
-        badge: DEMO.approvalsPending.total,
-        placeholder: true,
+        href: "/app/admin",
+        permission: "platform.approval.act",
       },
       { label: "All sections", href: "#", placeholder: true },
     ],
@@ -85,7 +83,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     heading: "Platform",
     items: [
-      { label: "Administration", href: "#", placeholder: true },
+      { label: "Administration & config", href: "/app/admin", permission: "platform.config.read" },
       { label: "How it connects", href: "#", placeholder: true },
     ],
   },
@@ -95,7 +93,7 @@ const NAV_GROUPS: NavGroup[] = [
       { label: "Shops & companies", href: "#", placeholder: true },
       { label: "Team & roles", href: "#", placeholder: true },
       { label: "Tills & devices", href: "/app/devices", permission: "pos.device.read" },
-      { label: "Settings", href: "#", placeholder: true },
+      { label: "Settings & templates", href: "/app/admin", permission: "platform.config.read" },
     ],
   },
 ];

@@ -20,6 +20,7 @@ public static class DependencyInjection
         services.AddScoped<IPromotionRepository, EfPromotionRepository>();
         services.AddScoped<IPromotionSkuRepository, EfPromotionSkuRepository>();
         services.AddScoped<IPriceChangeRequestRepository, EfPriceChangeRequestRepository>();
+        services.AddScoped<IPricingRuleRepository, EfPricingRuleRepository>();
         services.AddScoped<IPriceHistoryRepository, EfPriceHistoryRepository>();
         services.AddScoped<IPricingUnitOfWork>(sp => sp.GetRequiredService<PricingDbContext>());
         services.AddScoped<IOutboxWriter, PricingOutboxWriter>();

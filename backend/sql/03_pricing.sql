@@ -206,3 +206,31 @@ CREATE TABLE inbox_events (
 COMMENT ON TABLE inbox_events IS 'Events received from other services, kept so each one is processed only once.';
 CREATE INDEX idx_inbox_events_tenant_id ON inbox_events (tenant_id);
 CREATE INDEX idx_inbox_events_status ON inbox_events (status);
+
+-- ============================================================
+-- Slice 11 (2026-12-20) pricing rules engine (S-E9.7) + promotion rule
+-- fields for the POS pack. Idempotent; run once on existing DBs.
+-- ============================================================
+SET search_path TO pricing;
+ALTER TABLE promotions ADD COLUMN IF NOT EXISTS percent_off numeric(5,2);
+ALTER TABLE promotions ADD COLUMN IF NOT EXISTS threshold_amount numeric(18,2);
+ALTER TABLE promotions ADD COLUMN IF NOT EXISTS amount_off numeric(18,2);
+ALTER TABLE promotions ADD COLUMN IF NOT EXISTS buy_qty numeric(18,4);
+ALTER TABLE promotions ADD COLUMN IF NOT EXISTS get_qty numeric(18,4);
+ALTER TABLE promotions ADD COLUMN IF NOT EXISTS rule_sku_id uuid;
+ALTER TABLE promotions ADD COLUMN IF NOT EXISTS stackable boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS pricing_rules (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    code text NOT NULL, name text NOT NULL, rule_type text NOT NULL,
+    priority integer NOT NULL DEFAULT 100, stackable boolean NOT NULL DEFAULT false,
+    exclusivity_group text, sku_id uuid, category_id uuid, min_qty numeric(18,4),
+    threshold_amount numeric(18,2), value numeric(18,2) NOT NULL, max_discount_amount numeric(18,2),
+    buy_qty numeric(18,4), get_qty numeric(18,4), bundle_sku_ids_json jsonb, coupon_code text,
+    valid_from timestamptz, valid_to timestamptz, status text NOT NULL DEFAULT 'DRAFT',
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_pricing_rules ON pricing_rules (tenant_id, code);

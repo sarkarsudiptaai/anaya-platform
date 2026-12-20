@@ -193,3 +193,16 @@ Verify: add a PACK barcode (multiplier 12) to a SKU
 `qtyMultiplier=12`; the same barcode on a second SKU → 409; a GS1
 string `(01)0890...(10)LOT42(17)270131` → `matchKind=GS1` with lot +
 expiry for batch capture. Deactivated barcodes stop resolving.
+
+## Slice 11 addendum — attributes/tax/UoM/variants (2026-12-20)
+
+Run `sql/02_catalog.sql` Slice 11 block once. Verify: attribute
+definition (ENUM) + value validation + required-missing + search by
+value; tenant HSN override beats global rate inside its effective
+window only, unknown HSN fails closed; tax preview matches POS totals
+for inclusive 18% intra/inter-state; rate-change impact preview counts
+affected SKUs; UoM policy fractional refusal + case→each conversion;
+variant matrix generates child SKUs once (regeneration skips existing);
+kit explosion + cycle refusal; discontinued SKU unsellable but
+returnable. Partial: barcode assignment, parent roll-up, transaction
+UoM conversion, search index feed, idempotent creates.

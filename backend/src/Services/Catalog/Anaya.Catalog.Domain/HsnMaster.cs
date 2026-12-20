@@ -44,4 +44,14 @@ public sealed class HsnMaster : IAuditable
         return Result<HsnMaster>.Success(new HsnMaster(hsnCode.Trim(),
             string.IsNullOrWhiteSpace(description) ? null : description.Trim(), gstRate));
     }
+
+    /// <summary>Slice 11 (S-E9.18): global master rate correction (tenant
+    /// overrides live in HsnTenantRate and are preferred per tenant).</summary>
+    public Result Update(string? description, decimal? gstRate)
+    {
+        if (gstRate is < 0) return Result.Failure(Errors.Validation("GST rate cannot be negative."));
+        Description = string.IsNullOrWhiteSpace(description) ? Description : description.Trim();
+        GstRate = gstRate;
+        return Result.Success();
+    }
 }

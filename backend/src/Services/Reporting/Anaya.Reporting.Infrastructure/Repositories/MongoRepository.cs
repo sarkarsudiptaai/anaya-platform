@@ -78,6 +78,11 @@ public class MongoRepository<T> : IRepository<T>
             return (IMongoCollection<T>)(object)db.Dashlets;
         }
 
+        if (typeof(T) == typeof(TenantKpiDefinition))
+        {
+            return (IMongoCollection<T>)(object)db.TenantKpiDefinitions;
+        }
+
         throw new InvalidOperationException(
             $"No Mongo collection is mapped for {typeof(T).Name}.");
     }

@@ -273,3 +273,184 @@ CREATE TABLE inbox_events (
 COMMENT ON TABLE inbox_events IS 'Events received from other services, kept so each one is processed only once.';
 CREATE INDEX idx_inbox_events_tenant_id ON inbox_events (tenant_id);
 CREATE INDEX idx_inbox_events_status ON inbox_events (status);
+
+-- ============================================================
+-- Slice 11 (2026-12-20) domain-agnostic platform (E9): tenant config/flags,
+-- labels, numbering, approval chains, workflows, reference data, calendar,
+-- templates, data scopes, config audit. Idempotent; run once on existing DBs.
+-- ============================================================
+SET search_path TO identity;
+CREATE TABLE IF NOT EXISTS tenant_settings (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    setting_key text NOT NULL, category text NOT NULL DEFAULT 'GENERAL',
+    value_type text NOT NULL CHECK (value_type IN ('BOOL','INT','DECIMAL','STRING','JSON')),
+    setting_value text NOT NULL, store_id uuid, is_feature_flag boolean NOT NULL DEFAULT false,
+    description text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_tenant_settings_key_store ON tenant_settings (tenant_id, setting_key, store_id);
+CREATE TABLE IF NOT EXISTS terminology_labels (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    label_key text NOT NULL, locale text NOT NULL DEFAULT 'en', label text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_terminology_labels ON terminology_labels (tenant_id, label_key, locale);
+CREATE TABLE IF NOT EXISTS numbering_series (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    document_type text NOT NULL, store_id uuid, prefix text NOT NULL DEFAULT '',
+    suffix text NOT NULL DEFAULT '', padding integer NOT NULL DEFAULT 6,
+    reset_policy text NOT NULL DEFAULT 'FISCAL_YEAR' CHECK (reset_policy IN ('NEVER','FISCAL_YEAR','MONTHLY')),
+    period_key text, next_number bigint NOT NULL DEFAULT 1,
+    offline_block_size integer NOT NULL DEFAULT 50, is_active boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_numbering_series ON numbering_series (tenant_id, document_type, store_id);
+CREATE TABLE IF NOT EXISTS numbering_allocations (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    series_id uuid NOT NULL, document_type text NOT NULL, store_id uuid,
+    period_key text NOT NULL, from_number bigint NOT NULL, to_number bigint NOT NULL,
+    used_up_to bigint, purpose text NOT NULL DEFAULT 'ISSUE', device_ref text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_numbering_allocations ON numbering_allocations (tenant_id, series_id, period_key);
+CREATE TABLE IF NOT EXISTS approval_chains (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    document_type text NOT NULL, min_amount numeric(18,2) NOT NULL DEFAULT 0,
+    max_amount numeric(18,2), mode text NOT NULL DEFAULT 'ORDERED' CHECK (mode IN ('ORDERED','PARALLEL')),
+    sla_hours integer NOT NULL DEFAULT 48, is_active boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS approval_steps (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    chain_id uuid NOT NULL, sequence integer NOT NULL, role_code text, permission_code text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_approval_steps ON approval_steps (tenant_id, chain_id, sequence);
+CREATE TABLE IF NOT EXISTS approval_requests (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    chain_id uuid, document_type text NOT NULL, document_id text NOT NULL,
+    amount numeric(18,2) NOT NULL DEFAULT 0, requested_by uuid NOT NULL,
+    status text NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','APPROVED','REJECTED','CANCELLED')),
+    mode text NOT NULL DEFAULT 'ORDERED', current_step integer NOT NULL DEFAULT 1,
+    total_steps integer NOT NULL DEFAULT 1, due_at timestamptz NOT NULL,
+    delegate_to_user_id uuid, reason text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_approval_requests ON approval_requests (tenant_id, status, due_at);
+CREATE TABLE IF NOT EXISTS approval_actions (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    request_id uuid NOT NULL, step_sequence integer NOT NULL, actor_id uuid NOT NULL,
+    decision text NOT NULL, reason text, was_delegated boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS workflow_definitions (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    document_type text NOT NULL, version_no integer NOT NULL DEFAULT 1,
+    status text NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT','ACTIVE','RETIRED')),
+    definition_json jsonb NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_workflow_definitions ON workflow_definitions (tenant_id, document_type, version_no);
+CREATE TABLE IF NOT EXISTS reference_codes (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    list_code text NOT NULL, code text NOT NULL, label text NOT NULL,
+    sort_order integer NOT NULL DEFAULT 0, is_active boolean NOT NULL DEFAULT true,
+    is_system boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_reference_codes ON reference_codes (tenant_id, list_code, code);
+CREATE TABLE IF NOT EXISTS tenant_calendars (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    fiscal_year_start_month integer NOT NULL DEFAULT 4, currency_code text NOT NULL DEFAULT 'INR',
+    rounding_places integer NOT NULL DEFAULT 2, rounding_mode text NOT NULL DEFAULT 'HALF_UP',
+    time_zone_id text NOT NULL DEFAULT 'Asia/Kolkata', language_code text NOT NULL DEFAULT 'en',
+    period_lock_date date,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_tenant_calendars ON tenant_calendars (tenant_id);
+CREATE TABLE IF NOT EXISTS fiscal_periods (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    code text NOT NULL, starts_on date NOT NULL, ends_on date NOT NULL,
+    status text NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','CLOSED','LOCKED')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_fiscal_periods ON fiscal_periods (tenant_id, code);
+CREATE TABLE IF NOT EXISTS tenant_template_applications (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    template_code text NOT NULL, template_version integer NOT NULL,
+    applied_by uuid NOT NULL, summary text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS platform_config_audit (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    entity_type text NOT NULL, entity_key text NOT NULL, action text NOT NULL,
+    actor_id uuid, before_value text, after_value text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS user_data_scopes (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    user_id uuid NOT NULL, scope_type text NOT NULL CHECK (scope_type IN ('STORE','REGION','WAREHOUSE')),
+    scope_id uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_user_data_scopes ON user_data_scopes (tenant_id, user_id, scope_type, scope_id);

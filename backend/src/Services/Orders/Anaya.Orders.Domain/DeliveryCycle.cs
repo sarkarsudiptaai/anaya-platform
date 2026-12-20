@@ -244,10 +244,10 @@ public sealed class OrderInvoiceLine : IAuditable
         string? hsnCode, decimal qty, decimal unitPrice, decimal taxRatePercent)
     {
         var lineTotal = decimal.Round(qty * unitPrice, 2);
-        // Tax-inclusive back-calculation (adopted default, POS Slice 6).
-        var taxable = taxRatePercent == 0
-            ? lineTotal
-            : decimal.Round(lineTotal * 100m / (100m + taxRatePercent), 2);
+        // Slice 11 (S-E9.6): single shared TaxEngine, tax-inclusive adopted
+        // default — same computation as POS and Catalog preview.
+        var tax = TaxEngine.Compute(new TaxInput(lineTotal, taxRatePercent));
+        var taxable = tax.IsSuccess ? tax.Value!.TaxableValue : lineTotal;
         return new OrderInvoiceLine
         {
             Id = Guid.NewGuid(), InvoiceId = invoiceId, OrderLineId = orderLineId,

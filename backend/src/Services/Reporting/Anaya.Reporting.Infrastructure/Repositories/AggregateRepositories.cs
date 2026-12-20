@@ -82,3 +82,15 @@ public sealed class DashletRepository(ReportingDbContext db, ITenantProvider ten
         return items;
     }
 }
+
+public sealed class TenantKpiDefinitionRepository(ReportingDbContext db, ITenantProvider tenant)
+    : MongoRepository<TenantKpiDefinition>(db, tenant), ITenantKpiDefinitionRepository
+{
+    public async Task<TenantKpiDefinition?> GetByCodeAsync(string code, CancellationToken ct = default)
+    {
+        var filter = Builders<TenantKpiDefinition>.Filter.And(
+            TenantFilter,
+            Builders<TenantKpiDefinition>.Filter.Eq(e => e.Code, code.ToUpperInvariant()));
+        return await Collection.Find(filter).FirstOrDefaultAsync(ct);
+    }
+}
