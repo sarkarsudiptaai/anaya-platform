@@ -10,6 +10,8 @@
     <ProjectReference Include="..\Anaya.Customer.Domain\Anaya.Customer.Domain.csproj" />
     <ProjectReference Include="..\..\..\Shared\Anaya.Shared.Kernel\Anaya.Shared.Kernel.csproj" />
     <ProjectReference Include="..\..\..\Shared\Anaya.Shared.Contracts\Anaya.Shared.Contracts.csproj" />
+    <!-- C6/G4: storefront customer token minting (shared validator/minter). -->
+    <ProjectReference Include="..\..\..\Shared\Anaya.Shared.Security\Anaya.Shared.Security.csproj" />
     <!--
       EF Core is referenced here (not only in Infrastructure) because the
       ICustomerDbContext slice exposes DbSet<T>. No Npgsql provider reference:

@@ -247,3 +247,25 @@ transition check with required fields; calendar + generate 12 periods,
 close one and confirm posting-allowed refuses; reference code
 system-deactivate refused; data-scope grant/revoke. Partial by design:
 step-level claim enforcement, consumer wiring, JWT flag embedding.
+
+## Live-proof finding — empty roles/permissions at login (2026-12-20, fixed)
+
+First live login on Babi's machine (Keycloak realm `anaya`, tenant
+Anaya Living) returned `roles: {}` / `permissions: {}` although seeding
+was correct (OWNER role + 97 permissions). Root cause:
+`OAuthLoginCommand`/`RefreshTokenCommand` are anonymous, so the ambient
+tenant is `Tenancy:DefaultTenantId`, and `GetWithRolesAsync` /
+`GetPermissionCodesForRolesAsync` were tenant-filtered — they silently
+matched nothing for every real tenant. `GetStoreIdsAsync` already had
+the right shape (explicit tenant + `IgnoreQueryFilters`).
+
+Fix: both repository methods now take `tenantId` explicitly, bypass the
+query filter and match tenant on Users/UserRoles/Roles and
+RolePermissions/Permissions. Login/refresh pass `user.TenantId`;
+authenticated callers pass the claim/user tenant (RegisterUser,
+UpdateUser, GetUser). Regression: `LoginRolesDbTests`
+(RequiresPostgres) seeds under one tenant and reads under a foreign
+ambient tenant. Workaround used live before the fix:
+`Tenancy__DefaultTenantId=<tenant id>` — remove it after pulling the fix,
+rebuild Identity, re-login and confirm `roles` contains `OWNER` and
+`permissions` is non-empty; refresh must keep them.

@@ -33,10 +33,12 @@ public sealed class RoleRepository : EfRepository<Role>, IRoleRepository
         return await Db.Permissions.Where(p => permissionIds.Contains(p.Id)).ToListAsync(ct);
     }
 
-    // Tenant-filtered. Distinct codes only — a permission granted through two
-    // roles must appear once in the token's perm claims.
+    // IgnoreQueryFilters + explicit tenant match (see GetWithRolesAsync):
+    // anonymous login/refresh run under the default tenant. Distinct codes
+    // only — a permission granted through two roles must appear once in the
+    // token's perm claims.
     public async Task<IReadOnlyList<string>> GetPermissionCodesForRolesAsync(IEnumerable<Guid> roleIds,
-        CancellationToken ct = default)
+        Guid tenantId, CancellationToken ct = default)
     {
         var ids = roleIds.ToList();
         if (ids.Count == 0)
@@ -44,8 +46,8 @@ public sealed class RoleRepository : EfRepository<Role>, IRoleRepository
             return [];
         }
 
-        var permissionIds = await Db.RolePermissions
-            .Where(rp => ids.Contains(rp.RoleId))
+        var permissionIds = await Db.RolePermissions.IgnoreQueryFilters()
+            .Where(rp => ids.Contains(rp.RoleId) && rp.TenantId == tenantId)
             .Select(rp => rp.PermissionId)
             .Distinct()
             .ToListAsync(ct);
@@ -54,8 +56,8 @@ public sealed class RoleRepository : EfRepository<Role>, IRoleRepository
             return [];
         }
 
-        return await Db.Permissions
-            .Where(p => permissionIds.Contains(p.Id))
+        return await Db.Permissions.IgnoreQueryFilters()
+            .Where(p => permissionIds.Contains(p.Id) && p.TenantId == tenantId)
             .Select(p => p.Code)
             .Distinct()
             .ToListAsync(ct);

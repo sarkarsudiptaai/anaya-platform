@@ -21,16 +21,18 @@ public sealed class GetUserQueryHandler : IRequestHandler<GetUserQuery, Result<U
 {
     private readonly IUserRepository _users;
     private readonly IRoleRepository _roles;
+    private readonly ITenantProvider _tenant;
 
-    public GetUserQueryHandler(IUserRepository users, IRoleRepository roles)
+    public GetUserQueryHandler(IUserRepository users, IRoleRepository roles, ITenantProvider tenant)
     {
         _users = users;
         _roles = roles;
+        _tenant = tenant;
     }
 
     public async Task<Result<UserDto>> Handle(GetUserQuery query, CancellationToken ct)
     {
-        var withRoles = await _users.GetWithRolesAsync(query.UserId, ct);
+        var withRoles = await _users.GetWithRolesAsync(query.UserId, _tenant.TenantId, ct);
         if (withRoles is null)
         {
             return Result<UserDto>.Failure(Errors.NotFound($"User {query.UserId}"));
@@ -38,7 +40,7 @@ public sealed class GetUserQueryHandler : IRequestHandler<GetUserQuery, Result<U
 
         var roleCodes = withRoles.Roles.Select(r => r.Code).ToList();
         var permissions = await _roles.GetPermissionCodesForRolesAsync(
-            withRoles.Roles.Select(r => r.Id), ct);
+            withRoles.Roles.Select(r => r.Id), _tenant.TenantId, ct);
         return Result<UserDto>.Success(UserDto.From(withRoles.User, roleCodes, permissions));
     }
 }

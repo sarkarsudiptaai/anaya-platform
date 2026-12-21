@@ -2248,3 +2248,19 @@ Reporting owns tenant KPI definitions.
   points, M01 sign-off, 17.8) + live proof on his machine + the future
   C# SLM agent phase. Checked in as `4589d259` (107 files); program
   close-out in STATUS.md + backlog plan (final docs commit).
+
+## Live-proof fix — Identity login roles/permissions (2026-12-20)
+
+First live login (Babi's machine, Keycloak + tenant Anaya Living)
+minted a token with empty roles/permissions; seeding was correct.
+Anonymous login/refresh run under `Tenancy:DefaultTenantId`, and
+`GetWithRolesAsync`/`GetPermissionCodesForRolesAsync` were
+tenant-filtered, so they matched nothing for real tenants. Both now
+take `tenantId` explicitly with `IgnoreQueryFilters` + tenant
+predicates (mirroring `GetStoreIdsAsync`); login/refresh pass
+`user.TenantId`, authenticated callers the claim/user tenant.
+EF-level regression `LoginRolesDbTests` (RequiresPostgres; not run in
+VM — `dotnet test` cannot run here). Full solution Release 0/0.
+Not yet checked in at writing; Babi approves check-in, then pulls,
+rebuilds Identity, drops the `Tenancy__DefaultTenantId` workaround and
+re-logins to confirm OWNER + permissions.

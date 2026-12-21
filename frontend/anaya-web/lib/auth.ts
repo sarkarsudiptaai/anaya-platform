@@ -9,6 +9,7 @@
 // httpOnly cookies. Tokens are never logged or rendered.
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
+import { io } from 'next/cache';
 
 import { callbackUrl } from './config';
 import {
@@ -129,6 +130,13 @@ export async function logout(): Promise<void> {
  * still validates the token and its permissions.
  */
 export async function getSessionUser(): Promise<SessionUser | null> {
+  // Expiry is a clock read (isExpired defaults to Date.now()). With
+  // Cache Components + Partial Prefetching, cookies() can resolve during
+  // runtime prerendering and the synchronous clock read after it still
+  // trips "unstable value Date.now() while prerendering" (live finding
+  // 2026-12-20, dashboard shell). await io() first so this always runs
+  // at request time — same pattern as the dashboard pages.
+  await io();
   const session = decodeSession(await getAccessToken());
   if (!session || isExpired(session)) return null;
   return session;

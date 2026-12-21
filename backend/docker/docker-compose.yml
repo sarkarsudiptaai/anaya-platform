@@ -307,6 +307,11 @@ services:
       RabbitMQ__Username: anaya
       RabbitMQ__Password: <redacted>
       Redis__ConnectionString: redis:6379
+      # C7 checkout authority: service DNS names inside compose.
+      StorefrontCheckout__CatalogBaseUrl: http://catalog-api:5002
+      StorefrontCheckout__PricingBaseUrl: http://pricing-api:5003
+      StorefrontCheckout__InventoryBaseUrl: http://inventory-api:5006
+      StorefrontCheckout__CustomerBaseUrl: http://customer-api:5011
     ports:
       - "5009:5009"
     depends_on:
@@ -616,6 +621,25 @@ services:
       Jwt__SigningKey: dev-only-signing-key-do-not-use-in-production-000000
       Jwt__Issuer: anaya-identity
       Jwt__Audience: anaya-services
+      # appsettings.Development.json routes clusters to localhost for the
+      # native run; inside compose, override back to docker DNS names.
+      ReverseProxy__Clusters__identity__Destinations__identity-api__Address: http://identity-api:5001/
+      ReverseProxy__Clusters__catalog__Destinations__catalog-api__Address: http://catalog-api:5002/
+      ReverseProxy__Clusters__pricing__Destinations__pricing-api__Address: http://pricing-api:5003/
+      ReverseProxy__Clusters__procurement__Destinations__procurement-api__Address: http://procurement-api:5004/
+      ReverseProxy__Clusters__production__Destinations__production-api__Address: http://production-api:5005/
+      ReverseProxy__Clusters__inventory__Destinations__inventory-api__Address: http://inventory-api:5006/
+      ReverseProxy__Clusters__warehouse__Destinations__warehouse-api__Address: http://warehouse-api:5007/
+      ReverseProxy__Clusters__pos__Destinations__pos-api__Address: http://pos-api:5008/
+      ReverseProxy__Clusters__orders__Destinations__orders-api__Address: http://orders-api:5009/
+      ReverseProxy__Clusters__returns__Destinations__returns-api__Address: http://returns-api:5010/
+      ReverseProxy__Clusters__customer__Destinations__customer-api__Address: http://customer-api:5011/
+      ReverseProxy__Clusters__finance__Destinations__finance-api__Address: http://finance-api:5012/
+      ReverseProxy__Clusters__gst__Destinations__gst-api__Address: http://gst-api:5013/
+      ReverseProxy__Clusters__planning__Destinations__planning-api__Address: http://planning-api:5014/
+      ReverseProxy__Clusters__exceptions__Destinations__exceptions-api__Address: http://exceptions-api:5015/
+      ReverseProxy__Clusters__reporting__Destinations__reporting-api__Address: http://reporting-api:5016/
+      ReverseProxy__Clusters__integration__Destinations__integration-api__Address: http://integration-api:5017/
     ports:
       - "5000:5000"
     depends_on:

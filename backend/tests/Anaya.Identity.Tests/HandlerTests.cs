@@ -664,19 +664,20 @@ internal sealed class FakeUserRepository : InMemoryRepository<User>, IUserReposi
         return GetByIdAsync(userId, ct);
     }
 
-    public Task<UserWithRoles?> GetWithRolesAsync(Guid userId, CancellationToken ct = default)
+    public Task<UserWithRoles?> GetWithRolesAsync(Guid userId, Guid tenantId,
+        CancellationToken ct = default)
     {
-        var user = Items.FirstOrDefault(u => u.Id == userId);
+        var user = Items.FirstOrDefault(u => u.Id == userId && u.TenantId == tenantId);
         if (user is null)
         {
             return Task.FromResult<UserWithRoles?>(null);
         }
 
         var roleIds = _db.UserRoles
-            .Where(ur => ur.UserId == userId)
+            .Where(ur => ur.UserId == userId && ur.TenantId == tenantId)
             .Select(ur => ur.RoleId)
             .ToHashSet();
-        var roles = _db.Roles.Where(r => roleIds.Contains(r.Id)).ToList();
+        var roles = _db.Roles.Where(r => roleIds.Contains(r.Id) && r.TenantId == tenantId).ToList();
         return Task.FromResult<UserWithRoles?>(new UserWithRoles(user, roles));
     }
 
@@ -715,15 +716,15 @@ internal sealed class FakeRoleRepository : InMemoryRepository<Role>, IRoleReposi
     }
 
     public Task<IReadOnlyList<string>> GetPermissionCodesForRolesAsync(
-        IEnumerable<Guid> roleIds, CancellationToken ct = default)
+        IEnumerable<Guid> roleIds, Guid tenantId, CancellationToken ct = default)
     {
         var wanted = roleIds.ToHashSet();
         var permissionIds = _db.RolePermissions
-            .Where(rp => wanted.Contains(rp.RoleId))
+            .Where(rp => wanted.Contains(rp.RoleId) && rp.TenantId == tenantId)
             .Select(rp => rp.PermissionId)
             .ToHashSet();
         IReadOnlyList<string> codes = _db.Permissions
-            .Where(p => permissionIds.Contains(p.Id))
+            .Where(p => permissionIds.Contains(p.Id) && p.TenantId == tenantId)
             .Select(p => p.Code)
             .Distinct()
             .ToList();

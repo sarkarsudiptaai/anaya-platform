@@ -51,6 +51,8 @@ public sealed class CustomerDbContext : DbContext, ICustomerDbContext, IUnitOfWo
     public DbSet<CustomerCreditAccount> CustomerCreditAccounts => Set<CustomerCreditAccount>();
     public DbSet<CustomerCreditTransaction> CustomerCreditTransactions => Set<CustomerCreditTransaction>();
     public DbSet<CustomerAuditLog> CustomerAuditLogs => Set<CustomerAuditLog>();
+    public DbSet<StorefrontOtpChallenge> StorefrontOtpChallenges => Set<StorefrontOtpChallenge>();
+    public DbSet<StorefrontRefreshSession> StorefrontRefreshSessions => Set<StorefrontRefreshSession>();
     public DbSet<OutboxEvent> OutboxEvents => Set<OutboxEvent>();
     public DbSet<InboxEvent> InboxEvents => Set<InboxEvent>();
 
@@ -68,6 +70,8 @@ public sealed class CustomerDbContext : DbContext, ICustomerDbContext, IUnitOfWo
         ConfigureCustomerCreditAccount(modelBuilder.Entity<CustomerCreditAccount>());
         ConfigureCustomerCreditTransaction(modelBuilder.Entity<CustomerCreditTransaction>());
         ConfigureCustomerAuditLog(modelBuilder.Entity<CustomerAuditLog>());
+        ConfigureStorefrontOtpChallenge(modelBuilder.Entity<StorefrontOtpChallenge>());
+        ConfigureStorefrontRefreshSession(modelBuilder.Entity<StorefrontRefreshSession>());
         ConfigureOutbox(modelBuilder.Entity<OutboxEvent>());
         ConfigureInbox(modelBuilder.Entity<InboxEvent>());
     }
@@ -385,6 +389,33 @@ public sealed class CustomerDbContext : DbContext, ICustomerDbContext, IUnitOfWo
         e.Property(x => x.Detail).HasColumnName("detail");
         e.HasIndex(x => x.CustomerId);
         e.HasIndex(x => x.TenantId);
+    }
+
+    // C6/G3-G4 storefront auth (sql/11_customer.sql appended block).
+    private void ConfigureStorefrontOtpChallenge(EntityTypeBuilder<StorefrontOtpChallenge> e)
+    {
+        ConfigureAuditable(e, "storefront_otp_challenges");
+        e.Property(x => x.Phone).HasColumnName("phone");
+        e.Property(x => x.CodeHash).HasColumnName("code_hash");
+        e.Property(x => x.Salt).HasColumnName("salt");
+        e.Property(x => x.Attempts).HasColumnName("attempts");
+        e.Property(x => x.ExpiresAt).HasColumnName("expires_at");
+        e.Property(x => x.ConsumedAt).HasColumnName("consumed_at");
+        e.HasIndex(x => new { x.TenantId, x.Phone, x.CreatedAt });
+    }
+
+    private void ConfigureStorefrontRefreshSession(EntityTypeBuilder<StorefrontRefreshSession> e)
+    {
+        ConfigureAuditable(e, "storefront_refresh_sessions");
+        e.Property(x => x.CustomerId).HasColumnName("customer_id");
+        e.Property(x => x.FamilyId).HasColumnName("family_id");
+        e.Property(x => x.TokenHash).HasColumnName("token_hash");
+        e.Property(x => x.ExpiresAt).HasColumnName("expires_at");
+        e.Property(x => x.RevokedAt).HasColumnName("revoked_at");
+        e.Property(x => x.ReplacedBySessionId).HasColumnName("replaced_by_session_id");
+        e.HasIndex(x => x.TokenHash).IsUnique();
+        e.HasIndex(x => new { x.TenantId, x.CustomerId });
+        e.HasIndex(x => x.FamilyId);
     }
 
     private void ConfigureOutbox(EntityTypeBuilder<OutboxEvent> e)

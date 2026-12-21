@@ -24,6 +24,8 @@ public interface ICustomerDbContext
     DbSet<CustomerCreditAccount> CustomerCreditAccounts { get; }
     DbSet<CustomerCreditTransaction> CustomerCreditTransactions { get; }
     DbSet<CustomerAuditLog> CustomerAuditLogs { get; }
+    DbSet<StorefrontOtpChallenge> StorefrontOtpChallenges { get; }
+    DbSet<StorefrontRefreshSession> StorefrontRefreshSessions { get; }
     DbSet<OutboxEvent> OutboxEvents { get; }
     DbSet<InboxEvent> InboxEvents { get; }
 

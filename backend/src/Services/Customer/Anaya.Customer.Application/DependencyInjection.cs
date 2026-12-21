@@ -23,6 +23,7 @@ public static class DependencyInjection
         services.AddTransient(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
         services.AddSingleton(new CustomerIdentityOptions());
         services.AddSingleton(new LoyaltyOptions());
+        services.AddSingleton(new StorefrontOptions());
         services.AddScoped<LoyaltyPostingService>();
         return services;
     }

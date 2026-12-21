@@ -31,24 +31,31 @@ public sealed class UserRepository : EfRepository<User>, IUserRepository
             .FirstOrDefaultAsync(u => u.Id == userId, ct);
     }
 
-    // Tenant-filtered. The Domain entities carry no navigation properties (they
-    // copy the Sku.cs shape), so roles are composed here from the UserRole
-    // junction table instead of an Include.
-    public async Task<UserWithRoles?> GetWithRolesAsync(Guid userId, CancellationToken ct = default)
+    // IgnoreQueryFilters + explicit tenant match, mirroring GetStoreIdsAsync:
+    // login/refresh are anonymous, so the ambient tenant is the default one
+    // and a filtered load found neither the user nor their roles for any
+    // real tenant (empty roles/permissions in the minted token, 2026-12-20).
+    // The Domain entities carry no navigation properties, so roles are
+    // composed here from the UserRole junction table instead of an Include.
+    public async Task<UserWithRoles?> GetWithRolesAsync(Guid userId, Guid tenantId,
+        CancellationToken ct = default)
     {
-        var user = await Db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct);
+        var user = await Db.Users.IgnoreQueryFilters()
+            .FirstOrDefaultAsync(u => u.Id == userId && u.TenantId == tenantId, ct);
         if (user is null)
         {
             return null;
         }
 
-        var roleIds = await Db.UserRoles
-            .Where(ur => ur.UserId == userId)
+        var roleIds = await Db.UserRoles.IgnoreQueryFilters()
+            .Where(ur => ur.UserId == userId && ur.TenantId == tenantId)
             .Select(ur => ur.RoleId)
             .ToListAsync(ct);
         IReadOnlyList<Role> roles = roleIds.Count == 0
             ? []
-            : await Db.Roles.Where(r => roleIds.Contains(r.Id)).ToListAsync(ct);
+            : await Db.Roles.IgnoreQueryFilters()
+                .Where(r => roleIds.Contains(r.Id) && r.TenantId == tenantId)
+                .ToListAsync(ct);
         return new UserWithRoles(user, roles);
     }
 

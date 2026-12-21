@@ -145,7 +145,13 @@ dotnet run --project src\Services\Gateway\Anaya.Gateway
 
 Ports: Gateway 5000, Identity 5001, Catalog 5002, then 5003–5017 in the
 order above. Each service answers `GET http://localhost:<port>/health`.
-The frontend talks only to the Gateway (5000).
+The frontend talks only to the Gateway (5000). Gateway routing: base
+`appsettings.json` cluster destinations are docker-compose DNS names
+(`identity-api:5001`, …); `appsettings.Development.json` overrides all 17
+to `localhost:5001–5017` for this native run, and compose overrides them
+back to DNS via `ReverseProxy__Clusters__…` env vars. No manual env
+override is needed natively — if sign-in fails with "token exchange",
+the Gateway is running an old build/config; pull and restart it.
 
 ## 6. Frontend
 

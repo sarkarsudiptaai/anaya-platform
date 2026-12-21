@@ -450,3 +450,17 @@ CREATE TABLE IF NOT EXISTS order_line_substitutions (
     created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
     created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1);
 CREATE INDEX IF NOT EXISTS idx_order_line_substitutions_line ON order_line_substitutions (order_line_id);
+
+-- ============================================================================
+-- C7 — storefront COD checkout (2026-12-21). No new tables: checkout
+-- reuses orders/order_lines/delivery_slots/serviceable_areas/
+-- delivery_charge_rules. Idempotency rides the existing UNIQUE
+-- orders.idempotency_key (value scoped sf:{customerId}:{clientKey}).
+-- These indexes only speed the checkout lookups; safe to re-run.
+-- ============================================================================
+CREATE INDEX IF NOT EXISTS idx_orders_customer_idempotency
+    ON orders (customer_id, idempotency_key);
+CREATE INDEX IF NOT EXISTS idx_delivery_slots_tenant_store_date
+    ON delivery_slots (tenant_id, store_id, slot_date);
+CREATE INDEX IF NOT EXISTS idx_serviceable_areas_tenant_store_pincode
+    ON serviceable_areas (tenant_id, store_id, pincode);

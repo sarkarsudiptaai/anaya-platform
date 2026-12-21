@@ -50,10 +50,10 @@ public sealed class UpdateUserCommandHandler : IRequestHandler<UpdateUserCommand
 
         await _uow.SaveChangesAsync(ct);
 
-        var withRoles = await _users.GetWithRolesAsync(cmd.UserId, ct);
+        var withRoles = await _users.GetWithRolesAsync(cmd.UserId, user.TenantId, ct);
         var roleCodes = withRoles?.Roles.Select(r => r.Code).ToList() ?? new List<string>();
         var permissions = await _roles.GetPermissionCodesForRolesAsync(
-            withRoles?.Roles.Select(r => r.Id) ?? Array.Empty<Guid>(), ct);
+            withRoles?.Roles.Select(r => r.Id) ?? Array.Empty<Guid>(), user.TenantId, ct);
         return Result<UserDto>.Success(UserDto.From(user, roleCodes, permissions));
     }
 }

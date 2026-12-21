@@ -11,7 +11,10 @@
 //
 // Ground truth (read from appsettings.json + GATEWAY_ROUTES.md on
 // 2026-12-04 — if the gateway changes, update this table AND the doc):
-//   19 routes: identity-auth + identity-tenants-register (anonymous) and
+//   24 routes: identity-auth + identity-tenants-register (anonymous),
+//     five narrow storefront routes (catalog/pricing/inventory/customer/
+//     orders *-storefront, anonymous at the gateway — C6/G2-G5, services
+//     validate the customer token where required), and
 //     the 17 authenticated service routes (identity, catalog, pricing,
 //     procurement, production, inventory, warehouse, pos, orders,
 //     returns, customer, finance, gst, planning, exceptions, reporting,
@@ -54,18 +57,23 @@ public sealed class RouteTableTests
         ("integration", "integration", "/integration", "http://integration-api:5017/"),
     };
 
-    // The two anonymous Identity routes — no AuthorizationPolicy.
+    // Anonymous routes — no AuthorizationPolicy: the two Identity routes
+    // plus the five narrow storefront routes (C6/G2-G5).
     private static readonly string[] AnonymousRouteIds =
-        { "identity-auth", "identity-tenants-register" };
+    {
+        "identity-auth", "identity-tenants-register",
+        "catalog-storefront", "pricing-storefront", "inventory-storefront",
+        "customer-storefront", "orders-storefront",
+    };
 
     [Fact]
-    public void ReverseProxy_HasExactlyNineteenRoutes()
+    public void ReverseProxy_HasExactlyTwentyFourRoutes()
     {
         var routes = LoadReverseProxy().GetProperty("Routes");
 
-        // 17 authenticated service routes + 2 anonymous Identity routes.
-        // A new service adds one route; a missing one breaks its prefix.
-        routes.EnumerateObject().Count().Should().Be(19);
+        // 17 authenticated service routes + 2 anonymous Identity routes
+        // + 5 anonymous storefront routes (C6/G2-G5).
+        routes.EnumerateObject().Count().Should().Be(24);
     }
 
     [Fact]
@@ -143,8 +151,9 @@ public sealed class RouteTableTests
         {
             if (AnonymousRouteIds.Contains(route.Name))
             {
-                // The two anonymous Identity routes must carry NO
-                // AuthorizationPolicy — there is no token yet.
+                // Anonymous routes must carry NO AuthorizationPolicy —
+                // there is no staff token (storefront services validate
+                // the customer token themselves where required).
                 route.Value.TryGetProperty("AuthorizationPolicy", out _)
                     .Should().BeFalse(
                         because: $"route '{route.Name}' is anonymous by design");
@@ -172,6 +181,13 @@ public sealed class RouteTableTests
             .BeLessThan(routeIds.IndexOf("identity"));
         routeIds.IndexOf("identity-tenants-register").Should()
             .BeLessThan(routeIds.IndexOf("identity"));
+        // Storefront routes must precede their general authenticated routes.
+        foreach (var service in new[]
+                 { "catalog", "pricing", "inventory", "customer", "orders" })
+        {
+            routeIds.IndexOf($"{service}-storefront").Should()
+                .BeLessThan(routeIds.IndexOf(service));
+        }
     }
 
     [Fact]
@@ -204,6 +220,11 @@ public sealed class RouteTableTests
         {
             "identity-auth" => "/identity",
             "identity-tenants-register" => "/identity",
+            "catalog-storefront" => "/catalog",
+            "pricing-storefront" => "/pricing",
+            "inventory-storefront" => "/inventory",
+            "customer-storefront" => "/customer",
+            "orders-storefront" => "/orders",
             _ => ExpectedRoutes.First(r => r.RouteId == routeId).Prefix,
         };
 

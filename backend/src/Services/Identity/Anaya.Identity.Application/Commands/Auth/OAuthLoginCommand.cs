@@ -132,11 +132,11 @@ public sealed class OAuthLoginCommandHandler : IRequestHandler<OAuthLoginCommand
             _identities.Add(linkResult.Value!);
         }
 
-        var withRoles = await _users.GetWithRolesAsync(user.Id, ct);
+        var withRoles = await _users.GetWithRolesAsync(user.Id, user.TenantId, ct);
         var roles = withRoles?.Roles ?? Array.Empty<Role>();
         var roleCodes = roles.Select(r => r.Code).ToList();
         var permissions = await _roles.GetPermissionCodesForRolesAsync(
-            roles.Select(r => r.Id), ct);
+            roles.Select(r => r.Id), user.TenantId, ct);
 
         var storeIds = await _users.GetStoreIdsAsync(user.Id, user.TenantId, ct);
         var accessToken = _tokens.CreateAccessToken(user, roleCodes, permissions, storeIds);

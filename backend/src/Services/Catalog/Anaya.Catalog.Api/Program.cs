@@ -19,7 +19,9 @@ builder.Services.AddCatalogInfrastructure(builder.Configuration);
 // Tenancy: tenant_id claim from the JWT when authenticated, else the configured
 // default tenant.
 builder.Services.AddHttpContextAccessor();
-builder.Services.AddScoped<ITenantProvider, HttpContextTenantProvider>();
+builder.Services.AddScoped<HttpContextTenantProvider>();
+builder.Services.AddScoped<ITenantProvider>(sp => sp.GetRequiredService<HttpContextTenantProvider>());
+builder.Services.AddScoped<IOverrideableTenantProvider>(sp => sp.GetRequiredService<HttpContextTenantProvider>());
 
 // Cache: Redis when a connection string is configured, in-memory otherwise.
 // The SKU query handlers take IDistributedCache as an optional dependency.

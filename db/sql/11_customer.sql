@@ -411,3 +411,50 @@ CREATE INDEX IF NOT EXISTS idx_customer_audit_log_customer
     ON customer_audit_log (customer_id);
 CREATE INDEX IF NOT EXISTS idx_customer_audit_log_tenant
     ON customer_audit_log (tenant_id);
+
+-- ============================================================================
+-- C6 storefront auth (gaps G3/G4, Babi approved additive backend 2026-12-21).
+-- Idempotent: safe to re-run this whole file / this block on an existing
+-- database. OTP codes and refresh tokens are stored ONLY as hashes.
+-- ============================================================================
+SET search_path TO customer;
+
+CREATE TABLE IF NOT EXISTS storefront_otp_challenges (
+    id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id    uuid NOT NULL,
+    phone        text NOT NULL, -- normalised mobile (D-3 identity key)
+    code_hash    text NOT NULL, -- salted SHA-256 hex; code itself never stored
+    salt         text NOT NULL,
+    attempts     integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    expires_at   timestamptz NOT NULL,
+    consumed_at  timestamptz,
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    updated_at   timestamptz NOT NULL DEFAULT now(),
+    created_by   uuid,
+    updated_by   uuid,
+    version      integer NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_storefront_otp_tenant_phone_created
+    ON storefront_otp_challenges (tenant_id, phone, created_at);
+
+CREATE TABLE IF NOT EXISTS storefront_refresh_sessions (
+    id                     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id              uuid NOT NULL,
+    customer_id            uuid NOT NULL REFERENCES customers (id),
+    family_id              uuid NOT NULL,
+    token_hash             text NOT NULL, -- SHA-256 hex; token itself never stored
+    expires_at             timestamptz NOT NULL,
+    revoked_at             timestamptz,
+    replaced_by_session_id uuid,
+    created_at             timestamptz NOT NULL DEFAULT now(),
+    updated_at             timestamptz NOT NULL DEFAULT now(),
+    created_by             uuid,
+    updated_by             uuid,
+    version                integer NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_storefront_refresh_token_hash
+    ON storefront_refresh_sessions (token_hash);
+CREATE INDEX IF NOT EXISTS idx_storefront_refresh_tenant_customer
+    ON storefront_refresh_sessions (tenant_id, customer_id);
+CREATE INDEX IF NOT EXISTS idx_storefront_refresh_family
+    ON storefront_refresh_sessions (family_id);

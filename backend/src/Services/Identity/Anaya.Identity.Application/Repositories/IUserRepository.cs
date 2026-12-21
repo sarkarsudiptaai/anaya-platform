@@ -21,8 +21,13 @@ public interface IUserRepository : IRepository<User>
     /// </summary>
     Task<User?> GetByIdUnfilteredAsync(Guid userId, CancellationToken ct = default);
 
-    /// <summary>Loads a user with the roles assigned to them (tenant-filtered).</summary>
-    Task<UserWithRoles?> GetWithRolesAsync(Guid userId, CancellationToken ct = default);
+    /// <summary>Loads a user with the roles assigned to them, bypassing the
+    /// tenant filter and matching <paramref name="tenantId"/> explicitly —
+    /// the anonymous login/refresh paths run under the default tenant, so a
+    /// filtered load silently returned no roles for every real tenant
+    /// (found live 2026-12-20). Mirrors <see cref="GetStoreIdsAsync"/>.</summary>
+    Task<UserWithRoles?> GetWithRolesAsync(Guid userId, Guid tenantId,
+        CancellationToken ct = default);
 
     /// <summary>Store ids assigned to the user (UserStore), bypassing the
     /// tenant filter for the anonymous login/refresh paths; the tenant id is

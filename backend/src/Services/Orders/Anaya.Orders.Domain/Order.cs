@@ -297,11 +297,14 @@ public sealed class Order : IAuditable
     /// </summary>
     public Result Cancel()
     {
-        if (Status is not (Draft or Confirmed or Allocated))
+        // C7: PARTIALLY_ALLOCATED is still pre-pick, so it cancels here
+        // too (storefront customer cancel). The staff CancelOrderCommand
+        // keeps its own narrower gate, so staff behaviour is unchanged.
+        if (Status is not (Draft or Confirmed or Allocated or PartiallyAllocated))
         {
             return Result.Failure(Errors.Validation(
-                $"Only a DRAFT, CONFIRMED or ALLOCATED order can be cancelled " +
-                $"(current status: {Status})."));
+                $"Only a DRAFT, CONFIRMED, ALLOCATED or PARTIALLY_ALLOCATED " +
+                $"order can be cancelled (current status: {Status})."));
         }
 
         Status = Cancelled;

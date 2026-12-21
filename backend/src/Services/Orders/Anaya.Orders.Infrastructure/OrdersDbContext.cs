@@ -346,6 +346,10 @@ public sealed class OrdersDbContext : DbContext, IOrdersDbContext, IUnitOfWork
         slot.Property(x => x.Capacity).HasColumnName("capacity");
         slot.Property(x => x.BookedCount).HasColumnName("booked_count");
         slot.Property(x => x.IsActive).HasColumnName("is_active");
+        // C7: slot booking is concurrency-guarded — two checkouts racing
+        // for the last seat cannot both commit (Version token, same
+        // pattern as POS/Customer); the loser answers 409 SLOT_FULL.
+        slot.Property(x => x.Version).IsConcurrencyToken();
         slot.HasIndex(x => new { x.TenantId, x.SlotDate });
 
         var area = mb.Entity<ServiceableArea>();

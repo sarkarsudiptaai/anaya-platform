@@ -62,6 +62,16 @@ public static class DependencyInjection
         // Application defaults; last registration wins).
         services.AddSingleton(BindIdentityOptions(config));
         services.AddSingleton(BindLoyaltyOptions(config));
+        // C6/G3-G4 storefront options. Deliberately NOT fail-fast: a missing
+        // StorefrontJwt key only disables the storefront surface (503
+        // NOT_CONFIGURED), it must not stop the running Customer service.
+        services.AddSingleton(new StorefrontOptions
+        {
+            SigningKey = config["StorefrontJwt:SigningKey"],
+            AllowDevCode = bool.TryParse(config["StorefrontOtp:AllowDevCode"], out var allowDev)
+                && allowDev,
+            SmsProvider = config["StorefrontOtp:SmsProvider"],
+        });
         return services;
     }
 

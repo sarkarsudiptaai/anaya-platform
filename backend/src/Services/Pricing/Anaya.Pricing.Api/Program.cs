@@ -18,7 +18,9 @@ builder.Services.AddDbContext<PricingDbContext>(options =>
 // default tenant. Registered scoped — one instance per request, so the
 // tenant can never leak across requests.
 builder.Services.AddHttpContextAccessor();
-builder.Services.AddScoped<ITenantProvider, HttpContextTenantProvider>();
+builder.Services.AddScoped<HttpContextTenantProvider>();
+builder.Services.AddScoped<ITenantProvider>(sp => sp.GetRequiredService<HttpContextTenantProvider>());
+builder.Services.AddScoped<IOverrideableTenantProvider>(sp => sp.GetRequiredService<HttpContextTenantProvider>());
 
 // Application layer: MediatR handlers + FluentValidation pipeline.
 builder.Services.AddPricingApplication();

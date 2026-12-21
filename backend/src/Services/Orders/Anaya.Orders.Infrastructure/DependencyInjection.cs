@@ -74,6 +74,26 @@ public static class DependencyInjection
         services.AddSingleton(deliveryOptions);
         services.AddScoped<INotificationGateway, PlaceholderNotificationGateway>();
         services.AddScoped<ICourierGateway, PlaceholderCourierGateway>();
+        // C7 storefront checkout authority (Catalog/Pricing/Inventory/
+        // Customer storefront reads over HTTP; base URLs from config,
+        // localhost service ports by default).
+        var checkoutOptions = new StorefrontCheckoutOptions
+        {
+            CatalogBaseUrl = config["StorefrontCheckout:CatalogBaseUrl"]
+                ?? "http://localhost:5002",
+            PricingBaseUrl = config["StorefrontCheckout:PricingBaseUrl"]
+                ?? "http://localhost:5003",
+            InventoryBaseUrl = config["StorefrontCheckout:InventoryBaseUrl"]
+                ?? "http://localhost:5006",
+            CustomerBaseUrl = config["StorefrontCheckout:CustomerBaseUrl"]
+                ?? "http://localhost:5011",
+            ChannelCode = config["StorefrontCheckout:ChannelCode"] ?? "STOREFRONT",
+            ChannelName = config["StorefrontCheckout:ChannelName"] ?? "Storefront",
+        };
+        services.AddSingleton(checkoutOptions);
+        services.AddHttpClient<IStorefrontCheckoutAuthority,
+            HttpStorefrontCheckoutAuthority>(client =>
+                client.Timeout = TimeSpan.FromSeconds(10));
         services.AddScoped<IInboxStore, EfInboxStore>();
         services.AddScoped<IOutboxWriter, OutboxWriter>();
         return services;

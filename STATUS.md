@@ -511,6 +511,18 @@ Partial / deferred, explicitly not done:
 
 1. Live proof + CI (run Slices 1–14 on Babi's machine, fix what
    surfaces, get CI running).
+   - Live proof achieved 2026-12-20 evening (native localhost: 17
+     services + Gateway + Keycloak + frontend, OWNER dashboard).
+     Findings fixed, check-in pending Babi approval: (a) Identity
+     login roles/permissions empty (tenant-filtered repo under
+     anonymous default tenant); (b) Gateway clusters point at Docker
+     DNS names — durable fix written: Development config routes all 17
+     clusters to localhost, compose env overrides back to DNS,
+     LOCAL_RUN_GUIDE corrected;
+     (c) frontend Blocking Route prerender error — session expiry
+     clock read in AppShell via getSessionUser without await io()
+     first (Cache Components + Partial Prefetching); fixed centrally
+     in lib/auth.ts, tsc/vitest 188/eslint/next build green.
 2. Pilot store hardening (one real store end-to-end: masters load,
    till day loop, offline behaviour, hardware).
 3. Vendor freezes per integration point, one at a time as the pilot

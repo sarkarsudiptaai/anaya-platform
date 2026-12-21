@@ -15,6 +15,11 @@ sees its own routes unchanged. Example: `GET /catalog/api/brands` →
 |---|---|---|
 | `/identity/api/auth/*` | Identity (auth only, anonymous — see below) | `http://identity-api:5001/` |
 | `POST /identity/api/tenants` | Identity (tenant registration, anonymous) | `http://identity-api:5001/` |
+| `/catalog/api/storefront/*` | Catalog storefront reads incl. tax-rates (anonymous, C6/G2 + C7) | `http://catalog-api:5002/` |
+| `/pricing/api/storefront/*` | Pricing storefront prices (anonymous, C6/G2) | `http://pricing-api:5003/` |
+| `/inventory/api/storefront/*` | Inventory storefront availability (anonymous, C6/G2) | `http://inventory-api:5006/` |
+| `/customer/api/storefront/*` | Customer storefront OTP/me (anonymous at gateway; customer JWT validated by service, C6/G3-G5) | `http://customer-api:5011/` |
+| `/orders/api/storefront/*` | Orders storefront own-orders + COD checkout (anonymous at gateway; customer JWT validated by service, C6/G5 + C7) | `http://orders-api:5009/` |
 | `/identity/*` | Identity | `http://identity-api:5001/` |
 | `/catalog/*` | Catalog | `http://catalog-api:5002/` |
 | `/pricing/*` | Pricing | `http://pricing-api:5003/` |
@@ -38,11 +43,12 @@ and `Dockerfile` (5001–5017, no mismatch). Cluster addresses are the
 docker-compose service DNS names, NOT localhost — the gateway runs in the
 same docker network as the services.
 
-Routes are matched in the order listed in `appsettings.json`, so the two
-anonymous Identity routes come FIRST: otherwise the general
-`/identity/{**catch-all}` route (which requires authentication) would swallow
-login/refresh and tenant registration before the anonymous routes were
-reached.
+Routes are matched in the order listed in `appsettings.json`, so the
+anonymous routes come FIRST: the two Identity routes and the five narrow
+storefront routes (`/<service>/api/storefront/**`, C6/G2–G5). Otherwise the
+general authenticated catch-all routes would swallow them before they were
+reached. No gateway rate limiting yet (gap G8) — bounded inputs and OTP
+limits only; see `STOREFRONT_EXIT_CHECK.md`.
 
 ## Auth rule
 
@@ -51,13 +57,19 @@ reached.
   shared signing key) — enforced by the per-route `AuthorizationPolicy:
   "AuthenticatedUser"` in `appsettings.json`. No token → 401, before anything
   is forwarded.
-- Two exceptions, both anonymous by necessity (there is no token yet):
+- Exceptions, anonymous at the gateway by necessity (no staff token):
   - `POST /identity/api/auth/login`, `/identity/api/auth/refresh`,
     `/identity/api/auth/logout` — sign-in and token management. The
     downstream Identity service enforces its own rules from there.
   - `POST /identity/api/tenants` — tenant self-registration (Identity's
     `TenantsController.Create` is `[AllowAnonymous]`). Only POST is anonymous;
     `GET /identity/api/tenants/{id}` still requires authentication.
+  - The five storefront prefixes above (C6/G2–G5): public catalog/price/
+    availability reads (explicit tenant/store GUIDs) and customer-JWT
+    routes. The services validate the customer token (issuer
+    `anaya-customer`, audience `anaya-storefront`) where required; a staff
+    JWT does not work there, and a customer JWT does not work on staff
+    routes. Nothing else was weakened.
 - `/health` and `/health/ready` are anonymous. `/health/ready` → 200 means
   the gateway itself is up; it checks NOTHING downstream — a downstream
   service being down does not make the gateway unhealthy. A call to a down

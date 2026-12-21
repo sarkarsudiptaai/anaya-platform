@@ -106,7 +106,7 @@ public sealed class RegisterUserCommandHandler : IRequestHandler<RegisterUserCom
         }
 
         var roleCodes = assignedRoles.Select(r => r.Code).ToList();
-        var permissions = await _roles.GetPermissionCodesForRolesAsync(roleIds, ct);
+        var permissions = await _roles.GetPermissionCodesForRolesAsync(roleIds, _tenant.TenantId, ct);
         return Result<UserDto>.Success(UserDto.From(user, roleCodes, permissions));
     }
 }
