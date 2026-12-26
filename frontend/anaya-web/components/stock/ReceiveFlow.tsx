@@ -23,7 +23,9 @@ import type {
   PurchaseOrder,
   PurchaseOrderLine,
 } from '@/lib/procurement-api';
+import { isQcDecided, isQcPassed } from '@/lib/qc-status';
 import {
+  cancelPoAction,
   createGrnAction,
   postGrnAction,
   recordQcAction,
@@ -53,12 +55,20 @@ export type OpenPoRow = {
   received: number;
 };
 
+export type PendingGrnView = {
+  grn: GoodsReceipt;
+  poNumber: string;
+  lineNames: Record<string, string>;
+};
+
 export type ReceiveFlowProps = {
   mode: StockMode;
   openPOs: OpenPoRow[];
   selected: ReceivePoView | null;
   defaultGrnNumber: string;
   receivedDate: string;
+  pendingGrns?: PendingGrnView[];
+  canWrite?: boolean;
 };
 
 type LineForm = {
@@ -81,6 +91,8 @@ export default function ReceiveFlow({
   selected,
   defaultGrnNumber,
   receivedDate,
+  pendingGrns = [],
+  canWrite = true,
 }: ReceiveFlowProps) {
   const [grnNumber, setGrnNumber] = useState(defaultGrnNumber);
   const [lines, setLines] = useState<Record<string, LineForm>>(() => {
@@ -103,7 +115,7 @@ export default function ReceiveFlow({
   const allDecided =
     grn !== null &&
     grn.lines.length > 0 &&
-    grn.lines.every((l) => l.qcStatus !== 'QC_PENDING');
+    grn.lines.every((l) => isQcDecided(l.qcStatus));
 
   function lineView(poLineId: string): ReceiveLineView | undefined {
     return selected?.lines.find((v) => v.poLine.id === poLineId);
@@ -220,6 +232,28 @@ export default function ReceiveFlow({
         </Dashlet>
       ) : null}
 
+      {pendingGrns.length > 0 && grn === null ? (
+        <Dashlet title="Receipts waiting for checking" pill={{ label: `${pendingGrns.length} waiting`, tone: 'amber' }}>
+          <ul className="divide-y divide-slate-800 text-sm">
+            {pendingGrns.map((v) => (
+              <li key={v.grn.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <div>
+                  <span className="font-semibold text-white">{v.grn.grnNumber}</span>
+                  <span className="ml-2 text-slate-400">{v.poNumber} · {v.grn.receivedDate}</span>
+                  <span className="ml-2"><StatusPill tone="amber">{v.grn.status}</StatusPill></span>
+                </div>
+                <button type="button" disabled={!canWrite}
+                  onClick={() => { setGrn(v.grn); setError(null); }}
+                  className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50">
+                  {v.grn.status === 'DRAFT' ? 'Resume — send for checking' : 'Resume checking'}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {!canWrite ? <p className="mt-2 text-sm text-warning-soft">You need procurement.write permission to check or post receipts.</p> : null}
+        </Dashlet>
+      ) : null}
+
       <Dashlet
         title="Open purchase orders"
         pill={{ label: `${openPOs.length} open`, tone: 'neutral' }}
@@ -257,6 +291,19 @@ export default function ReceiveFlow({
                       <StatusPill tone="blue">{row.po.status}</StatusPill>
                       {isSelected ? (
                         <StatusPill tone="green">Receiving</StatusPill>
+                      ) : null}
+                      {mode === 'live' && canWrite && !pendingGrns.some((v) => v.grn.poId === row.po.id) ? (
+                        <button type="button" disabled={busy}
+                          onClick={() => {
+                            if (!window.confirm(`Cancel ${row.po.poNumber} (${fmtMoney(row.po.totalAmount)})? It will be marked CANCELLED, not deleted.`)) return;
+                            setBusy(true); setError(null);
+                            cancelPoAction(row.po.id).then((r) => {
+                              if (!r.ok) setError(r.error ?? 'Cancel failed.');
+                            }).catch(() => setError('Could not reach the Anaya services.')).finally(() => setBusy(false));
+                          }}
+                          className="rounded-md border border-red-900 px-3 py-1 text-xs text-red-300 hover:bg-red-950 disabled:opacity-50">
+                          Cancel PO
+                        </button>
                       ) : null}
                     </div>
                   </div>
@@ -408,12 +455,12 @@ export default function ReceiveFlow({
           <ul className="mt-2 divide-y divide-slate-800 text-sm">
             {grn.lines.map((line) => {
               const view = lineView(line.poLineId);
-              const decided = line.qcStatus !== 'QC_PENDING';
+              const decided = isQcDecided(line.qcStatus);
               return (
                 <li key={line.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
                   <div>
                     <span className="font-medium text-white">
-                      {view?.skuName ?? 'Goods'}
+                      {view?.skuName ?? pendingGrns.find((v) => v.grn.id === grn.id)?.lineNames[line.id] ?? 'Goods'}
                     </span>
                     <span className="ml-2 text-slate-400">
                       received {fmtQty(line.qtyReceived)} · accepted {fmtQty(line.qtyAccepted)}
@@ -422,15 +469,15 @@ export default function ReceiveFlow({
                   </div>
                   <div className="flex items-center gap-2">
                     {decided ? (
-                      <StatusPill tone={line.qcStatus === 'QC_PASS' ? 'green' : 'red'}>
-                        {line.qcStatus === 'QC_PASS' ? 'Passed' : 'Failed'}
+                      <StatusPill tone={isQcPassed(line.qcStatus) ? 'green' : 'red'}>
+                        {isQcPassed(line.qcStatus) ? 'Passed' : 'Failed'}
                       </StatusPill>
                     ) : (
                       <>
                         <button
                           type="button"
                           onClick={() => run(() => recordQcAction(mode, grn.id, line.id, true))}
-                          disabled={busy}
+                          disabled={busy || !canWrite}
                           className="rounded-md border border-accent px-3 py-1 text-xs font-medium text-accent-soft disabled:opacity-50"
                         >
                           Pass
@@ -438,7 +485,7 @@ export default function ReceiveFlow({
                         <button
                           type="button"
                           onClick={() => run(() => recordQcAction(mode, grn.id, line.id, false))}
-                          disabled={busy}
+                          disabled={busy || !canWrite}
                           className="rounded-md border border-red-900 px-3 py-1 text-xs text-red-300 hover:bg-red-950 disabled:opacity-50"
                         >
                           Fail
@@ -454,7 +501,7 @@ export default function ReceiveFlow({
             <button
               type="button"
               onClick={() => run(() => postGrnAction(mode, grn.id))}
-              disabled={busy || !allDecided}
+              disabled={busy || !allDecided || !canWrite}
               className="rounded-lg bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-500 disabled:opacity-50"
             >
               {busy ? 'Posting…' : 'Post receipt — stock goes up'}

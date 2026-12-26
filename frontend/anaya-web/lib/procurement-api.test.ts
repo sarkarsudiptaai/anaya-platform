@@ -100,7 +100,7 @@ const grn = {
       qtyAccepted: 20,
       qtyRejected: 0,
       batchId: null,
-      qcStatus: 'QC_PENDING',
+      qcStatus: 'PENDING',
       createdAt: '2026-12-04T09:00:00Z',
     },
   ],
@@ -232,7 +232,7 @@ describe('GRN lifecycle', () => {
   it('submits for QC, records a pass, and posts', async () => {
     stubFetch([
       jsonResponse(200, { ...grn, status: 'QC_PENDING' }),
-      jsonResponse(200, { ...grn.lines[0], qcStatus: 'QC_PASS' }),
+      jsonResponse(200, { ...grn.lines[0], qcStatus: 'PASS' }),
       jsonResponse(200, { ...grn, status: 'POSTED' }),
     ]);
     const submitted = await submitGoodsReceiptForQc(grn.id);
@@ -240,7 +240,7 @@ describe('GRN lifecycle', () => {
     expect(submitted.data?.status).toBe('QC_PENDING');
     const qc = await recordGoodsReceiptQc(grn.id, grn.lines[0].id, true);
     expect(qc.ok).toBe(true);
-    expect(qc.data?.qcStatus).toBe('QC_PASS');
+    expect(qc.data?.qcStatus).toBe('PASS');
     const posted = await postGoodsReceipt(grn.id);
     expect(posted.ok).toBe(true);
     expect(posted.data?.status).toBe('POSTED');

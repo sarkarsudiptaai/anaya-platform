@@ -194,6 +194,7 @@ export async function postGrnAction(
 
 import {
   approvePurchaseOrder,
+  cancelPurchaseOrder,
   createPurchaseOrder,
   createSupplier,
   submitPurchaseOrder,
@@ -285,4 +286,14 @@ export async function approveSubmitPoAction(poId: string): Promise<PoActionResul
   }
   revalidatePath('/app/stock/receive');
   return { ok: true, po: submitted.data };
+}
+
+/** Cancel a DRAFT/SENT PO (e.g. a ₹0 mistake). Never a hard delete; backend refuses once received. */
+export async function cancelPoAction(poId: string): Promise<PoActionResult> {
+  const cancelled = await cancelPurchaseOrder(poId);
+  if (!cancelled.ok || cancelled.data === null) {
+    return { ok: false, po: null, error: cancelled.error };
+  }
+  revalidatePath('/app/stock/receive');
+  return { ok: true, po: cancelled.data };
 }

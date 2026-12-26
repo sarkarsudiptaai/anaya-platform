@@ -12,7 +12,7 @@ import StatusPill from '@/components/ui/StatusPill';
 import type { Sku } from '@/lib/api';
 import type { PurchaseOrder, Supplier } from '@/lib/procurement-api';
 import {
-  approveSubmitPoAction,
+  approveSubmitPoAction, cancelPoAction,
   createPurchaseOrderAction,
   createSupplierAction,
 } from './actions';
@@ -218,6 +218,18 @@ export default function PurchaseSetup({
                     })}
                     className="rounded-md border border-accent px-3 py-1 text-xs font-medium text-accent-soft disabled:opacity-50">
                     Approve + submit
+                  </button>
+                  <button type="button" disabled={busy}
+                    onClick={() => {
+                      if (!window.confirm(`Cancel ${draft.poNumber} (₹${draft.totalAmount.toLocaleString('en-IN')})? It will be marked CANCELLED, not deleted.`)) return;
+                      run(async () => {
+                        const r = await cancelPoAction(draft.id);
+                        if (!r.ok) { setError(r.error ?? 'Cancel failed.'); return null; }
+                        return `${draft.poNumber} cancelled.`;
+                      });
+                    }}
+                    className="rounded-md border border-red-900 px-3 py-1 text-xs text-red-300 hover:bg-red-950 disabled:opacity-50">
+                    Cancel PO
                   </button>
                 </span>
               </li>

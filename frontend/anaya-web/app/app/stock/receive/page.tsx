@@ -25,10 +25,12 @@ import {
 import { getBatches } from '@/lib/inventory-api';
 import {
   getOpenPurchaseOrders,
+  getPendingGoodsReceipts,
   getPurchaseOrder,
   getSkuById,
   getSuppliers,
 } from '@/lib/procurement-api';
+import type { PendingGrnView } from '@/components/stock/ReceiveFlow';
 import { getStoreDirectory } from '@/lib/store-directory';
 import PurchaseSetup from '@/components/stock/PurchaseSetup';
 import { getDraftPurchaseOrders } from '@/lib/procurement-api';
@@ -90,6 +92,7 @@ async function ReceiveContent({
     ? await Promise.all([getSuppliers(), getDraftPurchaseOrders(), getSkus(undefined, 1, 100)])
     : [null, null, null];
 
+  let pendingGrns: PendingGrnView[] = [];
   let openPOs: OpenPoRow[] = [];
   let selected: ReceivePoView | null = null;
   let selectedNote: string | null = null;
@@ -107,6 +110,18 @@ async function ReceiveContent({
       ordered: po.lines.reduce((sum, l) => sum + l.qtyOrdered, 0),
       received: po.lines.reduce((sum, l) => sum + l.qtyReceived, 0),
     }));
+    const pendingResult = await getPendingGoodsReceipts();
+    if (pendingResult.live && pendingResult.data !== null) {
+      pendingGrns = await Promise.all(pendingResult.data.map(async (grn) => {
+        const poResult = await getPurchaseOrder(grn.poId);
+        const lineNames: Record<string, string> = {};
+        await Promise.all(grn.lines.map(async (line) => {
+          const sku = await getSkuById(line.skuId);
+          lineNames[line.id] = sku.live ? (sku.data?.name ?? 'Goods') : 'Goods';
+        }));
+        return { grn, poNumber: poResult.live ? (poResult.data?.poNumber ?? '') : '', lineNames };
+      }));
+    }
     if (params.po) {
       const poResult = await getPurchaseOrder(params.po);
       if (poResult.live && poResult.data !== null) {
@@ -199,6 +214,8 @@ async function ReceiveContent({
         selected={selected}
         defaultGrnNumber={newGrnNumber()}
         receivedDate={todayPeriod()}
+        pendingGrns={pendingGrns}
+        canWrite={canWrite}
       />
     </div>
   );

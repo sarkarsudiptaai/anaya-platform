@@ -239,6 +239,21 @@ export function getGoodsReceipt(id: string): Promise<ApiResult<GoodsReceipt>> {
   return get<GoodsReceipt>(`/procurement/api/goods-receipts/${id}`);
 }
 
+export { isQcDecided, isQcPassed } from './qc-status';
+
+/** GRNs waiting for QC/posting (DRAFT + QC_PENDING), lines included, so a refresh can resume. */
+export async function getPendingGoodsReceipts(): Promise<ApiResult<GoodsReceipt[]>> {
+  const lists = await Promise.all(['QC_PENDING','DRAFT'].map((status) =>
+    get<Paged<GoodsReceipt>>(`/procurement/api/goods-receipts?status=${status}&page=1&pageSize=20`)));
+  if (lists.some((l)=>!l.live)) return { live:false, status:lists.find(l=>!l.live)?.status ?? 0, kind:'unreachable', data:null };
+  const items = lists.flatMap((l)=>l.data?.items ?? []);
+  const detailed = await Promise.all(items.map(async (g)=>{
+    const d = await getGoodsReceipt(g.id);
+    return d.live && d.data !== null ? d.data : g;
+  }));
+  return { live:true, status:200, kind:'live', data:detailed };
+}
+
 /** POST /procurement/api/goods-receipts/{id}/submit-for-qc — DRAFT → QC_PENDING. */
 export function submitGoodsReceiptForQc(
   id: string,
@@ -363,4 +378,9 @@ export function submitPurchaseOrder(
     `/procurement/api/purchase-orders/${id}/submit`,
     { method: 'POST' },
   );
+}
+
+/** POST /procurement/api/purchase-orders/{id}/cancel — DRAFT/SENT → CANCELLED (backend-guarded; posted receipts move PO out of SENT). */
+export function cancelPurchaseOrder(id: string): Promise<MutationResult<PurchaseOrder>> {
+  return mutate<PurchaseOrder>(`/procurement/api/purchase-orders/${id}/cancel`, { method: 'POST' });
 }

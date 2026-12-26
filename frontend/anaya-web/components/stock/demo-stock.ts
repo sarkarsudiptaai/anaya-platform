@@ -214,7 +214,7 @@ export function demoCreateGrn(
     qtyAccepted: l.qtyAccepted,
     qtyRejected: l.qtyReceived - l.qtyAccepted,
     batchId: l.batchId,
-    qcStatus: 'QC_PENDING',
+    qcStatus: 'PENDING',
     createdAt: nowIso(),
   }));
   const grn: GoodsReceipt = {
@@ -250,14 +250,14 @@ export function demoRecordQc(
   const grn = demoGrns.get(id);
   if (!grn || grn.status !== 'QC_PENDING') return null;
   const lines = grn.lines.map((l) => {
-    if (l.id !== lineId || l.qcStatus !== 'QC_PENDING') return l;
+    if (l.id !== lineId || l.qcStatus !== 'PENDING') return l;
     // A failed line rejects everything received on it — it goes back to
     // the supplier, not into stock. Same rule as the backend.
     return passed
-      ? { ...l, qcStatus: 'QC_PASS' }
+      ? { ...l, qcStatus: 'PASS' }
       : {
           ...l,
-          qcStatus: 'QC_FAIL',
+          qcStatus: 'FAIL',
           qtyAccepted: 0,
           qtyRejected: l.qtyReceived,
         };
@@ -270,7 +270,7 @@ export function demoRecordQc(
 export function demoPostGrn(id: string): GoodsReceipt | null {
   const grn = demoGrns.get(id);
   if (!grn || grn.status !== 'QC_PENDING') return null;
-  if (grn.lines.some((l) => l.qcStatus === 'QC_PENDING')) return null;
+  if (grn.lines.some((l) => l.qcStatus === 'PENDING')) return null;
   const next: GoodsReceipt = { ...grn, status: 'POSTED' };
   demoGrns.set(id, next);
   // Posting moves the stock: accepted quantities go up, the PO's received
