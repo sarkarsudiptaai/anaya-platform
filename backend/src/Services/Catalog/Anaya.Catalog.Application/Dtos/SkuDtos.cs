@@ -5,11 +5,14 @@ namespace Anaya.Catalog.Application;
 public sealed record SkuResponse(Guid Id, string SkuCode, string Name, Guid CategoryId,
     Guid? BrandId, Guid BaseUomId, string MakeOrBuy, string? HsnCode, string? Barcode,
     bool IsActive, string? PluCode,
-    DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, int Version)
+    DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, int Version,
+    // Slice A additive: ACTIVE | DISCONTINUED | DRAFT (Slice 11 lifecycle).
+    string LifecycleStatus = "ACTIVE")
 {
     public static SkuResponse From(Sku s) =>
         new(s.Id, s.SkuCode, s.Name, s.CategoryId, s.BrandId, s.BaseUomId, s.MakeOrBuy,
-            s.HsnCode, s.Barcode, s.IsActive, s.PluCode, s.CreatedAt, s.UpdatedAt, s.Version);
+            s.HsnCode, s.Barcode, s.IsActive, s.PluCode, s.CreatedAt, s.UpdatedAt, s.Version,
+            s.LifecycleStatus);
 }
 
 public sealed record CreateSkuRequest(string SkuCode, string Name, Guid CategoryId,

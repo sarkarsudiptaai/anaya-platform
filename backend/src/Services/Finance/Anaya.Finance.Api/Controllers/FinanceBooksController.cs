@@ -111,6 +111,12 @@ public sealed class FinanceBooksController : ApiControllerBase
         [FromBody] GiftCardRedeemRequest request, CancellationToken ct) =>
         ToActionResult(await _books.RedeemGiftCardAsync(code, request, ct));
 
+    [HttpGet("gift-cards/{code}/validate")]
+    [RequirePermission("finance.read")]
+    public async Task<ActionResult> ValidateGiftCard(string code,
+        [FromQuery] decimal amount, CancellationToken ct) =>
+        ToActionResult(await _books.ValidateGiftCardAsync(code, amount, ct));
+
     [HttpGet("ageing")]
     [RequirePermission("finance.read")]
     public async Task<ActionResult<AgeingResponse>> Ageing([FromQuery] string kind = "AR",

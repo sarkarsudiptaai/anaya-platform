@@ -109,7 +109,9 @@ public sealed class PlatformController(ISender sender) : ApiControllerBase
 
     [HttpPost("approvals/requests/{id:guid}/decide"), RequirePermission("platform.approval.act")]
     public async Task<ActionResult<ApprovalRequestDto>> Decide(Guid id, [FromBody] DecideRequest r, CancellationToken ct)
-        => ToActionResult(await sender.Send(new DecideApprovalCommand(id, r.Decision, r.Reason, RequiredActor), ct));
+        => ToActionResult(await sender.Send(new DecideApprovalCommand(id, r.Decision, r.Reason, RequiredActor,
+            User.Claims.Where(c => c.Type == "perm").Select(c => c.Value).ToList(),
+            User.Claims.Where(c => c.Type is "role" or ClaimTypes.Role).Select(c => c.Value).ToList()), ct));
 
     [HttpPost("approvals/requests/{id:guid}/delegate"), RequirePermission("platform.approval.act")]
     public async Task<ActionResult<ApprovalRequestDto>> Delegate(Guid id, [FromBody] DelegateRequest r, CancellationToken ct)

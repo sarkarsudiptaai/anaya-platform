@@ -51,6 +51,21 @@ public sealed class OrderConfirmedHandler
             return Result.Success(); // redelivery: already processed
         }
 
+        // Slice A: storefront checkout may already hold stock via the
+        // synchronous reserve API (same SourceId = order id). If active
+        // holds cover the event lines, this leg is already done.
+        var existingHolds = await _reservations.ListAsync(
+            r => r.TenantId == evt.TenantId
+                && r.SourceType == StockReservation.B2B
+                && r.SourceId == evt.OrderId
+                && r.Status == StockReservation.Active,
+            new PaginationParams(1, 100), ct);
+        if (existingHolds.Items.Count > 0)
+        {
+            await _uow.SaveChangesAsync(ct); // inbox row only
+            return Result.Success();
+        }
+
         if (evt.StoreId == Guid.Empty)
         {
             return Result.Failure(Errors.Validation(

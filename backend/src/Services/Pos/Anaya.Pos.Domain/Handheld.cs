@@ -123,6 +123,25 @@ public sealed class HandheldTask : IAuditable
         return Result.Success();
     }
 
+    /// <summary>Slice A: release a claimed task back to OPEN (operator
+    /// shift end / wrong claim) without cancelling the work. Only the
+    /// claiming operator or a manager (caller-checked) releases; progress
+    /// counts stay so the next operator resumes, not restarts.</summary>
+    public Result Release(Guid operatorId, bool isManager, string? note)
+    {
+        if (Status != Claimed)
+            return Result.Failure(Errors.Conflict(
+                $"Only a CLAIMED task can be released (current status: {Status})."));
+        if (!isManager && OperatorId is not null && OperatorId != operatorId)
+            return Result.Failure(Errors.Conflict(
+                "This task is claimed by another operator; a manager must release it."));
+        Status = Open;
+        OperatorId = null;
+        ClaimedAt = null;
+        Note = Blank(note) ?? Note;
+        return Result.Success();
+    }
+
     public Result Cancel(string? note)
     {
         if (Status is Completed or Cancelled)

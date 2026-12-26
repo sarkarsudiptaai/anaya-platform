@@ -32,7 +32,7 @@ public sealed class AddSalePaymentCommandValidator : AbstractValidator<AddSalePa
         RuleFor(x => x.SaleId).NotEmpty();
         RuleFor(x => x.Request.Method).NotEmpty()
             .Must(m => Domain.SalePayment.Methods.Contains(m.Trim().ToUpperInvariant()))
-            .WithMessage("Method must be CASH, UPI, CARD, VOUCHER, CREDIT, POINTS or COUPON.");
+            .WithMessage("Method must be CASH, UPI, CARD, VOUCHER, CREDIT, POINTS, COUPON or GIFT_CARD.");
         RuleFor(x => x.Request.Amount).GreaterThan(0);
         RuleFor(x => x.Request.Status).Must(s => s is null
                 || Domain.SalePayment.Statuses.Contains(s.Trim().ToUpperInvariant()))
@@ -108,7 +108,7 @@ public sealed class AddSalePaymentCommandHandler
         var method = request.Method.Trim().ToUpperInvariant();
         if (method is Domain.SalePayment.Upi or Domain.SalePayment.Card
                 or Domain.SalePayment.Voucher or Domain.SalePayment.Points
-                or Domain.SalePayment.Coupon
+                or Domain.SalePayment.Coupon or Domain.SalePayment.GiftCard
             && string.IsNullOrWhiteSpace(request.Reference))
         {
             return Result<SalePaymentResponse>.Failure(Errors.Validation(
@@ -142,8 +142,16 @@ public sealed class AddSalePaymentCommandHandler
                 "POINTS reference must carry the points claim as " +
                 "PTS:{saleId}:{points}."));
         }
+        if (method == Domain.SalePayment.GiftCard
+            && (request.Reference!.Trim().Length is < 4 or > 64))
+        {
+            return Result<SalePaymentResponse>.Failure(Errors.Validation(
+                "GIFT_CARD reference must be the gift card code (4-64 characters). " +
+                "Validate/redeem it in Finance before capturing this tender."));
+        }
         if (!string.IsNullOrWhiteSpace(request.Reference)
-            && method != Domain.SalePayment.Cash)
+            && method != Domain.SalePayment.Cash
+            && method != Domain.SalePayment.GiftCard)
         {
             var reference = request.Reference.Trim();
             var duplicate = await _payments.ExistsAsync(
@@ -169,7 +177,7 @@ public sealed class AddSalePaymentCommandHandler
         }
         var tenderReference = method == Domain.SalePayment.Credit
             ? sale.CustomerId!.Value.ToString()
-            : method == Domain.SalePayment.Coupon
+            : method is Domain.SalePayment.Coupon or Domain.SalePayment.GiftCard
                 ? request.Reference!.Trim().ToUpperInvariant()
                 : request.Reference;
         var created = Domain.SalePayment.Create(cmd.SaleId, request.Method, request.Amount,

@@ -290,11 +290,83 @@ public sealed class IntegrationOpsService
                 new ImportRowsCommitted(_tenant.TenantId, job.Id,
                     report.EntityType, committed, report.Invalid,
                     DateTimeOffset.UtcNow), ct);
+            var applyRows = report.Rows.Where(r => r.Valid)
+                .Select(r => new { rowNumber = r.RowNumber, fields = r.Mapped })
+                .ToList();
+            await _outbox.AddAsync("ImportJob", job.Id,
+                nameof(ImportRowsApplyRequested),
+                new ImportRowsApplyRequested(_tenant.TenantId, job.Id,
+                    report.EntityType, JsonSerializer.Serialize(applyRows),
+                    DateTimeOffset.UtcNow), ct);
         }
         await _db.SaveChangesAsync(ct);
         return Result<ImportRunResult>.Success(new ImportRunResult(job.Id,
             report.EntityType, report.Total, report.Valid, report.Invalid,
             committed, dryRun, errors));
+    }
+
+    /// <summary>Slice A: apply a prior dry-run job — DRY_RUN_VALID rows
+    /// become COMMITTED and the owning service is asked to apply them.
+    /// Idempotent: a job with no dry-run rows left is a conflict.</summary>
+    public async Task<Result<ImportRunResult>> ApplyImportJobAsync(
+        Guid jobId, CancellationToken ct = default)
+    {
+        var job = await _db.ImportJobs.FirstOrDefaultAsync(j => j.Id == jobId, ct);
+        if (job is null)
+            return Result<ImportRunResult>.Failure(Errors.NotFound("Import job"));
+        var rows = await _db.ImportJobRows
+            .Where(r => r.ImportJobId == jobId
+                && r.Status == ImportJobRow.DryRunValid)
+            .OrderBy(r => r.RowNumber).ToListAsync(ct);
+        if (rows.Count == 0)
+            return Result<ImportRunResult>.Failure(Errors.Conflict(
+                "No DRY_RUN_VALID rows to apply (already applied or not a dry run)."));
+        foreach (var row in rows) row.MarkCommitted();
+        var applyRows = rows.Select(r => new
+        {
+            rowNumber = r.RowNumber,
+            fields = JsonSerializer.Deserialize<Dictionary<string, string>>(r.RowJson)
+                ?? new Dictionary<string, string>(),
+        }).ToList();
+        await _outbox.AddAsync("ImportJob", job.Id,
+            nameof(ImportRowsApplyRequested),
+            new ImportRowsApplyRequested(_tenant.TenantId, job.Id,
+                job.EntityType, JsonSerializer.Serialize(applyRows),
+                DateTimeOffset.UtcNow), ct);
+        await _db.SaveChangesAsync(ct);
+        return Result<ImportRunResult>.Success(new ImportRunResult(job.Id,
+            job.EntityType, rows.Count, rows.Count, 0, rows.Count, false,
+            new List<object>()));
+    }
+
+    /// <summary>Slice A: record the owning service's per-row outcome.</summary>
+    public async Task<Result> RecordImportAppliedAsync(
+        ImportRowsApplied evt, CancellationToken ct = default)
+    {
+        var failures = new Dictionary<int, string>();
+        try
+        {
+            using var doc = JsonDocument.Parse(evt.FailuresJson);
+            foreach (var el in doc.RootElement.EnumerateArray())
+                failures[el.GetProperty("rowNumber").GetInt32()] =
+                    el.TryGetProperty("error", out var e)
+                        ? e.GetString() ?? "apply failed" : "apply failed";
+        }
+        catch (JsonException) { /* failures stay COMMITTED, visible */ }
+        var rows = await _db.ImportJobRows.IgnoreQueryFilters()
+            .Where(r => r.ImportJobId == evt.ImportJobId
+                && r.TenantId == evt.TenantId
+                && r.Status == ImportJobRow.Committed)
+            .ToListAsync(ct);
+        foreach (var row in rows)
+        {
+            if (failures.TryGetValue(row.RowNumber, out var error))
+                row.MarkApplyFailed(error);
+            else
+                row.MarkApplied();
+        }
+        await _db.SaveChangesAsync(ct);
+        return Result.Success();
     }
 
     public sealed record ExportRunResult(Guid JobId, string EntityType,

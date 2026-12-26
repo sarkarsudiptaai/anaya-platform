@@ -105,7 +105,9 @@ public sealed record ApprovalStepInput(int Sequence, string? RoleCode, string? P
 public sealed record ListApprovalChainsQuery(string? DocumentType) : IQuery<IReadOnlyList<ApprovalChainDto>>;
 public sealed record RequestApprovalCommand(string DocumentType, string DocumentId, decimal Amount,
     string? Reason, Guid ActorId) : ICommand<ApprovalRequestDto>;
-public sealed record DecideApprovalCommand(Guid RequestId, string Decision, string? Reason, Guid ActorId) : ICommand<ApprovalRequestDto>;
+public sealed record DecideApprovalCommand(Guid RequestId, string Decision, string? Reason, Guid ActorId,
+    IReadOnlyList<string>? CallerPermissions = null,
+    IReadOnlyList<string>? CallerRoles = null) : ICommand<ApprovalRequestDto>;
 public sealed record DelegateApprovalCommand(Guid RequestId, Guid ToUserId, Guid ActorId) : ICommand<ApprovalRequestDto>;
 public sealed record CancelApprovalCommand(Guid RequestId, Guid ActorId) : ICommand<ApprovalRequestDto>;
 public sealed record ListApprovalRequestsQuery(PaginationParams Pagination, string? Status, bool OverdueOnly) : IQuery<PagedResult<ApprovalRequestDto>>;
@@ -416,11 +418,57 @@ public sealed class DecideApprovalHandler(IIdentityDbContext db, ITenantProvider
     {
         var req = await Db.ApprovalRequests.FirstOrDefaultAsync(r => r.Id == cmd.RequestId, ct);
         if (req is null) return Result<ApprovalRequestDto>.Failure(Errors.NotFound($"Approval request {cmd.RequestId}"));
-        // Step permission: when the current step names a permission/role, the
-        // caller's platform.approval.act gate (controller) is the coarse check;
-        // step-level enforcement needs the caller's perm claims — the
-        // controller passes only actor id, so step role/permission is recorded
-        // and surfaced, and full claim enforcement is stated as partial.
+        // Slice A workflow wiring (was partial): step-level permission/role
+        // enforcement from the caller's JWT claims, plus versioned workflow
+        // definition enforcement on the approval transition. Maker-checker
+        // in ApprovalRequest.Decide is preserved unchanged.
+        if (req.ChainId is { } chainId)
+        {
+            var steps = await Db.ApprovalSteps
+                .Where(s => s.ChainId == chainId).OrderBy(s => s.Sequence)
+                .ToListAsync(ct);
+            var current = req.Mode == "PARALLEL"
+                ? steps.FirstOrDefault()
+                : steps.ElementAtOrDefault(req.CurrentStep - 1);
+            if (current?.PermissionCode is { Length: > 0 } perm
+                && !(cmd.CallerPermissions?.Contains(perm) ?? false))
+                return Result<ApprovalRequestDto>.Failure(Errors.Forbidden(
+                    $"Approval step {current.Sequence} requires permission {perm}."));
+            if (current?.RoleCode is { Length: > 0 } role
+                && !(cmd.CallerRoles?.Contains(role) ?? false))
+                return Result<ApprovalRequestDto>.Failure(Errors.Forbidden(
+                    $"Approval step {current.Sequence} requires role {role}."));
+        }
+        var isApprove = string.Equals(cmd.Decision.Trim(), "APPROVE",
+            StringComparison.OrdinalIgnoreCase);
+        if (isApprove)
+        {
+            var workflow = (await Db.WorkflowDefinitions
+                .Where(w => w.DocumentType == req.DocumentType && w.Status == "ACTIVE")
+                .ToListAsync(ct))
+                .OrderByDescending(w => w.VersionNo).FirstOrDefault();
+            var transition = workflow is null
+                ? null
+                : PlatformEngines.ApprovalTransition(workflow.DefinitionJson);
+            if (workflow is not null && transition is { } t)
+            {
+                // The document must be in the workflow's pre-approval state;
+                // ApprovalRequest PENDING is that state (PENDING_APPROVAL in
+                // document terms). Required fields must be present.
+                var present = new List<string> { "approverId", "documentId", "amount" };
+                if (!string.IsNullOrWhiteSpace(cmd.Reason)) present.Add("reason");
+                if (!string.IsNullOrWhiteSpace(req.Reason)) present.Add("requestReason");
+                var missing = t.RequiredFields.Where(f => !present.Contains(f)).ToList();
+                if (missing.Count > 0)
+                    return Result<ApprovalRequestDto>.Failure(Errors.Validation(
+                        $"Workflow {req.DocumentType} v{workflow.VersionNo} " +
+                        $"{t.From}->APPROVED requires fields: {string.Join(", ", missing)}."));
+                if (t.From is not ("PENDING_APPROVAL" or "PENDING"))
+                    return Result<ApprovalRequestDto>.Failure(Errors.Validation(
+                        $"Workflow {req.DocumentType} v{workflow.VersionNo} approves " +
+                        $"from {t.From}, not from a pending approval request."));
+            }
+        }
         var prior = await Db.ApprovalActions
             .Where(a => a.RequestId == req.Id && a.Decision == "APPROVE")
             .Select(a => a.ActorId).Distinct().CountAsync(ct);

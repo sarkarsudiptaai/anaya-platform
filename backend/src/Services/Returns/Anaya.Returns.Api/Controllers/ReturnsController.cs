@@ -132,6 +132,14 @@ public sealed class ReturnsController : ApiControllerBase
         return ToActionResult(result);
     }
 
+    [HttpPost("{id:guid}/cancel")]
+    [RequirePermission("returns.write")]
+    public async Task<ActionResult<ReturnResponse>> Cancel(Guid id, CancellationToken ct)
+    {
+        var result = await _sender.Send(new CancelReturnCommand(id), ct);
+        return ToActionResult(result);
+    }
+
     [HttpPost("{id:guid}/close")]
     [RequirePermission("returns.write")]
     public async Task<ActionResult<ReturnResponse>> Close(Guid id, CancellationToken ct)

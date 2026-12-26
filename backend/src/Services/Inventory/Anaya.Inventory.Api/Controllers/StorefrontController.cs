@@ -39,6 +39,32 @@ public sealed class StorefrontController(ISender sender, IOverrideableTenantProv
             new ListStorefrontAvailabilityQuery(storeId, parsed), ct));
     }
 
+    /// <summary>Slice A: synchronous reserve (service-to-service from
+    /// Orders checkout; closes the last-unit race). Anonymous like the
+    /// availability read, gateway rate-limited (G8); tenant explicit and
+    /// pinned via override. Idempotent by sourceId (order id).</summary>
+    [HttpPost("reserve")]
+    public async Task<ActionResult> Reserve(
+        [FromBody] StorefrontReserveRequest request, CancellationToken ct)
+    {
+        if (request.TenantId == Guid.Empty)
+            return Problem(detail: "tenantId is required.", statusCode: 400);
+        tenant.OverrideTenantId = request.TenantId;
+        return ToActionResult(await sender.Send(
+            new ReserveStorefrontStockCommand(request), ct));
+    }
+
+    [HttpPost("reserve/{sourceId:guid}/release")]
+    public async Task<ActionResult> ReleaseReserve(Guid sourceId,
+        [FromBody] ReleaseStorefrontReserveRequest request, CancellationToken ct)
+    {
+        if (request.TenantId == Guid.Empty)
+            return Problem(detail: "tenantId is required.", statusCode: 400);
+        tenant.OverrideTenantId = request.TenantId;
+        return ToActionResult(await sender.Send(
+            new ReleaseStorefrontStockCommand(sourceId, request.TenantId), ct));
+    }
+
     private static List<Guid>? ParseSkuIds(string? skuIds)
     {
         if (string.IsNullOrWhiteSpace(skuIds))

@@ -52,6 +52,17 @@ public sealed class ReportingEnginesController : ApiControllerBase
         [FromBody] ReportScheduleRequest request, CancellationToken ct) =>
         ToActionResult(await _service.CreateScheduleAsync(request, ct));
 
+    [HttpPost("schedules/{id:guid}/deactivate")]
+    [RequirePermission("reporting.snapshot.manage")]
+    public async Task<IActionResult> DeactivateSchedule(Guid id, CancellationToken ct) =>
+        ToActionResult(await _service.DeactivateScheduleAsync(id, ct));
+
+    [HttpPost("schedules/{id:guid}/reactivate")]
+    [RequirePermission("reporting.snapshot.manage")]
+    public async Task<IActionResult> ReactivateSchedule(Guid id,
+        [FromQuery] DateTimeOffset? nextDueAt, CancellationToken ct) =>
+        ToActionResult(await _service.ReactivateScheduleAsync(id, nextDueAt, ct));
+
     [HttpPost("schedules/run-due")]
     [RequirePermission("reporting.snapshot.manage")]
     public async Task<IActionResult> RunDue(CancellationToken ct) =>

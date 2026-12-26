@@ -202,3 +202,9 @@ ALTER TABLE return_lines ADD COLUMN IF NOT EXISTS cgst_amount numeric(18,2) NOT 
 ALTER TABLE return_lines ADD COLUMN IF NOT EXISTS sgst_amount numeric(18,2) NOT NULL DEFAULT 0;
 ALTER TABLE return_lines ADD COLUMN IF NOT EXISTS igst_amount numeric(18,2) NOT NULL DEFAULT 0;
 ALTER TABLE return_lines ADD COLUMN IF NOT EXISTS cess_amount numeric(18,2) NOT NULL DEFAULT 0;
+
+-- Slice A (2026-12-26) append: return cancel before outcome.
+ALTER TABLE returns.returns DROP CONSTRAINT IF EXISTS returns_status_check;
+ALTER TABLE returns.returns DROP CONSTRAINT IF EXISTS "CK_Returns_Status";
+ALTER TABLE returns.returns ADD CONSTRAINT "CK_Returns_Status"
+  CHECK (status IN ('RECEIVED','UNDER_INSPECTION','RESTOCKED','EXCHANGED','REFUNDED','DISPOSED','CLOSED','CANCELLED'));

@@ -78,6 +78,22 @@ builder.Services.AddSwaggerGen(options =>
         Title = "Anaya Customer API",
         Version = "v1",
     });
+    // Bearer support in Swagger UI (Slice A): paste the Identity JWT via
+    // Authorize; it is sent as Authorization: Bearer on Try-it-out calls.
+    options.AddSecurityDefinition("Bearer", new Microsoft.OpenApi.Models.OpenApiSecurityScheme
+    {
+        Name = "Authorization", Type = Microsoft.OpenApi.Models.SecuritySchemeType.Http,
+        Scheme = "bearer", BearerFormat = "JWT", In = Microsoft.OpenApi.Models.ParameterLocation.Header,
+        Description = "Identity JWT (staff) or customer JWT on storefront routes.",
+    });
+    options.AddSecurityRequirement(new Microsoft.OpenApi.Models.OpenApiSecurityRequirement
+    {
+        [new Microsoft.OpenApi.Models.OpenApiSecurityScheme
+        {
+            Reference = new Microsoft.OpenApi.Models.OpenApiReference
+            { Type = Microsoft.OpenApi.Models.ReferenceType.SecurityScheme, Id = "Bearer" },
+        }] = Array.Empty<string>(),
+    });
 });
 
 // Slice 10 Part A consumers: earn on PosSaleCompleted, clawback/reversal
@@ -87,11 +103,15 @@ builder.Services.AddSwaggerGen(options =>
 builder.Services.AddScoped<PosSaleCompletedHandler>();
 builder.Services.AddScoped<PosSaleVoidedHandler>();
 builder.Services.AddScoped<ReturnRefundedHandler>();
+builder.Services.AddScoped<OrderCancelledLoyaltyHandler>();
+builder.Services.AddScoped<CustomerImportApplyHandler>();
+builder.Services.AddHostedService<ImportApplyConsumerWorker>();
 builder.Services.AddHostedService<OutboxRelayWorker>();
 builder.Services.AddHostedService<PosSaleCompletedConsumerWorker>();
 builder.Services.AddHostedService<PosSaleCustomerAttachedConsumerWorker>();
 builder.Services.AddHostedService<PosSaleVoidedConsumerWorker>();
 builder.Services.AddHostedService<ReturnRefundedConsumerWorker>();
+builder.Services.AddHostedService<OrderCancelledLoyaltyConsumerWorker>();
 builder.Services.AddHostedService<PointsExpiryWorker>();
 builder.Services.AddHealthChecks().AddDbContextCheck<CustomerDbContext>("customer-db");
 

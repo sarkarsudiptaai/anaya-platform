@@ -160,6 +160,24 @@ public sealed class PlanningEnginesService
         });
     }
 
+    /// <summary>Slice A: OTB commitments list (was commit/release only —
+    /// operators could not see open commitments). Filter by budget/status.</summary>
+    public async Task<IReadOnlyList<object>> ListOtbCommitmentsAsync(
+        Guid? otbBudgetId, string? status, CancellationToken ct)
+    {
+        var q = _db.OtbCommitments.AsQueryable();
+        if (otbBudgetId is { } b && b != Guid.Empty)
+            q = q.Where(x => x.OtbBudgetId == b);
+        if (!string.IsNullOrWhiteSpace(status))
+            q = q.Where(x => x.Status == status.Trim().ToUpperInvariant());
+        var rows = await q.OrderByDescending(x => x.CreatedAt).Take(500).ToListAsync(ct);
+        return rows.Select(x => (object)new
+        {
+            x.Id, x.OtbBudgetId, x.PurchaseOrderId, x.Amount, x.Status,
+            x.Decision, x.CreatedAt, x.UpdatedAt,
+        }).ToList();
+    }
+
     public async Task<Result<object>> ReleaseOtbAsync(Guid commitmentId, CancellationToken ct)
     {
         var commitment = await _db.OtbCommitments

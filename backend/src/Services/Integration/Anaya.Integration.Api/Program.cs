@@ -77,6 +77,22 @@ builder.Services.AddSwaggerGen(options =>
         Title = "Anaya Integration API",
         Version = "v1",
     });
+    // Bearer support in Swagger UI (Slice A): paste the Identity JWT via
+    // Authorize; it is sent as Authorization: Bearer on Try-it-out calls.
+    options.AddSecurityDefinition("Bearer", new Microsoft.OpenApi.Models.OpenApiSecurityScheme
+    {
+        Name = "Authorization", Type = Microsoft.OpenApi.Models.SecuritySchemeType.Http,
+        Scheme = "bearer", BearerFormat = "JWT", In = Microsoft.OpenApi.Models.ParameterLocation.Header,
+        Description = "Identity JWT (staff) or customer JWT on storefront routes.",
+    });
+    options.AddSecurityRequirement(new Microsoft.OpenApi.Models.OpenApiSecurityRequirement
+    {
+        [new Microsoft.OpenApi.Models.OpenApiSecurityScheme
+        {
+            Reference = new Microsoft.OpenApi.Models.OpenApiReference
+            { Type = Microsoft.OpenApi.Models.ReferenceType.SecurityScheme, Id = "Bearer" },
+        }] = Array.Empty<string>(),
+    });
 });
 
 // Consumer workers are registered here only if the D+A track wrote any:
@@ -84,6 +100,7 @@ builder.Services.AddSwaggerGen(options =>
 // are wired in Program.cs after the D+A surface lands. Until then only the
 // outbox relay runs. The tenant-override registration above stays in place
 // for the first consumer (§7).
+builder.Services.AddHostedService<ImportAppliedConsumerWorker>();
 builder.Services.AddHostedService<OutboxRelayWorker>();
 // Slice 14 (E15): signed dispatcher worker + event->webhook router.
 builder.Services.AddHostedService<WebhookDispatcherWorker>();

@@ -142,6 +142,30 @@ public sealed class ReportingEnginesService
         return new { due = due.Count, intentStatus = ReportSchedule.PendingIntent };
     }
 
+    /// <summary>Slice A: stop a schedule (run-due only takes IsActive).</summary>
+    public async Task<Result<object>> DeactivateScheduleAsync(Guid id, CancellationToken ct)
+    {
+        var schedule = await _schedules.GetByIdAsync(id, ct);
+        if (schedule is null)
+            return Result<object>.Failure(Errors.NotFound("Report schedule not found."));
+        var r = schedule.Deactivate();
+        if (r.IsFailure) return Result<object>.Failure(r.Error!);
+        _schedules.Update(schedule);
+        return Result<object>.Success(ScheduleView(schedule));
+    }
+
+    public async Task<Result<object>> ReactivateScheduleAsync(Guid id,
+        DateTimeOffset? nextDueAt, CancellationToken ct)
+    {
+        var schedule = await _schedules.GetByIdAsync(id, ct);
+        if (schedule is null)
+            return Result<object>.Failure(Errors.NotFound("Report schedule not found."));
+        var r = schedule.Reactivate(nextDueAt ?? DateTimeOffset.UtcNow.AddDays(1));
+        if (r.IsFailure) return Result<object>.Failure(r.Error!);
+        _schedules.Update(schedule);
+        return Result<object>.Success(ScheduleView(schedule));
+    }
+
     private static object ScheduleView(ReportSchedule s) => new
     {
         s.Id, s.ReportCode, s.Cadence, s.RecipientRole, s.Channel, s.NextDueAt,

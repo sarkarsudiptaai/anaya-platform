@@ -1,6 +1,8 @@
 using System.Text;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -50,6 +52,66 @@ builder.Services.AddAuthorizationBuilder()
 builder.Services.AddReverseProxy()
     .LoadFromConfig(builder.Configuration.GetSection("ReverseProxy"));
 
+// G8 (Slice A): rate limiting on anonymous routes. Fixed window per
+// client IP; policies are named from appsettings ReverseProxy routes
+// (RateLimiterPolicy). Limits are config-overridable (RateLimit:*).
+// Auth (OTP/login/register) is stricter than public storefront reads.
+var storefrontPermit = builder.Configuration.GetValue("RateLimit:StorefrontPermitPerMinute", 120);
+var authPermit = builder.Configuration.GetValue("RateLimit:AuthPermitPerMinute", 30);
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("storefront", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = storefrontPermit,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+            }));
+    options.AddPolicy("auth", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = authPermit,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+            }));
+});
+
+// Aggregated Swagger (Slice A): the gateway itself has no controllers;
+// its UI lists every service's OpenAPI document, fetched through the
+// /<service>/swagger proxy routes (downstream UseSwagger is
+// Development-gated, so this only resolves in Development).
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen(options =>
+{
+    options.SwaggerDoc("v1", new Microsoft.OpenApi.Models.OpenApiInfo
+    {
+        Title = "Anaya Gateway API",
+        Version = "v1",
+        Description = "Aggregated view: pick a service from the definition dropdown. " +
+            "Try-it-out with a bearer token is best on the direct service /swagger " +
+            "(see /swagger-links), because document paths are service-relative.",
+    });
+    options.AddSecurityDefinition("Bearer", new Microsoft.OpenApi.Models.OpenApiSecurityScheme
+    {
+        Name = "Authorization", Type = Microsoft.OpenApi.Models.SecuritySchemeType.Http,
+        Scheme = "bearer", BearerFormat = "JWT",
+        In = Microsoft.OpenApi.Models.ParameterLocation.Header,
+    });
+    options.AddSecurityRequirement(new Microsoft.OpenApi.Models.OpenApiSecurityRequirement
+    {
+        [new Microsoft.OpenApi.Models.OpenApiSecurityScheme
+        {
+            Reference = new Microsoft.OpenApi.Models.OpenApiReference
+            { Type = Microsoft.OpenApi.Models.ReferenceType.SecurityScheme, Id = "Bearer" },
+        }] = Array.Empty<string>(),
+    });
+});
+
 builder.Services.AddHealthChecks();
 
 var app = builder.Build();
@@ -70,6 +132,34 @@ app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 // unhealthy; each proxied call fails on its own (502) instead.
 app.MapGet("/health/ready", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 
+if (app.Environment.IsDevelopment())
+{
+    // Aggregated Swagger UI at /swagger (Development only, same gate as
+    // every service). One definition per service via the proxy routes.
+    app.UseSwagger();
+    app.UseSwaggerUI(options =>
+    {
+        options.SwaggerEndpoint("/swagger/v1/swagger.json", "Gateway");
+        foreach (var (prefix, name, _) in SwaggerServices.All)
+            options.SwaggerEndpoint($"/{prefix}/swagger/v1/swagger.json", name);
+    });
+    // Direct links page: Try-it-out works fully on each service's own
+    // /swagger (paths + bearer). Host is config-overridable for docker.
+    app.MapGet("/swagger-links", (IConfiguration config) =>
+    {
+        var host = config["Swagger:ServiceHost"] ?? "localhost";
+        var rows = string.Join("", SwaggerServices.All.Select(s =>
+            $"<li><a href=\"http://{host}:{s.Port}/swagger\">{s.Name}</a> " +
+            $"(http://{host}:{s.Port}/swagger)</li>"));
+        return Results.Content(
+            "<h1>Anaya Swagger (Development)</h1><ul>" + rows + "</ul>" +
+            "<p>Aggregated view: <a href=\"/swagger\">/swagger</a>. " +
+            "Authorize with the Identity JWT on each service UI.</p>",
+            "text/html");
+    }).AllowAnonymous();
+}
+
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -81,6 +171,24 @@ app.UseAuthorization();
 app.MapReverseProxy();
 
 app.Run();
+
+/// <summary>Service catalogue for aggregated Swagger (prefix = gateway
+/// route prefix, port = direct localhost port).</summary>
+public static class SwaggerServices
+{
+    public static readonly (string Prefix, string Name, int Port)[] All =
+    {
+        ("identity", "Identity", 5001), ("catalog", "Catalog", 5002),
+        ("pricing", "Pricing", 5003), ("procurement", "Procurement", 5004),
+        ("production", "Production", 5005), ("inventory", "Inventory", 5006),
+        ("warehouse", "Warehouse", 5007), ("pos", "POS", 5008),
+        ("orders", "Orders", 5009), ("returns", "Returns", 5010),
+        ("customer", "Customer", 5011), ("finance", "Finance", 5012),
+        ("gst", "GST", 5013), ("planning", "Planning", 5014),
+        ("exceptions", "Exceptions", 5015), ("reporting", "Reporting", 5016),
+        ("integration", "Integration", 5017),
+    };
+}
 
 // Required so WebApplicationFactory can use this entry point in tests.
 public partial class Program

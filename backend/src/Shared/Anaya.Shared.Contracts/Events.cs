@@ -64,6 +64,9 @@ public sealed record IdentityUserCreated(Guid TenantId, Guid UserId, string Emai
 
 public sealed record IdentityUserDeactivated(Guid TenantId, Guid UserId, DateTimeOffset OccurredAt);
 
+// Slice A additive: user reactivate (inverse of deactivation).
+public sealed record IdentityUserReactivated(Guid TenantId, Guid UserId, DateTimeOffset OccurredAt);
+
 public sealed record IdentityRoleCreated(Guid TenantId, Guid RoleId, string Code, DateTimeOffset OccurredAt);
 
 public sealed record IdentityRolePermissionsChanged(Guid TenantId, Guid RoleId, DateTimeOffset OccurredAt);
@@ -351,7 +354,9 @@ public sealed record OrderConfirmed(Guid TenantId, Guid OrderId, string OrderNum
 /// </summary>
 public sealed record OrderCancelled(Guid TenantId, Guid OrderId, string OrderNumber,
     Guid? B2bCustomerId, bool WasConfirmed, IReadOnlyList<OrderLineItem> Lines,
-    DateTimeOffset OccurredAt);
+    DateTimeOffset OccurredAt,
+    // Slice A trailing: storefront loyalty restore on cancel.
+    Guid? CustomerId = null, int LoyaltyPointsRedeemed = 0);
 
 public sealed record OrderFulfilmentDispatched(Guid TenantId, Guid FulfilmentId,
     Guid OrderId, Guid? WarehouseId, IReadOnlyList<OrderLineItem> Lines,
@@ -443,6 +448,12 @@ public sealed record ReturnReceived(Guid TenantId, Guid ReturnId, string ReturnN
     string SourceType, Guid SourceId, Guid StoreId,
     IReadOnlyList<ReturnLineItem> Lines, DateTimeOffset OccurredAt,
     Guid? CustomerId = null, string? CustomerPhone = null);
+
+/// <summary>Slice A: return cancelled before any outcome; Inventory
+/// releases the quarantine hold and posts the goods back out.</summary>
+public sealed record ReturnCancelled(Guid TenantId, Guid ReturnId, string ReturnNumber,
+    string SourceType, Guid SourceId, Guid StoreId,
+    IReadOnlyList<ReturnLineItem> Lines, DateTimeOffset OccurredAt);
 
 public sealed record ReturnInspected(Guid TenantId, Guid ReturnId, Guid InspectionId,
     Guid Inspector, string Result, DateTimeOffset OccurredAt);
@@ -750,9 +761,13 @@ public sealed record ReplenishmentSuggested(Guid TenantId,
     Guid ReplenishmentSuggestionId, Guid SkuId, Guid StoreId,
     decimal SuggestedQty, DateTimeOffset OccurredAt);
 
+/// <summary>Slice A trailing linkage: SupplierId/SourceKind let
+/// Procurement auto-draft a PO (human approval already happened in
+/// Planning; the PO is DRAFT and still needs submit/approve).</summary>
 public sealed record ReplenishmentApproved(Guid TenantId,
     Guid ReplenishmentSuggestionId, Guid SkuId, Guid StoreId,
-    decimal SuggestedQty, Guid ApprovedBy, DateTimeOffset OccurredAt);
+    decimal SuggestedQty, Guid ApprovedBy, DateTimeOffset OccurredAt,
+    Guid? SupplierId = null, string? SourceKind = null);
 
 public sealed record ReplenishmentRejected(Guid TenantId,
     Guid ReplenishmentSuggestionId, Guid SkuId, Guid StoreId,
@@ -1022,6 +1037,19 @@ public sealed record WebhookDeliveryDeadLettered(Guid TenantId, Guid DeliveryId,
 
 public sealed record ImportRowsCommitted(Guid TenantId, Guid ImportJobId,
     string EntityType, int CommittedRows, int RejectedRows,
+    DateTimeOffset OccurredAt);
+
+/// <summary>Slice A import appliers: committed rows with payload.
+/// RowsJson = [{"rowNumber":1,"fields":{"code":"..."}}]. The owning
+/// service applies (SKU→Catalog, CUSTOMER→Customer,
+/// OPENING_STOCK→Inventory) and answers ImportRowsApplied; Integration
+/// never writes another service's tables.</summary>
+public sealed record ImportRowsApplyRequested(Guid TenantId, Guid ImportJobId,
+    string EntityType, string RowsJson, DateTimeOffset OccurredAt);
+
+/// <summary>Per-row outcome. FailuresJson = [{"rowNumber":1,"error":"..."}].</summary>
+public sealed record ImportRowsApplied(Guid TenantId, Guid ImportJobId,
+    string EntityType, int AppliedRows, int FailedRows, string FailuresJson,
     DateTimeOffset OccurredAt);
 
 public sealed record ExportGenerated(Guid TenantId, Guid ExportJobId,

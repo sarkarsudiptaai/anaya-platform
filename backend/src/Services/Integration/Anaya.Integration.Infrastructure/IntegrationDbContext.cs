@@ -262,7 +262,7 @@ public sealed class IntegrationDbContext : DbContext, IIntegrationDbContext, IUn
     private void ConfigureImportRow(EntityTypeBuilder<ImportJobRow> e)
     {
         ConfigureAuditable(e, "import_job_rows", tb =>
-            tb.HasCheckConstraint("CK_ImportRows_Status", "status IN ('COMMITTED', 'REJECTED', 'DRY_RUN_VALID')"));
+            tb.HasCheckConstraint("CK_ImportRows_Status", "status IN ('COMMITTED', 'REJECTED', 'DRY_RUN_VALID', 'APPLIED', 'APPLY_FAILED')"));
         e.Property(x => x.ImportJobId).HasColumnName("import_job_id");
         e.Property(x => x.RowNumber).HasColumnName("row_number");
         e.Property(x => x.RowJson).HasColumnName("row_json").HasColumnType("jsonb");

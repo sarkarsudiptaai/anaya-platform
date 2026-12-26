@@ -103,6 +103,15 @@ public sealed class IntegrationOpsController : ApiControllerBase
         return ToActionResult(result);
     }
 
+    /// <summary>Slice A: apply a prior dry-run import job.</summary>
+    [HttpPost("import/{jobId:guid}/apply")]
+    [RequirePermission("integration.importexport")]
+    public async Task<IActionResult> ImportApply(Guid jobId, CancellationToken ct)
+    {
+        var result = await _ops.ApplyImportJobAsync(jobId, ct);
+        return ToActionResult(result);
+    }
+
     public sealed record ExportRequest(string EntityType, string Format,
         List<Dictionary<string, string>> Rows, string? Schedule);
 

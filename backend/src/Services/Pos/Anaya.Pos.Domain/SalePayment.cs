@@ -23,13 +23,17 @@ public sealed class SalePayment : IAuditable
     // generic voucher tender, no gift-card ledger invented here.
     public const string Points = "POINTS";
     public const string Coupon = "COUPON";
+    // Slice A: gift-card tender (Finance subledger, Slice 12). Reference
+    // is the card code; balance/expiry validated by Finance redeem, and
+    // the tender captures only after that redeem succeeds (POINTS pattern).
+    public const string GiftCard = "GIFT_CARD";
 
     public const string Authorised = "AUTHORISED";
     public const string Captured = "CAPTURED";
     public const string Failed = "FAILED";
     public const string Refunded = "REFUNDED";
 
-    public static readonly string[] Methods = { Cash, Upi, Card, Voucher, Credit, Points, Coupon };
+    public static readonly string[] Methods = { Cash, Upi, Card, Voucher, Credit, Points, Coupon, GiftCard };
     public static readonly string[] Statuses = { Authorised, Captured, Failed, Refunded };
 
     public Guid Id { get; private set; }
@@ -75,7 +79,7 @@ public sealed class SalePayment : IAuditable
         if (string.IsNullOrWhiteSpace(method) || !Methods.Contains(method.Trim().ToUpperInvariant()))
         {
             return Result<SalePayment>.Failure(Errors.Validation(
-                "Method must be CASH, UPI, CARD, VOUCHER, CREDIT, POINTS or COUPON."));
+                "Method must be CASH, UPI, CARD, VOUCHER, CREDIT, POINTS, COUPON or GIFT_CARD."));
         }
 
         if (amount <= 0)

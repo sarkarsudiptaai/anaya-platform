@@ -78,6 +78,22 @@ builder.Services.AddSwaggerGen(options =>
         Title = "Anaya Inventory API",
         Version = "v1",
     });
+    // Bearer support in Swagger UI (Slice A): paste the Identity JWT via
+    // Authorize; it is sent as Authorization: Bearer on Try-it-out calls.
+    options.AddSecurityDefinition("Bearer", new Microsoft.OpenApi.Models.OpenApiSecurityScheme
+    {
+        Name = "Authorization", Type = Microsoft.OpenApi.Models.SecuritySchemeType.Http,
+        Scheme = "bearer", BearerFormat = "JWT", In = Microsoft.OpenApi.Models.ParameterLocation.Header,
+        Description = "Identity JWT (staff) or customer JWT on storefront routes.",
+    });
+    options.AddSecurityRequirement(new Microsoft.OpenApi.Models.OpenApiSecurityRequirement
+    {
+        [new Microsoft.OpenApi.Models.OpenApiSecurityScheme
+        {
+            Reference = new Microsoft.OpenApi.Models.OpenApiReference
+            { Type = Microsoft.OpenApi.Models.ReferenceType.SecurityScheme, Id = "Bearer" },
+        }] = Array.Empty<string>(),
+    });
 });
 
 // Event consumers (resolved per message scope by the workers below).
@@ -99,6 +115,7 @@ builder.Services.AddScoped<OrderFulfilmentDispatchedHandler>();
 builder.Services.AddScoped<ReturnReceivedHandler>();
 builder.Services.AddScoped<ReturnRestockedHandler>();
 builder.Services.AddScoped<ReturnDisposedHandler>();
+builder.Services.AddScoped<ReturnCancelledHandler>();
 builder.Services.AddScoped<ReturnExchangedHandler>();
 builder.Services.AddScoped<ReturnRefundedHandler>();
 // Inventory integration pass L11–L13 (2026-12-19): a completed supplier
@@ -114,6 +131,8 @@ builder.Services.AddScoped<PosOfflineDocumentIngestedHandler>();
 // Slice 9 (S-E7.4/S-E7.5): RTO + refused/damaged goods post IN + quarantine.
 builder.Services.AddScoped<OrderDeliveryRtoReceivedHandler>();
 builder.Services.AddScoped<OrderDeliveryPartiallyDeliveredHandler>();
+builder.Services.AddScoped<InventoryImportApplyHandler>();
+builder.Services.AddHostedService<ImportApplyConsumerWorker>();
 builder.Services.AddHostedService<OutboxRelayWorker>();
 builder.Services.AddHostedService<ReservationExpiryWorker>();
 builder.Services.AddHostedService<PosOfflineDocumentIngestedConsumerWorker>();
@@ -128,6 +147,7 @@ builder.Services.AddHostedService<OrderFulfilmentDispatchedConsumerWorker>();
 builder.Services.AddHostedService<ReturnReceivedConsumerWorker>();
 builder.Services.AddHostedService<ReturnRestockedConsumerWorker>();
 builder.Services.AddHostedService<ReturnDisposedConsumerWorker>();
+builder.Services.AddHostedService<ReturnCancelledConsumerWorker>();
 builder.Services.AddHostedService<ReturnExchangedConsumerWorker>();
 builder.Services.AddHostedService<ReturnRefundedConsumerWorker>();
 builder.Services.AddHostedService<ProcurementSupplierReturnCompletedConsumerWorker>();

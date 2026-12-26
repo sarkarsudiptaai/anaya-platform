@@ -70,6 +70,15 @@ public sealed class HandheldController : ApiControllerBase
         ToActionResult(await _sender.Send(
             new CancelHandheldTaskCommand(id, request, CurrentActor()), ct));
 
+    [HttpPost("tasks/{id:guid}/release")]
+    [RequirePermission("pos.handheld.read")]
+    public async Task<ActionResult<HandheldTaskResponse>> Release(Guid id,
+        [FromBody] CompleteHandheldTaskRequest request, CancellationToken ct) =>
+        ToActionResult(await _sender.Send(
+            new ReleaseHandheldTaskCommand(id, request, CurrentActor(),
+                User.Claims.Any(c => c.Type == "perm"
+                    && c.Value == "pos.handheld.manage")), ct));
+
     [HttpGet("price-check")]
     [RequirePermission("pos.handheld.read")]
     public async Task<ActionResult<PriceCheckResponse>> PriceCheck(

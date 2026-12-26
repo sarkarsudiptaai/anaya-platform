@@ -266,6 +266,33 @@ public sealed class BooksService
         return Result<GiftCardResponse>.Success(ToResponse(card));
     }
 
+    /// <summary>Slice A: POS gift-card tender validation — read-only
+    /// balance/status/expiry check for an amount, no redemption. The
+    /// redeem endpoint remains the atomic debit at capture.</summary>
+    public async Task<Result<object>> ValidateGiftCardAsync(string code,
+        decimal amount, CancellationToken ct)
+    {
+        var card = await _db.GiftCards.FirstOrDefaultAsync(
+            c => c.Code == code.Trim().ToUpperInvariant(), ct);
+        if (card is null)
+            return Result<object>.Failure(
+                Errors.NotFound($"Gift card {code} was not found."));
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var expired = card.ExpiresOn.HasValue && today > card.ExpiresOn.Value;
+        var valid = card.Status == GiftCard.Active && !expired
+            && amount > 0 && amount <= card.Balance;
+        var reason = valid ? null
+            : card.Status != GiftCard.Active ? $"Gift card is {card.Status}."
+            : expired ? "Gift card has expired."
+            : amount <= 0 ? "Amount must be positive."
+            : $"Amount {amount} exceeds gift card balance {card.Balance}.";
+        return Result<object>.Success(new
+        {
+            card.Code, card.Balance, card.Status, card.ExpiresOn,
+            valid, reason,
+        });
+    }
+
     public async Task<IReadOnlyList<GiftCardResponse>> ListGiftCardsAsync(CancellationToken ct) =>
         (await _db.GiftCards.OrderByDescending(c => c.CreatedAt).Take(200).ToListAsync(ct))
             .Select(ToResponse).ToList();

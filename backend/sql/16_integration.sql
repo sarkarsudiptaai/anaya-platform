@@ -275,3 +275,9 @@ ALTER TABLE export_jobs ADD COLUMN IF NOT EXISTS content_hash text;
 ALTER TABLE export_jobs ADD COLUMN IF NOT EXISTS schedule_cron text;
 ALTER TABLE export_jobs ADD COLUMN IF NOT EXISTS next_run_at timestamptz;
 ALTER TABLE export_jobs ADD COLUMN IF NOT EXISTS row_count integer NOT NULL DEFAULT 0;
+
+-- Slice A (2026-12-26) append: import apply outcomes.
+ALTER TABLE import_job_rows DROP CONSTRAINT IF EXISTS import_job_rows_status_check;
+ALTER TABLE import_job_rows DROP CONSTRAINT IF EXISTS "CK_ImportRows_Status";
+ALTER TABLE import_job_rows ADD CONSTRAINT "CK_ImportRows_Status"
+    CHECK (status IN ('COMMITTED','REJECTED','DRY_RUN_VALID','APPLIED','APPLY_FAILED'));

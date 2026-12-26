@@ -92,7 +92,7 @@ public sealed class CancelOrderCommandHandler
             new OrderCancelled(_tenant.TenantId, order.Id, order.OrderNumber,
                 order.B2bCustomerId, wasConfirmed,
                 lines.Select(l => new OrderLineItem(l.SkuId, l.QtyOrdered)).ToList(),
-                DateTimeOffset.UtcNow), ct);
+                DateTimeOffset.UtcNow, order.CustomerId, order.LoyaltyPointsRedeemed), ct);
 
         await _uow.SaveChangesAsync(ct);
         return Result<OrderResponse>.Success(OrderResponse.From(order));

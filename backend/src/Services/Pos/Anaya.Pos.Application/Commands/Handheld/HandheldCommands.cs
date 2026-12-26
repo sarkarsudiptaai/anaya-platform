@@ -460,3 +460,44 @@ public sealed class ReprintLabelCommandHandler
             LabelPrintJobResponse.From(created.Value!));
     }
 }
+
+public sealed record ReleaseHandheldTaskCommand(Guid TaskId,
+    CompleteHandheldTaskRequest Request, PosActor? Actor = null,
+    bool IsManager = false)
+    : ICommand<HandheldTaskResponse>;
+
+public sealed class ReleaseHandheldTaskCommandValidator
+    : AbstractValidator<ReleaseHandheldTaskCommand>
+{
+    public ReleaseHandheldTaskCommandValidator() =>
+        RuleFor(x => x.TaskId).NotEmpty();
+}
+
+/// <summary>Slice A: CLAIMED → OPEN release (see HandheldTask.Release).</summary>
+public sealed class ReleaseHandheldTaskCommandHandler
+    : IRequestHandler<ReleaseHandheldTaskCommand, Result<HandheldTaskResponse>>
+{
+    private readonly IHandheldTaskRepository _tasks;
+    private readonly IUnitOfWork _uow;
+    public ReleaseHandheldTaskCommandHandler(IHandheldTaskRepository tasks, IUnitOfWork uow)
+    { _tasks = tasks; _uow = uow; }
+
+    public async Task<Result<HandheldTaskResponse>> Handle(
+        ReleaseHandheldTaskCommand cmd, CancellationToken ct)
+    {
+        var actor = PosActor.Require(cmd.Actor);
+        if (actor.IsFailure)
+            return Result<HandheldTaskResponse>.Failure(actor.Error!);
+        var task = await _tasks.GetByIdAsync(cmd.TaskId, ct);
+        if (task is null)
+            return Result<HandheldTaskResponse>.Failure(Errors.NotFound("HandheldTask"));
+        var scope = actor.Value!.RequireStore(task.StoreId);
+        if (scope.IsFailure)
+            return Result<HandheldTaskResponse>.Failure(scope.Error!);
+        var released = task.Release(actor.Value.UserId, cmd.IsManager, cmd.Request.Note);
+        if (released.IsFailure)
+            return Result<HandheldTaskResponse>.Failure(released.Error!);
+        await _uow.SaveChangesAsync(ct);
+        return Result<HandheldTaskResponse>.Success(HandheldTaskResponse.From(task));
+    }
+}

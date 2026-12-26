@@ -33,10 +33,12 @@ namespace Anaya.Orders.Application;
 /// oversell window is inherited from the event architecture and is
 /// documented in STOREFRONT_EXIT_CHECK.md, not hidden.
 ///
-/// Loyalty redeem is rejected explicitly (LOYALTY_REDEEM_DEFERRED): the
-/// existing redeem contract is staff/POS-sale only, with no order-atomic
-/// redeem or cancel-reversal for storefront orders. Points are never
-/// silently ignored or partially applied.
+/// Slice A: loyalty redeem is live — quote is read-only, placement
+/// redeems in Customer (idempotent, balance-checked) after the
+/// synchronous Inventory reserve, and compensates (reverse points +
+/// release stock) if order placement then fails. Points are capped so
+/// the COD total never goes negative; insufficient balance is a 422,
+/// never a silent partial redeem.
 /// </summary>
 
 // ------------------------------------------------------------------ DTOs
@@ -152,7 +154,33 @@ public interface IStorefrontCheckoutAuthority
     /// such own address; failure = Customer unreachable.</summary>
     Task<Result<StorefrontAddressSnapshot?>> ResolveAddressAsync(
         Guid addressId, string? bearerToken, CancellationToken ct = default);
+
+    /// <summary>Slice A synchronous reserve (Inventory): atomic
+    /// check-and-hold keyed by the pre-generated order id. Conflict =
+    /// last unit gone (409); failure = authority unavailable (503).</summary>
+    Task<Result<bool>> ReserveStockAsync(Guid tenantId, Guid storeId,
+        Guid orderId, IReadOnlyList<StorefrontCheckoutLineResponse> lines,
+        CancellationToken ct = default);
+
+    Task ReleaseStockAsync(Guid tenantId, Guid orderId,
+        CancellationToken ct = default);
+
+    /// <summary>Slice A loyalty quote/redeem/reverse in Customer, pinned
+    /// to the customer's own bearer token.</summary>
+    Task<Result<StorefrontLoyaltyQuote>> QuoteLoyaltyAsync(
+        string? bearerToken, int points, CancellationToken ct = default);
+    Task<Result<StorefrontLoyaltyRedeem>> RedeemLoyaltyAsync(
+        string? bearerToken, int points, Guid orderId, string idempotencyKey,
+        CancellationToken ct = default);
+    Task ReverseLoyaltyAsync(string? bearerToken, int points, Guid orderId,
+        string idempotencyKey, CancellationToken ct = default);
 }
+
+public sealed record StorefrontLoyaltyQuote(int Points,
+    decimal PointValueRupees, decimal Discount, int PointsBalance,
+    bool Valid, string? Reason);
+public sealed record StorefrontLoyaltyRedeem(int PointsRedeemed,
+    decimal Discount, int PointsBalance, bool IdempotentReplay);
 
 /// <summary>Config (StorefrontCheckout:*). Base URLs default to the
 /// localhost service ports; docker/compose overrides with DNS names.</summary>
@@ -267,12 +295,10 @@ internal sealed class StorefrontCheckoutEngine(
                 "payment is not configured.");
         }
 
-        if (request.LoyaltyPointsToRedeem is > 0)
+        if (request.LoyaltyPointsToRedeem is < 0)
         {
-            return Fail(422, "LOYALTY_REDEEM_DEFERRED",
-                "Loyalty point redemption at storefront checkout is not " +
-                "available yet; no points were redeemed. Place the order " +
-                "without loyaltyPointsToRedeem.");
+            return Fail(422, "VALIDATION",
+                "loyaltyPointsToRedeem cannot be negative.");
         }
 
         if (request.Lines is null || request.Lines.Count == 0)
@@ -512,6 +538,30 @@ internal sealed class StorefrontCheckoutEngine(
     }
 }
 
+/// <summary>Slice A loyalty cap: redeem at most the requested points,
+/// never more than the balance (insufficient = explicit error, no silent
+/// partial), and never more than the order total is worth.</summary>
+internal static class StorefrontLoyaltyPlan
+{
+    public static (int Points, decimal Discount, string? Error) Resolve(
+        StorefrontLoyaltyQuote? quote, int requested, decimal grandBefore)
+    {
+        if (requested <= 0) return (0, 0m, null);
+        if (quote is null || quote.PointValueRupees <= 0)
+            return (0, 0m, "Loyalty point value is not configured.");
+        if (requested > quote.PointsBalance)
+            return (0, 0m,
+                $"Only {quote.PointsBalance} loyalty points available; " +
+                $"{requested} requested.");
+        var maxByTotal = (int)Math.Floor(grandBefore / quote.PointValueRupees);
+        var points = Math.Min(requested, maxByTotal);
+        if (points <= 0)
+            return (0, 0m, "Order total is below one loyalty point's value.");
+        return (points,
+            StorefrontCheckoutMath.Round(points * quote.PointValueRupees), null);
+    }
+}
+
 // -------------------------------------------------------------- handlers
 
 public sealed class QuoteStorefrontCheckoutCommandHandler(
@@ -547,10 +597,30 @@ public sealed class QuoteStorefrontCheckoutCommandHandler(
 
         var deliveryTotal = StorefrontCheckoutMath.Round(
             p.DeliveryCharge + p.CodFee);
+        var loyaltyDiscount = 0m;
+        var requestedPoints = cmd.Request.LoyaltyPointsToRedeem ?? 0;
+        if (requestedPoints > 0)
+        {
+            var quote = await authority.QuoteLoyaltyAsync(
+                cmd.BearerToken, requestedPoints, ct);
+            if (quote.IsFailure)
+                return StorefrontOutcome<StorefrontQuoteResponse>.Fail(
+                    503, "AUTHORITY_UNAVAILABLE",
+                    "Loyalty balance could not be verified; try again.");
+            var plan = StorefrontLoyaltyPlan.Resolve(quote.Value,
+                requestedPoints, p.Subtotal + deliveryTotal);
+            if (plan.Error is not null)
+                errors.Add(new StorefrontLineError(null,
+                    "LOYALTY_INSUFFICIENT", plan.Error, null));
+            else
+                loyaltyDiscount = plan.Discount;
+        }
         return StorefrontOutcome<StorefrontQuoteResponse>.Ok(
             new StorefrontQuoteResponse(
                 p.Lines, p.Subtotal, p.TaxTotal, deliveryTotal, p.CodFee,
-                0m, StorefrontCheckoutMath.Round(p.Subtotal + deliveryTotal),
+                loyaltyDiscount,
+                StorefrontCheckoutMath.Round(
+                    p.Subtotal + deliveryTotal - loyaltyDiscount),
                 "INR", StorefrontDeliverySlotResponse.From(p.Slot),
                 Domain.Order.Cod,
                 p.Serviceable && p.SlotAvailable && p.StockErrors.Count == 0,
@@ -649,9 +719,10 @@ public sealed class PlaceStorefrontCheckoutCommandHandler(
 
         var orderNumber =
             $"SF-{now:yyyyMMdd}-{Guid.NewGuid():N}"[..24].ToUpperInvariant();
+        var orderId = Guid.NewGuid();
         var created = Domain.Order.Create(orderNumber, channel.Id, null,
             cmd.CustomerId, request.StoreId,
-            DateOnly.FromDateTime(now.UtcDateTime), scopedKey);
+            DateOnly.FromDateTime(now.UtcDateTime), scopedKey, orderId);
         if (created.IsFailure)
         {
             return StorefrontOutcome<StorefrontCheckoutResponse>.Fail(
@@ -704,9 +775,73 @@ public sealed class PlaceStorefrontCheckoutCommandHandler(
                 422, "VALIDATION", recalculated.Error!.Message);
         }
 
+        // Slice A: synchronous reserve closes the last-unit race (the
+        // OrderConfirmed leg then no-ops in Inventory), then loyalty
+        // redeem. Any failure compensates what already succeeded.
+        var reserved = await authority.ReserveStockAsync(cmd.TenantId,
+            request.StoreId, order.Id, p.Lines, ct);
+        if (reserved.IsFailure)
+        {
+            return reserved.Error!.Code == "conflict"
+                ? StorefrontOutcome<StorefrontCheckoutResponse>.Fail(
+                    409, "INSUFFICIENT_STOCK",
+                    "Some lines just sold out; no order was placed.")
+                : StorefrontOutcome<StorefrontCheckoutResponse>.Fail(
+                    503, "AUTHORITY_UNAVAILABLE",
+                    "Stock could not be reserved; no order was placed. Try again.");
+        }
+
+        var loyaltyPoints = 0;
+        var loyaltyDiscount = 0m;
+        var requestedPoints = request.LoyaltyPointsToRedeem ?? 0;
+        if (requestedPoints > 0)
+        {
+            var quote = await authority.QuoteLoyaltyAsync(
+                cmd.BearerToken, requestedPoints, ct);
+            var plan = quote.IsSuccess
+                ? StorefrontLoyaltyPlan.Resolve(quote.Value, requestedPoints,
+                    p.Subtotal + p.DeliveryCharge + p.CodFee)
+                : (Points: 0, Discount: 0m, Error: (string?)"Loyalty balance could not be verified.");
+            if (plan.Error is not null)
+            {
+                await authority.ReleaseStockAsync(cmd.TenantId, order.Id, ct);
+                return StorefrontOutcome<StorefrontCheckoutResponse>.Fail(
+                    quote.IsFailure ? 503 : 422,
+                    quote.IsFailure ? "AUTHORITY_UNAVAILABLE" : "LOYALTY_INSUFFICIENT",
+                    plan.Error + " No order was placed and no points were redeemed.");
+            }
+            var redeemed = await authority.RedeemLoyaltyAsync(
+                cmd.BearerToken, plan.Points, order.Id,
+                request.IdempotencyKey!.Trim(), ct);
+            if (redeemed.IsFailure)
+            {
+                await authority.ReleaseStockAsync(cmd.TenantId, order.Id, ct);
+                return StorefrontOutcome<StorefrontCheckoutResponse>.Fail(
+                    redeemed.Error!.Code == "conflict" ? 409 : 503,
+                    redeemed.Error.Code == "conflict"
+                        ? "LOYALTY_CONFLICT" : "AUTHORITY_UNAVAILABLE",
+                    "Loyalty points could not be redeemed; no order was placed.");
+            }
+            loyaltyPoints = redeemed.Value!.PointsRedeemed;
+            loyaltyDiscount = redeemed.Value.Discount;
+            var applied = order.ApplyLoyaltyDiscount(
+                loyaltyPoints, loyaltyDiscount);
+            if (applied.IsFailure)
+            {
+                await authority.ReverseLoyaltyAsync(cmd.BearerToken,
+                    loyaltyPoints, order.Id, request.IdempotencyKey!.Trim(), ct);
+                await authority.ReleaseStockAsync(cmd.TenantId, order.Id, ct);
+                return StorefrontOutcome<StorefrontCheckoutResponse>.Fail(
+                    422, "VALIDATION", applied.Error!.Message);
+            }
+            order.Recalculate(lines);
+        }
+
+
         var booked = p.Slot.Book();
         if (booked.IsFailure)
         {
+            await CompensateAsync();
             return StorefrontOutcome<StorefrontCheckoutResponse>.Fail(
                 409, "SLOT_FULL",
                 "That delivery slot is full; no order was placed.");
@@ -715,8 +850,18 @@ public sealed class PlaceStorefrontCheckoutCommandHandler(
         var confirmed = order.Confirm();
         if (confirmed.IsFailure)
         {
+            await CompensateAsync();
             return StorefrontOutcome<StorefrontCheckoutResponse>.Fail(
                 422, "VALIDATION", confirmed.Error!.Message);
+        }
+
+        async Task CompensateAsync()
+        {
+            if (loyaltyPoints > 0)
+                await authority.ReverseLoyaltyAsync(cmd.BearerToken,
+                    loyaltyPoints, order.Id,
+                    request.IdempotencyKey!.Trim(), ct);
+            await authority.ReleaseStockAsync(cmd.TenantId, order.Id, ct);
         }
 
         db.Orders.Add(order);
@@ -739,6 +884,7 @@ public sealed class PlaceStorefrontCheckoutCommandHandler(
         }
         catch (DbUpdateConcurrencyException)
         {
+            await CompensateAsync();
             // Slot Version token: a concurrent checkout took the last seat.
             return StorefrontOutcome<StorefrontCheckoutResponse>.Fail(
                 409, "SLOT_FULL",
@@ -755,6 +901,7 @@ public sealed class PlaceStorefrontCheckoutCommandHandler(
                 return StorefrontOutcome<StorefrontCheckoutResponse>.Ok(raced);
             }
 
+            await CompensateAsync();
             return StorefrontOutcome<StorefrontCheckoutResponse>.Fail(
                 409, "CONFLICT",
                 "Checkout conflicted with a concurrent request; retry " +
@@ -804,7 +951,8 @@ public sealed class PlaceStorefrontCheckoutCommandHandler(
             order.DeliveryCharge + order.CodFee);
         return new StorefrontCheckoutResponse(
             order.Id, order.OrderNumber, order.Status, lines,
-            subtotal, taxTotal, deliveryTotal, order.CodFee, 0m,
+            subtotal, taxTotal, deliveryTotal, order.CodFee,
+            order.LoyaltyDiscount,
             StorefrontCheckoutMath.Round(order.TotalAmount), "INR",
             slot is null ? null : StorefrontDeliverySlotResponse.From(slot),
             Domain.Order.Cod, order.CreatedAt, replay);
@@ -926,7 +1074,7 @@ public sealed class CancelStorefrontOrderCommandHandler(
                 null, wasConfirmed,
                 lines.Select(l => new OrderLineItem(l.SkuId, l.QtyOrdered))
                     .ToList(),
-                DateTimeOffset.UtcNow), ct);
+                DateTimeOffset.UtcNow, order.CustomerId, order.LoyaltyPointsRedeemed), ct);
 
         try
         {

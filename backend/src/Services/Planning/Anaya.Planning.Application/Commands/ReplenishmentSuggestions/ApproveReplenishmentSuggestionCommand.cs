@@ -68,7 +68,8 @@ public sealed class ApproveReplenishmentSuggestionCommandHandler
             nameof(ReplenishmentApproved),
             new ReplenishmentApproved(_tenant.TenantId, suggestion.Id,
                 suggestion.SkuId, suggestion.StoreId, suggestion.SuggestedQty,
-                suggestion.ApprovedBy!.Value, DateTimeOffset.UtcNow), ct);
+                suggestion.ApprovedBy!.Value, DateTimeOffset.UtcNow,
+                suggestion.SupplierId, suggestion.SourceKind), ct);
 
         await _uow.SaveChangesAsync(ct);
         return Result<ReplenishmentSuggestionResponse>.Success(

@@ -239,6 +239,25 @@ public sealed class ReturnRefundedConsumerWorker : LoyaltyConsumerWorker<ReturnR
         => scope.GetRequiredService<ReturnRefundedHandler>().HandleAsync(evt, ct);
 }
 
+public sealed class OrderCancelledLoyaltyConsumerWorker
+    : LoyaltyConsumerWorker<OrderCancelled>
+{
+    public OrderCancelledLoyaltyConsumerWorker(IServiceProvider services,
+        IConfiguration config, ILogger<OrderCancelledLoyaltyConsumerWorker> logger)
+        : base(services, config, logger)
+    {
+    }
+
+    protected override string Queue => "customer.order-cancelled-loyalty";
+    protected override string RoutingKey => "OrderCancelled";
+    protected override Guid TenantOf(OrderCancelled evt) => evt.TenantId;
+
+    protected override Task<Result> DispatchAsync(IServiceProvider scope,
+        OrderCancelled evt, CancellationToken ct)
+        => scope.GetRequiredService<OrderCancelledLoyaltyHandler>()
+            .HandleAsync(evt, ct);
+}
+
 /// <summary>
 /// Scheduled points-expiry sweep (S-E13.2): every
 /// Loyalty:ExpirySweepIntervalHours (default 24), for each tenant with

@@ -78,6 +78,22 @@ builder.Services.AddSwaggerGen(options =>
         Title = "Anaya Reporting API",
         Version = "v1",
     });
+    // Bearer support in Swagger UI (Slice A): paste the Identity JWT via
+    // Authorize; it is sent as Authorization: Bearer on Try-it-out calls.
+    options.AddSecurityDefinition("Bearer", new Microsoft.OpenApi.Models.OpenApiSecurityScheme
+    {
+        Name = "Authorization", Type = Microsoft.OpenApi.Models.SecuritySchemeType.Http,
+        Scheme = "bearer", BearerFormat = "JWT", In = Microsoft.OpenApi.Models.ParameterLocation.Header,
+        Description = "Identity JWT (staff) or customer JWT on storefront routes.",
+    });
+    options.AddSecurityRequirement(new Microsoft.OpenApi.Models.OpenApiSecurityRequirement
+    {
+        [new Microsoft.OpenApi.Models.OpenApiSecurityScheme
+        {
+            Reference = new Microsoft.OpenApi.Models.OpenApiReference
+            { Type = Microsoft.OpenApi.Models.ReferenceType.SecurityScheme, Id = "Bearer" },
+        }] = Array.Empty<string>(),
+    });
 });
 
 // Consumer workers (REPORTING_DESIGN_SPEC.md §3): one worker per event,

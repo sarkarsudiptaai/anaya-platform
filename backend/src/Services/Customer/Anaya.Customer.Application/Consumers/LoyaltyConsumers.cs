@@ -504,3 +504,33 @@ public sealed class ReturnRefundedHandler
             ? Result.Failure(credited.Error!) : Result.Success();
     }
 }
+
+/// <summary>Slice A: restore storefront loyalty points when an order
+/// with a redemption is cancelled. Inbox-idempotent; no points / no
+/// customer = no-op ack.</summary>
+public sealed class OrderCancelledLoyaltyHandler(
+    IInboxStore inbox, LoyaltyPostingService posting, IUnitOfWork uow)
+{
+    public async Task<Result> HandleAsync(OrderCancelled evt,
+        CancellationToken ct = default)
+    {
+        if (evt.CustomerId is null || evt.LoyaltyPointsRedeemed <= 0)
+            return Result.Success();
+        if (!await inbox.TryRecordAsync(
+                $"OrderCancelledLoyalty:{evt.OrderId}", evt.TenantId, ct))
+            return Result.Success();
+        var customer = await posting.ResolveCustomerAsync(evt.CustomerId.Value, ct);
+        if (customer is null)
+            return Result.Failure(Errors.Validation(
+                $"Customer {evt.CustomerId} not found for loyalty restore."));
+        var account = await posting.EnsureAccountAsync(customer, ct);
+        if (account.IsFailure) return Result.Failure(account.Error!);
+        var posted = await posting.RedeemReversalAsync(customer, account.Value!,
+            evt.LoyaltyPointsRedeemed, evt.OrderId,
+            $"order-cancelled:{evt.OrderId:N}",
+            $"Order {evt.OrderNumber} cancelled; loyalty points restored.", ct);
+        if (posted.IsFailure) return Result.Failure(posted.Error!);
+        await uow.SaveChangesAsync(ct);
+        return Result.Success();
+    }
+}

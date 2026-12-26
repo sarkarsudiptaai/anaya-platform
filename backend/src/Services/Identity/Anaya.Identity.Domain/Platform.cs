@@ -570,6 +570,32 @@ public static class PlatformEngines
         return Result.Failure(Errors.Validation($"Transition {from}->{to} is not defined in this workflow."));
     }
 
+    /// <summary>Slice A workflow wiring: does this definition govern
+    /// approval (a transition into APPROVED), and what fields does it
+    /// require? Null = workflow does not govern approval for this
+    /// document type (approval chain alone decides).</summary>
+    public static (string From, IReadOnlyList<string> RequiredFields)?
+        ApprovalTransition(string definitionJson)
+    {
+        if (ValidateWorkflow(definitionJson).IsFailure) return null;
+        using var doc = JsonDocument.Parse(definitionJson);
+        if (!doc.RootElement.TryGetProperty("transitions", out var transitions))
+            return null;
+        foreach (var t in transitions.EnumerateArray())
+        {
+            if (t.TryGetProperty("to", out var to) && to.GetString() == "APPROVED"
+                && t.TryGetProperty("from", out var from))
+            {
+                var required = t.TryGetProperty("requiredFields", out var req)
+                    ? req.EnumerateArray().Select(r => r.GetString() ?? "")
+                        .Where(r => r.Length > 0).ToList()
+                    : new List<string>();
+                return (from.GetString() ?? "", required);
+            }
+        }
+        return null;
+    }
+
     /// <summary>Empty scope set = unrestricted only when the caller holds an
     /// unrestricted permission; the engine itself fails closed.</summary>
     public static bool ScopeAllows(IEnumerable<UserDataScope> scopes, string scopeType, Guid scopeId, bool unrestricted) =>

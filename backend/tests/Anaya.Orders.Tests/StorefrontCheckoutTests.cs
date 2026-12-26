@@ -47,6 +47,43 @@ public sealed class StorefrontCheckoutTests
         public Task<Result<StorefrontAddressSnapshot?>> ResolveAddressAsync(
             Guid addressId, string? bearerToken, CancellationToken ct = default) =>
             Task.FromResult(Result<StorefrontAddressSnapshot?>.Success(Address));
+
+        public bool ReserveConflict { get; set; }
+        public int LoyaltyBalance { get; set; } = 1000;
+        public List<Guid> Released { get; } = new();
+        public List<int> Redeemed { get; } = new();
+        public List<int> Reversed { get; } = new();
+
+        public Task<Result<bool>> ReserveStockAsync(Guid tenantId, Guid storeId,
+            Guid orderId, IReadOnlyList<StorefrontCheckoutLineResponse> lines,
+            CancellationToken ct = default) =>
+            Task.FromResult(ReserveConflict
+                ? Result<bool>.Failure(Errors.Conflict("gone"))
+                : Result<bool>.Success(true));
+
+        public Task ReleaseStockAsync(Guid tenantId, Guid orderId,
+            CancellationToken ct = default)
+        { Released.Add(orderId); return Task.CompletedTask; }
+
+        public Task<Result<StorefrontLoyaltyQuote>> QuoteLoyaltyAsync(
+            string? bearerToken, int points, CancellationToken ct = default) =>
+            Task.FromResult(Result<StorefrontLoyaltyQuote>.Success(
+                new StorefrontLoyaltyQuote(points, 0.25m, points * 0.25m,
+                    LoyaltyBalance, points <= LoyaltyBalance, null)));
+
+        public Task<Result<StorefrontLoyaltyRedeem>> RedeemLoyaltyAsync(
+            string? bearerToken, int points, Guid orderId,
+            string idempotencyKey, CancellationToken ct = default)
+        {
+            Redeemed.Add(points);
+            return Task.FromResult(Result<StorefrontLoyaltyRedeem>.Success(
+                new StorefrontLoyaltyRedeem(points, points * 0.25m,
+                    LoyaltyBalance - points, false)));
+        }
+
+        public Task ReverseLoyaltyAsync(string? bearerToken, int points,
+            Guid orderId, string idempotencyKey, CancellationToken ct = default)
+        { Reversed.Add(points); return Task.CompletedTask; }
     }
 
     private sealed class FakeOutbox : IOutboxWriter
@@ -232,15 +269,49 @@ public sealed class StorefrontCheckoutTests
     }
 
     [Fact]
-    public async Task Checkout_LoyaltyRedeem_RejectedExplicitly_NeverIgnored()
+    public async Task Checkout_LoyaltyRedeem_DiscountsTotal_AndRedeemsPoints()
     {
         var world = Seed();
         var outcome = await world.Place().Handle(
             new PlaceStorefrontCheckoutCommand(
                 _customer, _tenant, "token", Request(world, loyalty: 100)),
             CancellationToken.None);
+        outcome.IsSuccess.Should().BeTrue();
+        outcome.Value!.LoyaltyDiscount.Should().Be(25m); // 100 x 0.25
+        outcome.Value.GrandTotal.Should().Be(271m);      // 296 - 25
+        world.Db.Orders.Single().LoyaltyPointsRedeemed.Should().Be(100);
+        world.Db.Orders.Single().TotalAmount.Should().Be(271m);
+        world.Authority.Redeemed.Should().Equal(100);
+        world.Authority.Released.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Checkout_LoyaltyInsufficient_422_ReleasesReserve_NoOrder()
+    {
+        var world = Seed();
+        world.Authority.LoyaltyBalance = 50;
+        var outcome = await world.Place().Handle(
+            new PlaceStorefrontCheckoutCommand(
+                _customer, _tenant, "token", Request(world, loyalty: 100)),
+            CancellationToken.None);
         outcome.Error!.Status.Should().Be(422);
-        outcome.Error.Code.Should().Be("LOYALTY_REDEEM_DEFERRED");
+        outcome.Error.Code.Should().Be("LOYALTY_INSUFFICIENT");
+        world.Db.Orders.Should().BeEmpty();
+        world.Authority.Released.Should().ContainSingle();
+        world.Authority.Redeemed.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Checkout_ReserveConflict_409_NoOrder()
+    {
+        var world = Seed();
+        world.Authority.ReserveConflict = true;
+        var outcome = await world.Place().Handle(
+            new PlaceStorefrontCheckoutCommand(
+                _customer, _tenant, "token", Request(world)),
+            CancellationToken.None);
+        outcome.Error!.Status.Should().Be(409);
+        outcome.Error.Code.Should().Be("INSUFFICIENT_STOCK");
         world.Db.Orders.Should().BeEmpty();
     }
 

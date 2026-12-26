@@ -71,6 +71,10 @@ public sealed class Order : IAuditable
     public Guid? DeliverySlotId { get; private set; }
     public decimal DeliveryCharge { get; private set; }
     public decimal CodFee { get; private set; }
+    // Slice A storefront loyalty: points redeemed + rupee discount applied
+    // to TotalAmount (COD collects the reduced total).
+    public int LoyaltyPointsRedeemed { get; private set; }
+    public decimal LoyaltyDiscount { get; private set; }
     public DateOnly? PromiseDate { get; private set; }
     public string? CancelReason { get; private set; }
     public DateTimeOffset CreatedAt { get; set; }
@@ -85,9 +89,9 @@ public sealed class Order : IAuditable
     }
 
     private Order(string orderNumber, Guid channelId, Guid? b2bCustomerId, Guid? customerId,
-        Guid? storeId, DateOnly orderDate, string idempotencyKey)
+        Guid? storeId, DateOnly orderDate, string idempotencyKey, Guid? id = null)
     {
-        Id = Guid.NewGuid();
+        Id = id ?? Guid.NewGuid();
         OrderNumber = orderNumber;
         ChannelId = channelId;
         B2bCustomerId = b2bCustomerId;
@@ -99,7 +103,7 @@ public sealed class Order : IAuditable
 
     public static Result<Order> Create(string orderNumber, Guid channelId,
         Guid? b2bCustomerId, Guid? customerId, Guid? storeId, DateOnly orderDate,
-        string idempotencyKey)
+        string idempotencyKey, Guid? id = null)
     {
         if (string.IsNullOrWhiteSpace(orderNumber))
         {
@@ -140,7 +144,7 @@ public sealed class Order : IAuditable
         }
 
         return Result<Order>.Success(new Order(orderNumber.Trim(), channelId, b2bCustomerId,
-            customerId, storeId, orderDate, idempotencyKey.Trim()));
+            customerId, storeId, orderDate, idempotencyKey.Trim(), id));
     }
 
     /// <summary>
@@ -155,8 +159,26 @@ public sealed class Order : IAuditable
                 $"Only a DRAFT order's total can be recalculated (current status: {Status})."));
         }
 
-        // Derived, never typed: goods + delivery charge + COD fee (S-E7.10).
-        TotalAmount = lines.Sum(l => l.LineTotal) + DeliveryCharge + CodFee;
+        // Derived, never typed: goods + delivery + COD fee − loyalty
+        // discount (S-E7.10 + Slice A), never below zero.
+        TotalAmount = Math.Max(0m, lines.Sum(l => l.LineTotal)
+            + DeliveryCharge + CodFee - LoyaltyDiscount);
+        return Result.Success();
+    }
+
+    /// <summary>Slice A: record loyalty redemption on a DRAFT order
+    /// before Recalculate/Confirm. Discount is server-computed in
+    /// Customer (points × point value), never client-sent.</summary>
+    public Result ApplyLoyaltyDiscount(int points, decimal discount)
+    {
+        if (Status != Draft)
+            return Result.Failure(Errors.Validation(
+                "Loyalty discount can only apply to a DRAFT order."));
+        if (points < 0 || discount < 0 || (points == 0) != (discount == 0m))
+            return Result.Failure(Errors.Validation(
+                "Loyalty points and discount must both be positive or both zero."));
+        LoyaltyPointsRedeemed = points;
+        LoyaltyDiscount = discount;
         return Result.Success();
     }
 

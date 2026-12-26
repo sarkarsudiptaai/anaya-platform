@@ -56,6 +56,13 @@ public sealed class PlanningEnginesController : ApiControllerBase
         [FromBody] OtbCommitRequest request, CancellationToken ct) =>
         ToActionResult(await _service.CommitOtbAsync(request, ct));
 
+    [HttpGet("otb/commitments")]
+    [RequirePermission("planning.read")]
+    public async Task<IActionResult> OtbCommitments(
+        [FromQuery] Guid? otbBudgetId, [FromQuery] string? status,
+        CancellationToken ct) =>
+        Ok(await _service.ListOtbCommitmentsAsync(otbBudgetId, status, ct));
+
     [HttpPost("otb/commitments/{id:guid}/release")]
     [RequirePermission("planning.otb.commit")]
     public async Task<IActionResult> ReleaseOtb(Guid id, CancellationToken ct) =>

@@ -729,3 +729,15 @@ ALTER TABLE sale_payments DROP CONSTRAINT IF EXISTS sale_payments_method_check;
 ALTER TABLE sale_payments DROP CONSTRAINT IF EXISTS "CK_SalePayments_Method";
 ALTER TABLE sale_payments ADD CONSTRAINT sale_payments_method_check
     CHECK (method IN ('CASH','UPI','CARD','VOUCHER','CREDIT','POINTS','COUPON'));
+
+-- Slice A (2026-12-26) append: GIFT_CARD tender. Existing DBs: run once.
+ALTER TABLE sale_payments DROP CONSTRAINT IF EXISTS sale_payments_method_check;
+ALTER TABLE sale_payments DROP CONSTRAINT IF EXISTS "CK_SalePayments_Method";
+ALTER TABLE sale_payments ADD CONSTRAINT sale_payments_method_check
+    CHECK (method IN ('CASH','UPI','CARD','VOUCHER','CREDIT','POINTS','COUPON','GIFT_CARD'));
+-- Gift cards are multi-use until balance exhausted (Finance redeem is the
+-- atomic balance guard), so the single-use tender-reference index exempts them.
+DROP INDEX IF EXISTS uq_sale_payments_tender_reference;
+CREATE UNIQUE INDEX uq_sale_payments_tender_reference
+    ON sale_payments (tenant_id, method, reference)
+    WHERE reference IS NOT NULL AND method NOT IN ('CASH','GIFT_CARD') AND status <> 'FAILED';

@@ -45,6 +45,18 @@ public sealed class StockBalancesController : ApiControllerBase
         return ToActionResult(result);
     }
 
+    /// <summary>Slice A: synchronous basket ATP pre-check for POS
+    /// (advisory — the sale still posts through the event leg; a
+    /// shortfall warns before tender, never blocks offline selling).</summary>
+    [HttpPost("atp/check")]
+    [RequirePermission("inventory.read")]
+    public async Task<ActionResult<AtpCheckResponse>> CheckAtp(
+        [FromBody] AtpCheckRequest request, CancellationToken ct)
+    {
+        var result = await _sender.Send(new CheckAtpCommand(request), ct);
+        return ToActionResult(result);
+    }
+
     [HttpGet("atp")]
     [RequirePermission("inventory.read")]
     public async Task<ActionResult<AvailableToPromiseResponse>> GetAvailableToPromise(

@@ -131,6 +131,107 @@ public sealed class HttpStorefrontCheckoutAuthority(
         }
     }
 
+    public async Task<Result<bool>> ReserveStockAsync(Guid tenantId,
+        Guid storeId, Guid orderId,
+        IReadOnlyList<StorefrontCheckoutLineResponse> lines,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await http.PostAsJsonAsync(
+                $"{Trim(options.InventoryBaseUrl)}/api/storefront/reserve",
+                new
+                {
+                    tenantId, storeId, sourceId = orderId,
+                    lines = lines.Select(l => new
+                    { skuId = l.SkuId, qty = l.Quantity }).ToList(),
+                }, Json, ct);
+            if (response.IsSuccessStatusCode)
+                return Result<bool>.Success(true);
+            return Result<bool>.Failure(
+                (int)response.StatusCode == 409
+                    ? Errors.Conflict("Insufficient stock.")
+                    : Errors.Validation("Inventory reserve unavailable."));
+        }
+        catch (Exception ex) when (ex is HttpRequestException
+            or TaskCanceledException)
+        {
+            return Result<bool>.Failure(
+                Errors.Validation("Inventory reserve unavailable."));
+        }
+    }
+
+    public async Task ReleaseStockAsync(Guid tenantId, Guid orderId,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await http.PostAsJsonAsync(
+                $"{Trim(options.InventoryBaseUrl)}/api/storefront/reserve/{orderId}/release",
+                new { tenantId }, Json, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException
+            or TaskCanceledException)
+        {
+            // Best-effort compensation; the B2B reservation TTL expires
+            // the hold if this call is lost.
+        }
+    }
+
+    public async Task<Result<StorefrontLoyaltyQuote>> QuoteLoyaltyAsync(
+        string? bearerToken, int points, CancellationToken ct = default)
+    {
+        var result = await PostCustomerAsync<StorefrontLoyaltyQuote>(
+            "me/loyalty/quote", bearerToken, new { points }, ct);
+        return result ?? Result<StorefrontLoyaltyQuote>.Failure(
+            Errors.Validation("Loyalty quote unavailable."));
+    }
+
+    public async Task<Result<StorefrontLoyaltyRedeem>> RedeemLoyaltyAsync(
+        string? bearerToken, int points, Guid orderId,
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        var result = await PostCustomerAsync<StorefrontLoyaltyRedeem>(
+            "me/loyalty/redeem", bearerToken,
+            new { points, orderId, idempotencyKey }, ct);
+        return result ?? Result<StorefrontLoyaltyRedeem>.Failure(
+            Errors.Validation("Loyalty redeem unavailable."));
+    }
+
+    public async Task ReverseLoyaltyAsync(string? bearerToken, int points,
+        Guid orderId, string idempotencyKey, CancellationToken ct = default)
+    {
+        await PostCustomerAsync<StorefrontLoyaltyRedeem>(
+            "me/loyalty/reverse", bearerToken,
+            new { points, orderId, idempotencyKey }, ct);
+    }
+
+    private async Task<Result<T>?> PostCustomerAsync<T>(string path,
+        string? bearerToken, object body, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(bearerToken)) return null;
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post,
+                $"{Trim(options.CustomerBaseUrl)}/api/storefront/{path}");
+            request.Headers.Authorization =
+                new AuthenticationHeaderValue("Bearer", bearerToken);
+            request.Content = JsonContent.Create(body, options: Json);
+            using var response = await http.SendAsync(request, ct);
+            if (!response.IsSuccessStatusCode)
+                return Result<T>.Failure((int)response.StatusCode == 409
+                    ? Errors.Conflict("Loyalty conflict.")
+                    : Errors.Validation("Customer loyalty unavailable."));
+            var value = await response.Content.ReadFromJsonAsync<T>(Json, ct);
+            return value is null ? null : Result<T>.Success(value);
+        }
+        catch (Exception ex) when (ex is HttpRequestException
+            or TaskCanceledException or JsonException)
+        {
+            return null;
+        }
+    }
+
     private async Task<T?> GetAsync<T>(string url, CancellationToken ct)
     {
         using var response = await http.GetAsync(url, ct);

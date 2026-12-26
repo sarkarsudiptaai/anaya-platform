@@ -199,6 +199,25 @@ public sealed class ReportSchedule : IAuditable
 
     public bool IsDue(DateTimeOffset now) => IsActive && now >= NextDueAt;
 
+    /// <summary>Slice A: deactivate/reactivate a schedule (was create/list
+    /// only — a wrong schedule could never be stopped).</summary>
+    public Result Deactivate()
+    {
+        if (!IsActive)
+            return Result.Failure(Errors.Conflict("Schedule is already inactive."));
+        IsActive = false;
+        return Result.Success();
+    }
+
+    public Result Reactivate(DateTimeOffset nextDueAt)
+    {
+        if (IsActive)
+            return Result.Failure(Errors.Conflict("Schedule is already active."));
+        IsActive = true;
+        NextDueAt = nextDueAt;
+        return Result.Success();
+    }
+
     /// <summary>Records the delivery intent and advances the schedule.
     /// Returns the intent status — PENDING_INTENT until Slice 14 sends.</summary>
     public string RecordIntentAndAdvance()

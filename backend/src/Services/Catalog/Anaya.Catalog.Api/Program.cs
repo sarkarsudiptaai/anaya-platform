@@ -1,6 +1,7 @@
 using System.Text;
 using Anaya.Catalog.Api;
 using Anaya.Catalog.Application;
+using Anaya.Catalog.Application.Consumers;
 using Anaya.Catalog.Infrastructure;
 using Anaya.Shared.Kernel;
 using Anaya.Shared.Security;
@@ -74,8 +75,26 @@ builder.Services.AddSwaggerGen(options =>
         Title = "Anaya Catalog API",
         Version = "v1",
     });
+    // Bearer support in Swagger UI (Slice A): paste the Identity JWT via
+    // Authorize; it is sent as Authorization: Bearer on Try-it-out calls.
+    options.AddSecurityDefinition("Bearer", new Microsoft.OpenApi.Models.OpenApiSecurityScheme
+    {
+        Name = "Authorization", Type = Microsoft.OpenApi.Models.SecuritySchemeType.Http,
+        Scheme = "bearer", BearerFormat = "JWT", In = Microsoft.OpenApi.Models.ParameterLocation.Header,
+        Description = "Identity JWT (staff) or customer JWT on storefront routes.",
+    });
+    options.AddSecurityRequirement(new Microsoft.OpenApi.Models.OpenApiSecurityRequirement
+    {
+        [new Microsoft.OpenApi.Models.OpenApiSecurityScheme
+        {
+            Reference = new Microsoft.OpenApi.Models.OpenApiReference
+            { Type = Microsoft.OpenApi.Models.ReferenceType.SecurityScheme, Id = "Bearer" },
+        }] = Array.Empty<string>(),
+    });
 });
 
+builder.Services.AddScoped<CatalogImportApplyHandler>();
+builder.Services.AddHostedService<ImportApplyConsumerWorker>();
 builder.Services.AddHostedService<OutboxRelayWorker>();
 builder.Services.AddHealthChecks().AddDbContextCheck<CatalogDbContext>("catalog-db");
 

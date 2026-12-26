@@ -22,10 +22,13 @@ public sealed class ListWebhookDeliveriesQueryValidator
         RuleFor(x => x.Paging.PageSize).InclusiveBetween(1, 100);
         RuleFor(x => x.WebhookId).Must(id => id is null || id != Guid.Empty)
             .WithMessage("WebhookId must be empty or a valid id.");
+        // Slice A: RETRYING/DEAD_LETTER are real dispatcher statuses
+        // (Slice 14) — the filter must accept them.
         RuleFor(x => x.Status).Must(s => s is null
                 or Domain.WebhookDelivery.Pending or Domain.WebhookDelivery.Delivered
-                or Domain.WebhookDelivery.Failed)
-            .WithMessage("Status must be PENDING, DELIVERED or FAILED.");
+                or Domain.WebhookDelivery.Failed or Domain.WebhookDelivery.Retrying
+                or Domain.WebhookDelivery.DeadLetter)
+            .WithMessage("Status must be PENDING, DELIVERED, FAILED, RETRYING or DEAD_LETTER.");
     }
 }
 

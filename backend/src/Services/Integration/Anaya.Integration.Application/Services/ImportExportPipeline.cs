@@ -36,6 +36,9 @@ public static class ImportExportPipeline
                 new FieldRule("hsnCode", false, "text"),
                 new FieldRule("mrp", false, "money"),
                 new FieldRule("barcode", false, "text"),
+                new FieldRule("categoryCode", false, "text"),
+                new FieldRule("uomCode", false, "text"),
+                new FieldRule("makeOrBuy", false, "text"),
             },
             ["PRICE"] = new[]
             {
@@ -61,6 +64,10 @@ public static class ImportExportPipeline
                 new FieldRule("storeCode", true, "text"),
                 new FieldRule("qty", true, "qty"),
                 new FieldRule("unitCost", false, "money"),
+                // Slice A: ids the Inventory applier posts against
+                // (codes alone cannot resolve across services).
+                new FieldRule("skuId", false, "text"),
+                new FieldRule("storeId", false, "text"),
             },
         };
 

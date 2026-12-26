@@ -464,3 +464,7 @@ CREATE INDEX IF NOT EXISTS idx_delivery_slots_tenant_store_date
     ON delivery_slots (tenant_id, store_id, slot_date);
 CREATE INDEX IF NOT EXISTS idx_serviceable_areas_tenant_store_pincode
     ON serviceable_areas (tenant_id, store_id, pincode);
+
+-- Slice A (2026-12-26) append: storefront loyalty discount on orders.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS loyalty_points_redeemed integer NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS loyalty_discount numeric(18,2) NOT NULL DEFAULT 0;

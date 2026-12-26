@@ -60,6 +60,8 @@ public sealed class ImportJobRow : IAuditable
     public const string Committed = "COMMITTED";
     public const string Rejected = "REJECTED";
     public const string DryRunValid = "DRY_RUN_VALID";
+    public const string Applied = "APPLIED";
+    public const string ApplyFailed = "APPLY_FAILED";
 
     public Guid Id { get; private set; }
     public Guid TenantId { get; set; }
@@ -86,4 +88,19 @@ public sealed class ImportJobRow : IAuditable
         Status = status,
         Error = error,
     };
+
+    /// <summary>Slice A dry-run → apply transition.</summary>
+    public Result MarkCommitted()
+    {
+        if (Status != DryRunValid)
+            return Result.Failure(Errors.Conflict(
+                $"Row is {Status}; only DRY_RUN_VALID rows can be applied."));
+        Status = Committed;
+        Error = null;
+        return Result.Success();
+    }
+
+    public void MarkApplied() { Status = Applied; Error = null; }
+    public void MarkApplyFailed(string error)
+    { Status = ApplyFailed; Error = error; }
 }

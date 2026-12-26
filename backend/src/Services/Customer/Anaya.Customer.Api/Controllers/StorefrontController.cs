@@ -67,6 +67,27 @@ public sealed class StorefrontController(
     public async Task<ActionResult> Loyalty(CancellationToken ct) =>
         ToActionResult(await sender.Send(new GetStorefrontLoyaltyQuery(CustomerId), ct));
 
+    [HttpPost("me/loyalty/quote")]
+    [RequireCustomer]
+    public async Task<ActionResult> LoyaltyQuote(
+        [FromBody] StorefrontLoyaltyQuoteRequest request, CancellationToken ct) =>
+        ToActionResult(await sender.Send(
+            new QuoteStorefrontLoyaltyCommand(CustomerId, request.Points), ct));
+
+    [HttpPost("me/loyalty/redeem")]
+    [RequireCustomer]
+    public async Task<ActionResult> LoyaltyRedeem(
+        [FromBody] StorefrontLoyaltyRedeemRequest request, CancellationToken ct) =>
+        ToActionResult(await sender.Send(
+            new RedeemStorefrontLoyaltyCommand(CustomerId, request), ct));
+
+    [HttpPost("me/loyalty/reverse")]
+    [RequireCustomer]
+    public async Task<ActionResult> LoyaltyReverse(
+        [FromBody] StorefrontLoyaltyRedeemRequest request, CancellationToken ct) =>
+        ToActionResult(await sender.Send(
+            new ReverseStorefrontLoyaltyCommand(CustomerId, request), ct));
+
     [HttpGet("me/addresses")]
     [RequireCustomer]
     public async Task<ActionResult> Addresses(CancellationToken ct) =>

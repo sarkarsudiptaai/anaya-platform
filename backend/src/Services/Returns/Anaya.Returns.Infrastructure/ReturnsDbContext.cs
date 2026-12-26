@@ -111,7 +111,7 @@ public sealed class ReturnsDbContext : DbContext, IReturnsDbContext, IUnitOfWork
     {
         ConfigureAuditable(e, "returns", tb =>
         {
-            tb.HasCheckConstraint("CK_Returns_Status", "status IN ('RECEIVED', 'UNDER_INSPECTION', 'RESTOCKED', 'EXCHANGED', 'REFUNDED', 'DISPOSED', 'CLOSED')");
+            tb.HasCheckConstraint("CK_Returns_Status", "status IN ('RECEIVED', 'UNDER_INSPECTION', 'RESTOCKED', 'EXCHANGED', 'REFUNDED', 'DISPOSED', 'CLOSED', 'CANCELLED')");
             tb.HasCheckConstraint("CK_Returns_SourceType", "source_type IN ('POS_SALE', 'ORDER')");
         });
         e.Property(x => x.ReturnNumber).HasColumnName("return_number");

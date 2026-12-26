@@ -30,6 +30,8 @@ public sealed class Return : IAuditable
     public const string Refunded = "REFUNDED";
     public const string Disposed = "DISPOSED";
     public const string Closed = "CLOSED";
+    // Slice A: cancelled before any outcome (no stock/money moved).
+    public const string Cancelled = "CANCELLED";
 
     public const string SourcePosSale = "POS_SALE";
     public const string SourceOrder = "ORDER";
@@ -220,6 +222,20 @@ public sealed class Return : IAuditable
         }
 
         Status = Refunded;
+        return Result.Success();
+    }
+
+    /// <summary>Slice A: cancels a return that has not reached an outcome
+    /// (RECEIVED/UNDER_INSPECTION only). Once restocked/exchanged/refunded/
+    /// disposed, reversal is a new document, never a cancel. Goods in
+    /// quarantine are released by Inventory on the ReturnCancelled event.</summary>
+    public Result Cancel()
+    {
+        if (Status is not (Received or UnderInspection))
+            return Result.Failure(Errors.Validation(
+                $"Only a RECEIVED or UNDER_INSPECTION return can be cancelled " +
+                $"(current status: {Status})."));
+        Status = Cancelled;
         return Result.Success();
     }
 

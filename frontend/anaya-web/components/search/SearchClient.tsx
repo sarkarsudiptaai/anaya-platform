@@ -5,7 +5,9 @@
 'use client';
 
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+
+import { searchEntities, type EntitySearchItem } from '@/app/app/search/actions';
 
 import { entityRoute, recordRecent, searchModules } from '@/lib/search-shared';
 
@@ -24,6 +26,27 @@ export default function SearchClient({
     [query, permissions, signedIn],
   );
   const entity = entityRoute(query);
+  const [entities, setEntities] = useState<EntitySearchItem[]>([]);
+  useEffect(() => {
+    if (!signedIn || query.trim().length < 2) {
+      setEntities([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      searchEntities(query)
+        .then((items) => {
+          if (!cancelled) setEntities(items);
+        })
+        .catch(() => {
+          if (!cancelled) setEntities([]);
+        });
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [query, signedIn]);
   return (
     <div>
       <h1 className="text-2xl font-semibold text-ink-strong">Search</h1>
@@ -48,6 +71,24 @@ export default function SearchClient({
             {entity.label} →
           </Link>
         </p>
+      )}
+      {entities.length > 0 && (
+        <ul className="mt-4 grid gap-2 sm:grid-cols-2" aria-label="Matching records">
+          {entities.map((item) => (
+            <li key={item.type + item.id}>
+              <Link
+                href={item.href}
+                className="block rounded-lg border border-panel-border bg-panel p-3 no-underline hover:border-teal-500/60 focus-visible:ring-2 focus-visible:ring-teal-400"
+              >
+                <span className="font-medium text-ink-strong">{item.label}</span>
+                <span className="block text-xs text-muted">
+                  {item.type}
+                  {item.sublabel ? ` · ${item.sublabel}` : ''}
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
       )}
       <ul className="mt-4 grid gap-2 sm:grid-cols-2" aria-label="Matching screens">
         {results.map((r) => (

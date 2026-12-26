@@ -75,6 +75,13 @@ public sealed class UsersController : ApiControllerBase
         return ToActionResult(result);
     }
 
+    [HttpPost("{id:guid}/reactivate")]
+    public async Task<ActionResult> Reactivate(Guid id, CancellationToken ct)
+    {
+        var result = await _sender.Send(new ReactivateUserCommand(id), ct);
+        return ToActionResult(result);
+    }
+
     [HttpPost("{id:guid}/roles/{roleId:guid}")]
     public async Task<ActionResult> AssignRole(Guid id, Guid roleId, CancellationToken ct)
     {

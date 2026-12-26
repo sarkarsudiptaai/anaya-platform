@@ -291,7 +291,7 @@ public sealed class PosDbContext : DbContext, IPosDbContext, IUnitOfWork
     {
         ConfigureAuditable(e, "sale_payments", tb =>
         {
-            tb.HasCheckConstraint("CK_SalePayments_Method", "method IN ('CASH', 'UPI', 'CARD', 'VOUCHER', 'CREDIT', 'POINTS', 'COUPON')");
+            tb.HasCheckConstraint("CK_SalePayments_Method", "method IN ('CASH', 'UPI', 'CARD', 'VOUCHER', 'CREDIT', 'POINTS', 'COUPON', 'GIFT_CARD')");
             tb.HasCheckConstraint("CK_SalePayments_Status", "status IN ('AUTHORISED', 'CAPTURED', 'FAILED', 'REFUNDED')");
         });
         e.Property(x => x.SaleId).HasColumnName("sale_id");

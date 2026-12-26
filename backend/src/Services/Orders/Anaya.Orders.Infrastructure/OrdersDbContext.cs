@@ -192,6 +192,8 @@ public sealed class OrdersDbContext : DbContext, IOrdersDbContext, IUnitOfWork
         e.Property(x => x.DeliverySlotId).HasColumnName("delivery_slot_id");
         e.Property(x => x.DeliveryCharge).HasColumnName("delivery_charge").HasColumnType("numeric(18,2)");
         e.Property(x => x.CodFee).HasColumnName("cod_fee").HasColumnType("numeric(18,2)");
+        e.Property(x => x.LoyaltyPointsRedeemed).HasColumnName("loyalty_points_redeemed");
+        e.Property(x => x.LoyaltyDiscount).HasColumnName("loyalty_discount").HasColumnType("numeric(18,2)");
         e.Property(x => x.PromiseDate).HasColumnName("promise_date");
         e.Property(x => x.CancelReason).HasColumnName("cancel_reason");
         e.HasOne<Channel>()
