@@ -83,7 +83,8 @@ export default function OpenDayForm({
             min={0}
             step="1"
             required
-            defaultValue={DEMO.openingCash}
+            defaultValue={mode === 'demo' ? DEMO.openingCash : undefined}
+            placeholder={mode === 'demo' ? undefined : 'Count the cash in the till'}
             className={inputClass}
           />
           <p className="mt-1 text-xs text-slate-500">

@@ -3,13 +3,16 @@
 // holds it); these URLs only send the browser to Keycloak.
 import { callbackUrl, config } from './config';
 
-/** Keycloak authorize URL — the browser is sent here to sign in. */
-export function buildKeycloakAuthorizeUrl(): string {
+/** Keycloak authorize URL — the browser is sent here to sign in.
+ * `state` is the OAuth CSRF token minted by /auth/login and checked
+ * against the httpOnly state cookie in /auth/callback. */
+export function buildKeycloakAuthorizeUrl(state?: string): string {
   return (
     `${config.keycloakAuthority}/protocol/openid-connect/auth` +
     `?client_id=${encodeURIComponent(config.keycloakClientId)}` +
     `&response_type=code&scope=openid%20email%20profile&prompt=login` +
-    `&redirect_uri=${encodeURIComponent(callbackUrl)}`
+    `&redirect_uri=${encodeURIComponent(callbackUrl)}` +
+    (state ? `&state=${encodeURIComponent(state)}` : '')
   );
 }
 

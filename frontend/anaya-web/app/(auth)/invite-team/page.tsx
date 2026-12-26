@@ -1,7 +1,8 @@
-// Invite your team — setup walkthrough step. There is no invite endpoint
-// in the backend yet (creating users needs a signed-in admin with the
-// identity.users.manage permission), so no invite is sent from this step.
-// Invite people later from Team & roles, or skip this and go to log in.
+// Invite your team — setup walkthrough step. There is no invite-email
+// endpoint in the backend: a signed-in admin adds each person in
+// Team & roles (/app/admin/team, identity.users.manage) with the email
+// they sign in with at Keycloak. This step explains the roles and
+// links there; if you are not signed in yet, log in first.
 import Link from 'next/link';
 
 const ROLES = [
@@ -39,19 +40,26 @@ export default function InviteTeamPage() {
         </tbody>
       </table>
 
-      <p className="mt-6 rounded-lg border border-amber-900 bg-amber-950/60 px-4 py-3 text-sm text-amber-200">
-        Invites are not sent from this step yet — there is no invite endpoint in
-        the backend. Invite people from Team &amp; roles once that screen lands.
+      <p className="mt-6 rounded-lg border border-[#1e2a45] bg-[#0f1a30] px-4 py-3 text-sm text-slate-300">
+        No invite email is sent. Add each person in Team &amp; roles with
+        the email they will sign in with at Keycloak — Anaya stores no
+        passwords, and their account links on first sign-in.
       </p>
       <p className="mt-2 text-sm text-slate-400">
-        You can skip this and invite people later.
+        You can skip this and add people later.
       </p>
 
       <Link
-        href="/login"
+        href="/app/admin/team"
         className="mt-8 block rounded-lg bg-blue-600 px-4 py-3 text-center font-medium text-white hover:bg-blue-500"
       >
-        Continue to log in
+        Open Team &amp; roles
+      </Link>
+      <Link
+        href="/login"
+        className="mt-3 block rounded-lg border border-[#1e2a45] px-4 py-3 text-center font-medium text-slate-200 hover:bg-[#0f1a30]"
+      >
+        Log in first
       </Link>
     </>
   );

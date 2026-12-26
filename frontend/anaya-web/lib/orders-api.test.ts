@@ -8,7 +8,8 @@ import { codOutstanding, type CodCollection } from './orders-api';
 
 const row = (status: string, due: number, collected: number): CodCollection => ({
   id: 'x', deliveryId: 'd', orderId: 'o', amountDue: due,
-  amountCollected: collected, status, method: null,
+  amountCollected: collected, status, method: null, reference: null,
+  collectedAt: null,
 });
 
 describe('codOutstanding', () => {

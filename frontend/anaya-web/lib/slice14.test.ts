@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deliveryTone, isReplayable, parseMapping } from './integration-shared';
+import { DELIVERY_STATUSES, deliveryTone, isReplayable, parseMapping } from './integration-shared';
 import { formatMoney, formatQty, t } from './i18n';
 import { entityRoute, searchModules } from './search-shared';
 import { LookupCache } from './lookup-cache';
@@ -31,9 +31,28 @@ describe('slice14 i18n + search', () => {
     expect(owner[0]?.href).toBe('/app/integration');
   });
   it('entity routing: phone and barcode', () => {
-    expect(entityRoute('9876543210')?.href).toContain('/app/customers');
-    expect(entityRoute('8901234567890')?.href).toContain('/app/stock/check');
+    // Customers honours ?search= (not ?phone=); stock/check honours ?q=.
+    expect(entityRoute('9876543210')?.href).toBe('/app/customers?search=9876543210');
+    expect(entityRoute('+91 98765 43210')?.href).toBe('/app/customers?search=9876543210');
+    expect(entityRoute('8901234567890')?.href).toBe('/app/stock/check?q=8901234567890');
     expect(entityRoute('hello')).toBeNull();
+  });
+  it('entity routing: document prefixes go to owning screens, never search', () => {
+    expect(entityRoute('INV-1001')?.href).toContain('/app/pos/return');
+    expect(entityRoute('RET-9')?.href).toContain('/app/pos/return');
+    expect(entityRoute('PO-42')?.href).toContain('/app/stock/receive');
+    expect(entityRoute('ORD-7')?.href).toContain('/app/orders');
+    for (const q of ['INV-1', 'BILL-1', 'RET-1', 'PO-1', 'ORD-1']) {
+      expect(entityRoute(q)?.href).not.toContain('/app/search');
+    }
+  });
+  it('team & roles is in the registry, gated on identity.users.manage', () => {
+    expect(
+      searchModules('team', ['pos.sell'], true)
+        .some((e) => e.href === '/app/admin/team'),
+    ).toBe(false);
+    const admin = searchModules('team', ['identity.users.manage'], true);
+    expect(admin.some((e) => e.href === '/app/admin/team')).toBe(true);
   });
 });
 
@@ -49,5 +68,13 @@ describe('slice14 lookup cache', () => {
     cache.invalidate('k');
     await cache.get('k', load);
     expect(loads).toBe(2);
+  });
+});
+
+
+describe('delivery status filter set', () => {
+  it('includes RETRYING and DEAD_LETTER', () => {
+    expect(DELIVERY_STATUSES).toContain('RETRYING');
+    expect(DELIVERY_STATUSES).toContain('DEAD_LETTER');
   });
 });

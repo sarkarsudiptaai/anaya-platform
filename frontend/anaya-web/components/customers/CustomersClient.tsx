@@ -9,12 +9,18 @@ import { useRouter } from 'next/navigation';
 
 import type { Campaign, Coupon, Segment } from '@/lib/customer-api';
 import {
-  maskPhone, pointsValueRupees, type Customer, type TillSummary,
+  campaignActionsFor, customerActivatable, customerDeactivatable,
+  customerEditable, maskPhone, pointsValueRupees, type Customer,
+  type CustomerAddress, type LoyaltyTransaction, type TillSummary,
 } from '@/lib/customer-shared';
+import { sectionErrorMessage, type SectionError } from '@/lib/orders-shared';
 import {
+  activateCustomerAction, addAddressAction, adjustPointsAction,
   campaignActionAction, consentAction, createCampaignAction,
   createSegmentAction, creditLimitAction, customerSummaryAction,
+  deactivateCustomerAction, deleteAddressAction, enrollLoyaltyAction,
   eraseAction, exportAction, mergeAction, quickCreateAction, repayAction,
+  setDefaultAddressAction, updateCustomerAction,
 } from './actions';
 
 const inputClass =
@@ -23,18 +29,31 @@ const btn =
   'rounded-lg border border-teal-500/60 px-3 py-2 text-sm font-medium text-teal-300 hover:bg-teal-500/10 disabled:opacity-40';
 
 export default function CustomersClient({
-  customers, segments, campaigns, coupons, permissions, search,
+  customers, customersError, segments, segmentsError, campaigns,
+  campaignsError, coupons, couponsError, permissions, search,
 }: {
   customers: Customer[];
+  customersError: SectionError;
   segments: Segment[];
+  segmentsError: SectionError;
   campaigns: Campaign[];
+  campaignsError: SectionError;
   coupons: Coupon[];
+  couponsError: SectionError;
   permissions: string[];
   search: string;
 }) {
   const router = useRouter();
   const [query, setQuery] = useState(search);
   const [summary, setSummary] = useState<TillSummary | null>(null);
+  const [addresses, setAddresses] = useState<CustomerAddress[]>([]);
+  const [addressesError, setAddressesError] = useState<string | undefined>();
+  const [history, setHistory] = useState<LoyaltyTransaction[]>([]);
+  const [historyError, setHistoryError] = useState<string | undefined>();
+  const [edit, setEdit] = useState({ fullName: '', phone: '', email: '' });
+  const [addressForm, setAddressForm] = useState(
+    { addressType: 'HOME', address: '', isDefault: false });
+  const [adjust, setAdjust] = useState({ points: '', reason: '' });
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [exportJson, setExportJson] = useState<string | null>(null);
@@ -53,21 +72,42 @@ export default function CustomersClient({
   const [, startTransition] = useTransition();
   const can = (p: string) => permissions.includes(p);
 
+  function applyProfile(result: Awaited<ReturnType<typeof customerSummaryAction>>) {
+    if (!result.ok || !result.summary) {
+      setError(result.error ?? 'Could not read profile.');
+      return false;
+    }
+    setSummary(result.summary);
+    setAddresses(result.addresses ?? []);
+    setAddressesError(result.addressesError);
+    setHistory(result.history ?? []);
+    setHistoryError(result.historyError);
+    setEdit({
+      fullName: result.summary.customer.fullName,
+      phone: result.summary.customer.phone ?? '',
+      email: result.summary.customer.email ?? '',
+    });
+    return true;
+  }
+
   function run(work: () => Promise<{ ok: boolean; error?: string }>, okNote: string) {
     setError(null); setNote(null);
     startTransition(async () => {
       const result = await work();
       if (!result.ok) setError(result.error ?? 'Something went wrong.');
-      else { setNote(okNote); router.refresh(); }
+      else {
+        setNote(okNote); router.refresh();
+        // Keep an open profile honest after a mutation instead of
+        // showing pre-mutation points/status/addresses.
+        if (summary) applyProfile(await customerSummaryAction(summary.customer.id));
+      }
     });
   }
 
   function openProfile(customerId: string) {
     setError(null);
     startTransition(async () => {
-      const result = await customerSummaryAction(customerId);
-      if (!result.ok || !result.summary) setError(result.error ?? 'Could not read profile.');
-      else setSummary(result.summary);
+      applyProfile(await customerSummaryAction(customerId));
     });
   }
 
@@ -87,7 +127,11 @@ export default function CustomersClient({
             placeholder="Search by mobile, name or code" className={`${inputClass} min-w-64 flex-1`} />
           <button type="submit" className={btn}>Search</button>
         </form>
-        {customers.length === 0 ? (
+        {customersError ? (
+          <p role="status" className="mt-3 text-sm text-amber-300">
+            {sectionErrorMessage(customersError, 'customers', 'customer.read')}
+          </p>
+        ) : customers.length === 0 ? (
           <p className="mt-3 text-sm text-slate-400">No customers found.</p>
         ) : (
           <div className="mt-3 overflow-x-auto">
@@ -161,6 +205,136 @@ export default function CustomersClient({
               }}>Privacy export</button>
             ) : null}
           </div>
+          {can('customer.write') && customerEditable(profile.status) ? (
+            <div className="mt-3 rounded-lg border border-[#1e293b] p-3">
+              <h3 className="text-sm font-semibold">Edit customer</h3>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <input aria-label="Edit name" value={edit.fullName}
+                  onChange={(e) => setEdit({ ...edit, fullName: e.target.value })}
+                  placeholder="Full name" className={inputClass} />
+                <input aria-label="Edit mobile" value={edit.phone}
+                  onChange={(e) => setEdit({ ...edit, phone: e.target.value })}
+                  placeholder="10-digit mobile (identity key)" className={inputClass} />
+                <input aria-label="Edit email" value={edit.email}
+                  onChange={(e) => setEdit({ ...edit, email: e.target.value })}
+                  placeholder="Email (optional)" className={inputClass} />
+                <button type="button" className={btn}
+                  onClick={() => run(() => updateCustomerAction(profile.id, {
+                    ...edit, identityKeyType: profile.identityKeyType,
+                  }), 'Customer updated.')}>Save changes</button>
+                {customerActivatable(profile.status) ? (
+                  <button type="button" className={btn}
+                    onClick={() => run(() => activateCustomerAction(profile.id),
+                      'Customer activated.')}>Activate</button>
+                ) : null}
+                {customerDeactivatable(profile.status) ? (
+                  <button type="button" className={btn}
+                    onClick={() => run(() => deactivateCustomerAction(profile.id),
+                      'Customer deactivated.')}>Deactivate</button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+          <div className="mt-3 rounded-lg border border-[#1e293b] p-3">
+            <h3 className="text-sm font-semibold">Addresses</h3>
+            {addressesError ? (
+              <p role="status" className="mt-1 text-sm text-amber-300">{addressesError}</p>
+            ) : addresses.length === 0 ? (
+              <p className="mt-1 text-sm text-slate-400">No addresses on record.</p>
+            ) : (
+              <ul className="mt-1 space-y-1 text-sm">
+                {addresses.map((a) => (
+                  <li key={a.id} className="flex flex-wrap items-center gap-2">
+                    <span>{a.addressType} · {a.address}{a.isDefault ? ' · default' : ''}</span>
+                    {can('customer.write') && !a.isDefault ? (
+                      <button type="button" className={btn}
+                        onClick={() => run(() => setDefaultAddressAction(a.id),
+                          'Default address set.')}>Set default</button>
+                    ) : null}
+                    {can('customer.write') ? (
+                      <button type="button" className={btn}
+                        onClick={() => run(() => deleteAddressAction(a.id),
+                          'Address deleted.')}>Delete</button>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {can('customer.write') && customerEditable(profile.status) ? (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <select aria-label="Address type" value={addressForm.addressType}
+                  onChange={(e) => setAddressForm(
+                    { ...addressForm, addressType: e.target.value })}
+                  className={inputClass}>
+                  {['HOME', 'WORK', 'OTHER'].map((t) => (
+                    <option key={t} value={t}>{t}</option>
+                  ))}
+                </select>
+                <input aria-label="Address" value={addressForm.address}
+                  onChange={(e) => setAddressForm(
+                    { ...addressForm, address: e.target.value })}
+                  placeholder="Address" className={`${inputClass} min-w-72 flex-1`} />
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={addressForm.isDefault}
+                    onChange={(e) => setAddressForm(
+                      { ...addressForm, isDefault: e.target.checked })} />
+                  Default
+                </label>
+                <button type="button" className={btn}
+                  onClick={() => run(() => addAddressAction(profile.id, addressForm),
+                    'Address added.')}>Add address</button>
+              </div>
+            ) : null}
+          </div>
+          <div className="mt-3 rounded-lg border border-[#1e293b] p-3">
+            <h3 className="text-sm font-semibold">Loyalty</h3>
+            {!summary.loyaltyAccount ? (
+              can('customer.write') && profile.status === 'ACTIVE' ? (
+                <button type="button" className={`${btn} mt-2`}
+                  onClick={() => run(() => enrollLoyaltyAction(profile.id),
+                    'Enrolled in loyalty.')}>Enrol in loyalty</button>
+              ) : (
+                <p className="mt-1 text-sm text-slate-400">
+                  Not enrolled{profile.status !== 'ACTIVE'
+                    ? ' — only an ACTIVE customer can enrol' : ''}.
+                </p>
+              )
+            ) : (
+              <>
+                {can('customer.loyalty.adjust') && profile.status === 'ACTIVE' ? (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <input aria-label="Adjust points" type="number" step="1"
+                      value={adjust.points}
+                      onChange={(e) => setAdjust({ ...adjust, points: e.target.value })}
+                      placeholder="Points (+/-)" className={inputClass} />
+                    <input aria-label="Adjust reason" value={adjust.reason}
+                      onChange={(e) => setAdjust({ ...adjust, reason: e.target.value })}
+                      placeholder="Reason (required)" className={inputClass} />
+                    <button type="button" className={btn}
+                      onClick={() => run(() => adjustPointsAction(
+                        summary.loyaltyAccount!.id, Number(adjust.points),
+                        adjust.reason), 'Points adjusted.')}>Adjust points</button>
+                  </div>
+                ) : null}
+                {historyError ? (
+                  <p role="status" className="mt-2 text-sm text-amber-300">{historyError}</p>
+                ) : history.length === 0 ? (
+                  <p className="mt-2 text-sm text-slate-400">No loyalty transactions yet.</p>
+                ) : (
+                  <ul className="mt-2 space-y-1 text-sm">
+                    {history.map((t) => (
+                      <li key={t.id}>
+                        {new Date(t.createdAt).toLocaleDateString('en-IN')} · {t.txnType}
+                        {' · '}{t.pointsDelta > 0 ? '+' : ''}{t.pointsDelta} pts
+                        {t.balanceAfter !== null ? ` · balance ${t.balanceAfter}` : ''}
+                        {t.reason ? ` · ${t.reason}` : ''}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )}
+          </div>
           {can('customer.credit.manage') || can('customer.credit.transact') ? (
             <div className="mt-3 flex flex-wrap gap-2">
               {can('customer.credit.manage') ? (
@@ -231,10 +405,15 @@ export default function CustomersClient({
         <div className="grid gap-4 lg:grid-cols-3">
           <div>
             <h3 className="text-sm font-semibold">Segments</h3>
+            {segmentsError ? (
+              <p role="status" className="mt-1 text-sm text-amber-300">
+                {sectionErrorMessage(segmentsError, 'segments', 'customer.campaign.manage')}
+              </p>
+            ) : (
             <ul className="mt-1 space-y-1 text-sm">
               {segments.map((s) => <li key={s.id}>{s.name}{s.minPoints ? ` · ≥${s.minPoints} pts` : ''}</li>)}
               {segments.length === 0 ? <li className="text-slate-400">None yet.</li> : null}
-            </ul>
+            </ul>)}
             {can('customer.campaign.manage') ? (
               <div className="mt-2 flex gap-2">
                 <input aria-label="Segment name" value={segmentName}
@@ -246,21 +425,32 @@ export default function CustomersClient({
           </div>
           <div>
             <h3 className="text-sm font-semibold">Campaigns</h3>
+            {campaignsError ? (
+              <p role="status" className="mt-1 text-sm text-amber-300">
+                {sectionErrorMessage(campaignsError, 'campaigns', 'customer.campaign.manage')}
+              </p>
+            ) : (
             <ul className="mt-1 space-y-2 text-sm">
               {campaigns.map((c) => (
                 <li key={c.id}>
                   {c.name} · {c.status} · ₹{c.couponValue} off
                   {can('customer.campaign.manage') ? (
                     <span className="ml-2 inline-flex gap-1">
-                      <button type="button" className={btn} onClick={() => run(() => campaignActionAction(c.id, 'activate'), 'Campaign active.')}>Activate</button>
-                      <button type="button" className={btn} onClick={() => run(() => campaignActionAction(c.id, 'issue-coupons'), 'Coupons issued to consented members.')}>Issue</button>
-                      <button type="button" className={btn} onClick={() => run(() => campaignActionAction(c.id, 'end'), 'Campaign ended.')}>End</button>
+                      {campaignActionsFor(c.status).includes('activate') ? (
+                        <button type="button" className={btn} onClick={() => run(() => campaignActionAction(c.id, 'activate'), 'Campaign active.')}>Activate</button>
+                      ) : null}
+                      {campaignActionsFor(c.status).includes('issue-coupons') ? (
+                        <button type="button" className={btn} onClick={() => run(() => campaignActionAction(c.id, 'issue-coupons'), 'Coupons issued to consented members.')}>Issue</button>
+                      ) : null}
+                      {campaignActionsFor(c.status).includes('end') ? (
+                        <button type="button" className={btn} onClick={() => run(() => campaignActionAction(c.id, 'end'), 'Campaign ended.')}>End</button>
+                      ) : null}
                     </span>
                   ) : null}
                 </li>
               ))}
               {campaigns.length === 0 ? <li className="text-slate-400">None yet.</li> : null}
-            </ul>
+            </ul>)}
             {can('customer.campaign.manage') ? (
               <div className="mt-2 space-y-2">
                 <input aria-label="Campaign name" value={campaignName}
@@ -282,12 +472,17 @@ export default function CustomersClient({
           </div>
           <div>
             <h3 className="text-sm font-semibold">Coupons</h3>
+            {couponsError ? (
+              <p role="status" className="mt-1 text-sm text-amber-300">
+                {sectionErrorMessage(couponsError, 'coupons', 'customer.read')}
+              </p>
+            ) : (
             <ul className="mt-1 space-y-1 text-sm">
               {coupons.map((c) => (
                 <li key={c.id}>{c.code} · {c.status} · ₹{c.value}</li>
               ))}
               {coupons.length === 0 ? <li className="text-slate-400">None issued yet.</li> : null}
-            </ul>
+            </ul>)}
           </div>
         </div>
       </section>

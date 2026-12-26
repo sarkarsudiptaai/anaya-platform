@@ -508,6 +508,32 @@ export async function capturePayment(
   });
 }
 
+/** PUT /pos/api/sale-payments/{id}/status FAILED — AUTHORISED tender that
+ * did not go through (terminal declined etc.); terminal, never counts. */
+export function failPayment(paymentId: string): Promise<MutationResult<SalePayment>> {
+  return mutate<SalePayment>(`/pos/api/sale-payments/${paymentId}/status`, {
+    method: 'PUT', body: JSON.stringify({ status: 'FAILED' }),
+  });
+}
+
+/** DELETE /pos/api/sales/{id}/payments/{paymentId} — remove a tender
+ * entered in error from a DRAFT sale (backend-guarded). */
+export function removeSalePayment(
+  saleId: string, paymentId: string,
+): Promise<MutationResult<null>> {
+  return mutate<null>(`/pos/api/sales/${saleId}/payments/${paymentId}`, { method: 'DELETE' });
+}
+
+/** DRAFT sales for one day session, so a refresh can resume them. */
+export async function getDraftSalesForSession(
+  daySessionId: string,
+): Promise<ApiResult<Sale[]>> {
+  const r = await gatewayJson<Paged<Sale>>(
+    `/pos/api/sales?daySessionId=${encodeURIComponent(daySessionId)}&status=DRAFT&page=1&pageSize=50`);
+  if (!r.ok || r.data === null) return { live: false, status: r.status, kind: r.kind, data: null };
+  return { live: true, status: r.status, kind: 'live', data: r.data.items };
+}
+
 /** One offline-sync queue entry (POS_EXIT_CHECK.md §5). */
 export type OfflineSyncEntry = {
   id: string;

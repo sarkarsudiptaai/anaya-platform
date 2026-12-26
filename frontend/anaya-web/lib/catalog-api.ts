@@ -1,8 +1,9 @@
 // Server-only typed client for Catalog masters (Catalog 5002, via the
-// Gateway port 5000). Lists return { live, status, data } and NEVER throw
-// on network failure; mutations return { ok, status, data, error } with a
-// ProblemDetails-aware plain-language error. Pages render DEMO masters with
-// a badge whenever live=false.
+// Gateway port 5000). Lists return { live, status, kind, data } and NEVER
+// throw on network failure; mutations return { ok, status, data, error }
+// with a ProblemDetails-aware plain-language error. Demo masters may
+// stand in ONLY when kind is 'unreachable' (and demo is opted in) —
+// 401/403/404/5xx are honest states, never demo dressed as truth.
 //
 // Shapes are copied from the backend DTOs (Anaya.Catalog.Application/Dtos)
 // and CATALOG_EXIT_CHECK.md — 31 routes, all v1 paths kept. JSON is
@@ -17,6 +18,7 @@ import 'server-only';
 
 import { gatewayFetch, gatewayJson } from './gateway';
 import type { Brand, Paged, Sku } from './api';
+import type { GatewayKind } from './session';
 
 export type { Brand, Sku };
 
@@ -69,6 +71,9 @@ export type CatalogResult<T> = {
   /** True only when the gateway answered 2xx with data. */
   live: boolean;
   status: number;
+  /** live / unreachable / unauthenticated / forbidden / not-found / error.
+   * Demo is allowed only on 'unreachable' (+ explicit opt-in). */
+  kind: GatewayKind;
   data: T | null;
 };
 
@@ -86,12 +91,12 @@ async function list<T>(
   try {
     result = await gatewayJson<Paged<T>>(path);
   } catch {
-    return { live: false, status: 0, data: null };
+    return { live: false, status: 0, kind: 'unreachable', data: null };
   }
   if (!result.ok || result.data === null) {
-    return { live: false, status: result.status, data: null };
+    return { live: false, status: result.status, kind: result.kind, data: null };
   }
-  return { live: true, status: result.status, data: result.data };
+  return { live: true, status: result.status, kind: 'live', data: result.data };
 }
 
 function pageQuery(page: number, pageSize: number): string {
@@ -331,16 +336,24 @@ export function updateSku(
   return put<Sku>(`/catalog/api/skus/${id}`, input);
 }
 
-/** DELETE /catalog/api/skus/{id} — 204 on success. */
-export function deleteSku(id: string): Promise<MutationResult<null>> {
-  return del(`/catalog/api/skus/${id}`);
-}
+// There is deliberately NO deleteSku: SkusController has no DELETE —
+// a SKU is deactivated (history, stock and returns keep working) and
+// reactivated through the lifecycle leg below.
 
-/** POST /catalog/api/skus/{id}/deactivate — a SKU is never hard-deleted from use. */
+/** POST /catalog/api/skus/{id}/deactivate — a SKU is never hard-deleted. */
 export function deactivateSku(id: string): Promise<MutationResult<Sku>> {
   return mutate<Sku>(
     `/catalog/api/skus/${id}/deactivate`,
     { method: 'POST' },
     'save',
   );
+}
+
+/** POST /catalog/api/platform-catalog/skus/{id}/lifecycle
+ * { lifecycleStatus: 'ACTIVE' } — reactivates a deactivated SKU
+ * (SetLifecycle ACTIVE also sets IsActive). Returns true. */
+export function reactivateSku(id: string): Promise<MutationResult<boolean>> {
+  return post<boolean>(`/catalog/api/platform-catalog/skus/${id}/lifecycle`, {
+    lifecycleStatus: 'ACTIVE',
+  });
 }

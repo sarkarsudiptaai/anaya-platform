@@ -195,9 +195,13 @@ export async function postGrnAction(
 import {
   approvePurchaseOrder,
   cancelPurchaseOrder,
+  closePurchaseOrder,
   createPurchaseOrder,
   createSupplier,
+  deactivateSupplier,
+  rejectGoodsReceipt,
   submitPurchaseOrder,
+  updateSupplier,
   type PurchaseOrder,
   type Supplier,
 } from '@/lib/procurement-api';
@@ -296,4 +300,45 @@ export async function cancelPoAction(poId: string): Promise<PoActionResult> {
   }
   revalidatePath('/app/stock/receive');
   return { ok: true, po: cancelled.data };
+}
+
+/** Edit a supplier (live only). Code is immutable in the backend DTO. */
+export async function updateSupplierAction(id: string, input: {
+  name: string; gstin: string; paymentTerms: string; contactJson?: string | null;
+}): Promise<SupplierActionResult> {
+  if (!input.name.trim()) return { ok: false, supplier: null, error: 'Supplier name is required.' };
+  const updated = await updateSupplier(id, {
+    name: input.name.trim(),
+    gstin: input.gstin.trim() || null,
+    contactJson: input.contactJson ?? null,
+    paymentTerms: input.paymentTerms.trim() || null,
+  });
+  if (!updated.ok || updated.data === null) return { ok: false, supplier: null, error: updated.error };
+  revalidatePath('/app/stock/receive');
+  return { ok: true, supplier: updated.data };
+}
+
+/** Deactivate a supplier — it leaves the PO dropdown (ACTIVE-only). */
+export async function deactivateSupplierAction(id: string): Promise<SupplierActionResult> {
+  const r = await deactivateSupplier(id);
+  if (!r.ok || r.data === null) return { ok: false, supplier: null, error: r.error };
+  revalidatePath('/app/stock/receive');
+  return { ok: true, supplier: r.data };
+}
+
+/** Reject a DRAFT/QC_PENDING GRN (whole receipt refused; no stock moves). */
+export async function rejectGrnAction(mode: StockMode, grnId: string): Promise<GrnActionResult> {
+  if (mode === 'demo') return { ok: false, grn: null, error: 'Rejecting a receipt is live-only in demo.' };
+  const r = await rejectGoodsReceipt(grnId);
+  if (!r.ok || r.data === null) return { ok: false, grn: null, error: r.error };
+  revalidatePath('/app/stock/receive');
+  return { ok: true, grn: r.data };
+}
+
+/** Close a RECEIVED PO (backend refuses any other status). */
+export async function closePoAction(poId: string): Promise<PoActionResult> {
+  const r = await closePurchaseOrder(poId);
+  if (!r.ok || r.data === null) return { ok: false, po: null, error: r.error };
+  revalidatePath('/app/stock/receive');
+  return { ok: true, po: r.data };
 }

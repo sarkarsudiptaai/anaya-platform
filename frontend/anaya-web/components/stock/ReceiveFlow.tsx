@@ -13,6 +13,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 
 import Dashlet from '@/components/ui/Dashlet';
 import EmptyState from '@/components/ui/EmptyState';
@@ -26,9 +27,11 @@ import type {
 import { isQcDecided, isQcPassed } from '@/lib/qc-status';
 import {
   cancelPoAction,
+  closePoAction,
   createGrnAction,
   postGrnAction,
   recordQcAction,
+  rejectGrnAction,
   submitForQcAction,
   type StockMode,
 } from './actions';
@@ -68,6 +71,7 @@ export type ReceiveFlowProps = {
   defaultGrnNumber: string;
   receivedDate: string;
   pendingGrns?: PendingGrnView[];
+  closablePOs?: OpenPoRow[];
   canWrite?: boolean;
 };
 
@@ -92,6 +96,7 @@ export default function ReceiveFlow({
   defaultGrnNumber,
   receivedDate,
   pendingGrns = [],
+  closablePOs = [],
   canWrite = true,
 }: ReceiveFlowProps) {
   const [grnNumber, setGrnNumber] = useState(defaultGrnNumber);
@@ -110,6 +115,8 @@ export default function ReceiveFlow({
   const [grn, setGrn] = useState<GoodsReceipt | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const router = useRouter();
 
   const selectedPo = selected?.po ?? null;
   const allDecided =
@@ -206,6 +213,15 @@ export default function ReceiveFlow({
         </div>
       )}
 
+      {notice !== null && (
+        <div role="status" className="rounded-lg border border-emerald-900 bg-emerald-950/60 px-4 py-3 text-sm text-emerald-200">{notice}</div>
+      )}
+      {grn !== null && grn.status === 'REJECTED' ? (
+        <Dashlet title={`Receipt ${grn.grnNumber} rejected`} pill={{ label: 'REJECTED', tone: 'red' }}>
+          <p className="text-sm">The whole receipt was refused — no stock moved. The order stays open for a fresh receipt.</p>
+          <p className="mt-3"><Link href="/app/stock/receive" className="rounded-lg border border-accent px-4 py-2 text-sm font-medium text-accent-soft no-underline">Back to open orders</Link></p>
+        </Dashlet>
+      ) : null}
       {grn !== null && grn.status === 'POSTED' ? (
         <Dashlet title={`Receipt ${grn.grnNumber} posted`} pill={{ label: 'POSTED', tone: 'green' }}>
           <p className="text-sm">
@@ -242,11 +258,20 @@ export default function ReceiveFlow({
                   <span className="ml-2 text-slate-400">{v.poNumber} · {v.grn.receivedDate}</span>
                   <span className="ml-2"><StatusPill tone="amber">{v.grn.status}</StatusPill></span>
                 </div>
+                <span className="flex gap-2">
+                {mode === 'live' ? (
+                  <button type="button" disabled={busy || !canWrite}
+                    onClick={() => { if (window.confirm(`Reject receipt ${v.grn.grnNumber} entirely? No stock will move.`)) void run(() => rejectGrnAction(mode, v.grn.id)); }}
+                    className="rounded-lg border border-red-900 px-4 py-2 text-sm text-red-300 hover:bg-red-950 disabled:opacity-50">
+                    Reject
+                  </button>
+                ) : null}
                 <button type="button" disabled={!canWrite}
                   onClick={() => { setGrn(v.grn); setError(null); }}
                   className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50">
                   {v.grn.status === 'DRAFT' ? 'Resume — send for checking' : 'Resume checking'}
                 </button>
+                </span>
               </li>
             ))}
           </ul>
@@ -292,13 +317,14 @@ export default function ReceiveFlow({
                       {isSelected ? (
                         <StatusPill tone="green">Receiving</StatusPill>
                       ) : null}
-                      {mode === 'live' && canWrite && !pendingGrns.some((v) => v.grn.poId === row.po.id) ? (
+                      {mode === 'live' && canWrite && row.po.status === 'SENT' && !pendingGrns.some((v) => v.grn.poId === row.po.id) ? (
                         <button type="button" disabled={busy}
                           onClick={() => {
                             if (!window.confirm(`Cancel ${row.po.poNumber} (${fmtMoney(row.po.totalAmount)})? It will be marked CANCELLED, not deleted.`)) return;
                             setBusy(true); setError(null);
                             cancelPoAction(row.po.id).then((r) => {
                               if (!r.ok) setError(r.error ?? 'Cancel failed.');
+                              else { setNotice(`${row.po.poNumber} cancelled.`); router.refresh(); }
                             }).catch(() => setError('Could not reach the Anaya services.')).finally(() => setBusy(false));
                           }}
                           className="rounded-md border border-red-900 px-3 py-1 text-xs text-red-300 hover:bg-red-950 disabled:opacity-50">
@@ -317,6 +343,33 @@ export default function ReceiveFlow({
           </ul>
         )}
       </Dashlet>
+
+      {mode === 'live' && closablePOs.length > 0 ? (
+        <Dashlet title="Received orders — ready to close" pill={{ label: `${closablePOs.length} received`, tone: 'green' }}>
+          <ul className="divide-y divide-slate-800 text-sm">
+            {closablePOs.map((row) => (
+              <li key={row.po.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <span><span className="font-semibold text-white">{row.po.poNumber}</span>
+                  <span className="ml-2 text-slate-400">{row.supplierName} · {row.storeName} · {fmtMoney(row.po.totalAmount)}</span>
+                  <span className="ml-2"><StatusPill tone="green">{row.po.status}</StatusPill></span></span>
+                <button type="button" disabled={busy || !canWrite}
+                  onClick={() => {
+                    if (!window.confirm(`Close ${row.po.poNumber}? A closed order cannot be received against again.`)) return;
+                    setBusy(true); setError(null);
+                    closePoAction(row.po.id).then((r) => {
+                      if (!r.ok) setError(r.error ?? 'Close failed.');
+                      else { setNotice(`${row.po.poNumber} closed.`); router.refresh(); }
+                    }).catch(() => setError('Could not reach the Anaya services.')).finally(() => setBusy(false));
+                  }}
+                  className="rounded-md border border-accent px-3 py-1 text-xs font-medium text-accent-soft disabled:opacity-50">
+                  Close PO
+                </button>
+              </li>
+            ))}
+          </ul>
+          {!canWrite ? <p className="mt-2 text-sm text-warning-soft">You need procurement.write permission to close orders.</p> : null}
+        </Dashlet>
+      ) : null}
 
       {selected !== null && grn === null ? (
         <Dashlet title={`Receive ${selected.po.poNumber}`}>
@@ -441,6 +494,13 @@ export default function ReceiveFlow({
             >
               {busy ? 'Sending…' : 'Send for checking'}
             </button>
+            {mode === 'live' ? (
+              <button type="button" disabled={busy || !canWrite}
+                onClick={() => { if (window.confirm(`Reject receipt ${grn.grnNumber} entirely? No stock will move.`)) void run(() => rejectGrnAction(mode, grn.id)); }}
+                className="ml-2 rounded-lg border border-red-900 px-4 py-2 font-medium text-red-300 hover:bg-red-950 disabled:opacity-50">
+                Reject receipt
+              </button>
+            ) : null}
           </div>
         </Dashlet>
       ) : null}
@@ -506,6 +566,13 @@ export default function ReceiveFlow({
             >
               {busy ? 'Posting…' : 'Post receipt — stock goes up'}
             </button>
+            {mode === 'live' ? (
+              <button type="button" disabled={busy || !canWrite}
+                onClick={() => { if (window.confirm(`Reject receipt ${grn.grnNumber} entirely? No stock will move.`)) void run(() => rejectGrnAction(mode, grn.id)); }}
+                className="ml-2 rounded-lg border border-red-900 px-4 py-2 font-medium text-red-300 hover:bg-red-950 disabled:opacity-50">
+                Reject receipt
+              </button>
+            ) : null}
             {!allDecided ? (
               <p className="mt-2 text-sm text-warning-soft">
                 Every line needs a pass or fail before the receipt can be posted.

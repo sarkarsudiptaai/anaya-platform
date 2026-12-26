@@ -6,9 +6,15 @@ import 'server-only';
 import { gatewayFetch, gatewayJson } from './gateway';
 import type { ApiResult, Paged } from './api';
 import type { MutationResult } from './pos-api';
-import type { CreditAccount, Customer, TillSummary } from './customer-shared';
+import type {
+  CreditAccount, Customer, CustomerAddress, LoyaltyAccount,
+  LoyaltyTransaction, TillSummary,
+} from './customer-shared';
 
-export type { CreditAccount, Customer, LoyaltyAccount, TillSummary } from './customer-shared';
+export type {
+  CreditAccount, Customer, CustomerAddress, LoyaltyAccount,
+  LoyaltyTransaction, TillSummary,
+} from './customer-shared';
 
 export type Segment = {
   id: string; name: string; tier: string | null; minPoints: number | null;
@@ -158,4 +164,53 @@ export function campaignAction(campaignId: string, action: 'activate' | 'end' | 
 export function listCoupons(customerId?: string) {
   const q = customerId ? `?customerId=${customerId}&page=1&pageSize=50` : '?page=1&pageSize=50';
   return get<Paged<Coupon>>(`/customer/api/coupons${q}`);
+}
+
+// ---- Profile edit / status / addresses / loyalty (customer.write,
+// customer.loyalty.adjust — legacy customer.write does NOT imply adjust) ----
+
+export function updateCustomer(customerId: string, input: {
+  fullName: string; phone: string; email: string | null;
+  identityKeyType: string | null;
+}) {
+  return mutate<Customer>(`/customer/api/customers/${customerId}`,
+    { method: 'PUT', body: JSON.stringify(input) });
+}
+export function activateCustomer(customerId: string) {
+  return post<Customer>(`/customer/api/customers/${customerId}/activate`);
+}
+export function deactivateCustomer(customerId: string) {
+  return post<Customer>(`/customer/api/customers/${customerId}/deactivate`);
+}
+export function listCustomerAddresses(customerId: string) {
+  return get<Paged<CustomerAddress>>(
+    `/customer/api/customers/${customerId}/addresses?page=1&pageSize=50`);
+}
+export function createCustomerAddress(customerId: string, input: {
+  addressType: string; address: string; isDefault: boolean;
+}) {
+  return post<CustomerAddress>('/customer/api/customer-addresses',
+    { customerId, ...input });
+}
+export function setDefaultAddress(addressId: string) {
+  return post<CustomerAddress>(
+    `/customer/api/customer-addresses/${addressId}/set-default`);
+}
+export function deleteCustomerAddress(addressId: string) {
+  return mutate<null>(`/customer/api/customer-addresses/${addressId}`,
+    { method: 'DELETE' });
+}
+export function enrollLoyalty(customerId: string) {
+  return post<LoyaltyAccount>(
+    `/customer/api/loyalty-accounts/${customerId}/enroll`);
+}
+export function adjustPoints(accountId: string, pointsDelta: number,
+  reason: string, idempotencyKey: string) {
+  return post<LoyaltyAccount>(
+    `/customer/api/loyalty-accounts/${accountId}/adjust`,
+    { pointsDelta, saleId: null, idempotencyKey, reason });
+}
+export function listLoyaltyTransactions(accountId: string) {
+  return get<Paged<LoyaltyTransaction>>(
+    `/customer/api/loyalty-accounts/${accountId}/transactions?page=1&pageSize=50`);
 }

@@ -58,61 +58,164 @@ export type EnrolResponse = {
   deviceCredential: string;
 };
 
-export function enrolDevice(input: {
+export async function enrolDevice(input: {
   deviceCode: string;
   enrolmentCode: string;
   appVersion: string;
   platform: string;
 }): Promise<DeviceCallResult<EnrolResponse>> {
-  return deviceCall('/pos/api/devices/enrol', null, {
+  // Backend EnrolDeviceResponse: { device: DeviceResponse (code, not
+  // deviceCode), deviceCredential, effectivePriceListId } — mapped to
+  // the shape the enrolment UI consumes.
+  const result = await deviceCall<{
+    device: {
+      id: string;
+      code: string;
+      storeId: string;
+      tillId: string | null;
+      deviceType: string;
+    };
+    deviceCredential: string;
+    effectivePriceListId: string | null;
+  }>('/pos/api/devices/enrol', null, {
     method: 'POST',
     body: JSON.stringify(input),
   });
+  if (!result.ok) return result;
+  return {
+    ok: true,
+    data: {
+      device: {
+        id: result.data.device.id,
+        deviceCode: result.data.device.code,
+        storeId: result.data.device.storeId,
+        tillId: result.data.device.tillId,
+        deviceType: result.data.device.deviceType,
+        effectivePriceListId: result.data.effectivePriceListId,
+      },
+      deviceCredential: result.data.deviceCredential,
+    },
+  };
 }
 
 export type PackSnapshot = {
   deviceId: string;
   storeId: string;
   effectivePriceListId: string | null;
+  /** Backend checkpointVersion — the version to store and ack. */
   packVersion: number;
-  ackedVersion: number;
+  /** A block/recall is in the pack: apply before selling. */
+  hasForcedChanges: boolean;
   entries: MasterPackEntry[];
 };
 
-export function fetchPackSnapshot(
+/** GET /pos/api/devices/{id}/sync/snapshot (DevicesController sync leg;
+ * the old pack/ prefix never existed on the backend). */
+export async function fetchPackSnapshot(
   deviceId: string,
   credential: string,
 ): Promise<DeviceCallResult<PackSnapshot>> {
-  return deviceCall(`/pos/api/devices/${deviceId}/pack/snapshot`, credential);
+  const result = await deviceCall<{
+    deviceId: string;
+    storeId: string;
+    effectivePriceListId: string | null;
+    checkpointVersion: number;
+    hasForcedChanges: boolean;
+    entries: MasterPackEntry[];
+  }>(`/pos/api/devices/${deviceId}/sync/snapshot`, credential);
+  if (!result.ok) return result;
+  return {
+    ok: true,
+    data: {
+      deviceId: result.data.deviceId,
+      storeId: result.data.storeId,
+      effectivePriceListId: result.data.effectivePriceListId,
+      packVersion: result.data.checkpointVersion,
+      hasForcedChanges: result.data.hasForcedChanges,
+      entries: result.data.entries,
+    },
+  };
 }
 
 export type PackDelta = {
   deviceId: string;
   fromVersion: number;
+  /** Checkpoint actually applied (backend nextSinceVersion) — store/ack
+   * this, never latestVersion while hasMore pages remain. */
   packVersion: number;
+  latestVersion: number;
+  hasMore: boolean;
+  hasForcedChanges: boolean;
   entries: MasterPackEntry[];
 };
 
-export function fetchPackDelta(
+type RawPackDelta = {
+  deviceId: string;
+  sinceVersion: number;
+  latestVersion: number;
+  nextSinceVersion: number;
+  hasMore: boolean;
+  hasForcedChanges: boolean;
+  entries: MasterPackEntry[];
+};
+
+/** GET /pos/api/devices/{id}/sync/delta — pages through hasMore
+ * (bounded) so callers apply one complete delta, oldest first. */
+export async function fetchPackDelta(
   deviceId: string,
   credential: string,
   sinceVersion: number,
 ): Promise<DeviceCallResult<PackDelta>> {
-  return deviceCall(
-    `/pos/api/devices/${deviceId}/pack/delta?sinceVersion=${sinceVersion}`,
-    credential,
-  );
+  const entries: MasterPackEntry[] = [];
+  let cursor = sinceVersion;
+  let last: RawPackDelta | null = null;
+  let hasForcedChanges = false;
+  for (let page = 0; page < 20; page++) {
+    const result = await deviceCall<RawPackDelta>(
+      `/pos/api/devices/${deviceId}/sync/delta?sinceVersion=${cursor}`,
+      credential,
+    );
+    if (!result.ok) return result;
+    last = result.data;
+    entries.push(...result.data.entries);
+    hasForcedChanges = hasForcedChanges || result.data.hasForcedChanges;
+    cursor = result.data.nextSinceVersion;
+    if (!result.data.hasMore) break;
+  }
+  if (!last) {
+    return { ok: false, status: 0, error: 'Master pack delta was empty.' };
+  }
+  return {
+    ok: true,
+    data: {
+      deviceId: last.deviceId,
+      fromVersion: sinceVersion,
+      packVersion: last.nextSinceVersion,
+      latestVersion: last.latestVersion,
+      hasMore: last.hasMore,
+      hasForcedChanges,
+      entries,
+    },
+  };
 }
 
-export function ackPack(
+/** POST /pos/api/devices/{id}/sync/ack — ack only after the durable
+ * local write of that pack version resolved. */
+export async function ackPack(
   deviceId: string,
   credential: string,
   packVersion: number,
 ): Promise<DeviceCallResult<{ ackedVersion: number }>> {
-  return deviceCall(`/pos/api/devices/${deviceId}/pack/ack`, credential, {
-    method: 'POST',
-    body: JSON.stringify({ packVersion }),
-  });
+  const result = await deviceCall<{ ackedPackVersion: number }>(
+    `/pos/api/devices/${deviceId}/sync/ack`,
+    credential,
+    {
+      method: 'POST',
+      body: JSON.stringify({ packVersion }),
+    },
+  );
+  if (!result.ok) return result;
+  return { ok: true, data: { ackedVersion: result.data.ackedPackVersion } };
 }
 
 export type IngestBatchResponse = {

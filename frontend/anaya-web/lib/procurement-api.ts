@@ -180,22 +180,20 @@ async function mutate<T>(
   return { ok: true, status: res.status, data };
 }
 
-/**
- * GET /procurement/api/purchase-orders?status=SENT — Procurement 5004.
- * An "open" order is SENT: approved and submitted, not yet fully received.
- * List responses carry no lines, so each order is fetched by id for its
- * line set (received progress). A detail fetch that fails leaves that
- * order's lines empty — its progress shows as unknown, not as zero.
- */
-export async function getOpenPurchaseOrders(): Promise<
-  ApiResult<PurchaseOrder[]>
-> {
-  const list = await get<Paged<PurchaseOrder>>(
-    '/procurement/api/purchase-orders?status=SENT&page=1&pageSize=20',
-  );
-  if (!list.live || list.data === null) return { live: false, status: list.status, kind: list.kind, data: null };
+/** Statuses that can still be received against (partial receipt stays open). */
+export const RECEIVABLE_PO_STATUSES = ['SENT', 'PARTIALLY_RECEIVED'] as const;
+
+async function listPurchaseOrdersByStatuses(
+  statuses: readonly string[],
+): Promise<ApiResult<PurchaseOrder[]>> {
+  const lists = await Promise.all(statuses.map((status) =>
+    get<Paged<PurchaseOrder>>(
+      `/procurement/api/purchase-orders?status=${status}&page=1&pageSize=20`)));
+  const failed = lists.find((l) => !l.live || l.data === null);
+  if (failed) return { live: false, status: failed.status, kind: failed.kind, data: null };
+  const items = lists.flatMap((l) => l.data?.items ?? []);
   const detailed = await Promise.all(
-    list.data.items.map(async (po) => {
+    items.map(async (po) => {
       const detail = await getPurchaseOrder(po.id);
       return detail.live && detail.data !== null
         ? detail.data
@@ -203,6 +201,23 @@ export async function getOpenPurchaseOrders(): Promise<
     }),
   );
   return { live: true, status: 200, kind: 'live', data: detailed };
+}
+
+/**
+ * Open orders = SENT + PARTIALLY_RECEIVED: a partly received order must
+ * stay receivable for the balance. List responses carry no lines, so each
+ * order is fetched by id (received progress). A detail fetch that fails
+ * leaves that order's lines empty — progress unknown, not zero. Failure
+ * kind/status of the first failed list is preserved (never masked as
+ * unreachable).
+ */
+export function getOpenPurchaseOrders(): Promise<ApiResult<PurchaseOrder[]>> {
+  return listPurchaseOrdersByStatuses(RECEIVABLE_PO_STATUSES);
+}
+
+/** RECEIVED orders — the only status the backend allows closing. */
+export function getReceivedPurchaseOrders(): Promise<ApiResult<PurchaseOrder[]>> {
+  return listPurchaseOrdersByStatuses(['RECEIVED']);
 }
 
 /** GET /procurement/api/purchase-orders/{id} — lines included. */
@@ -245,7 +260,7 @@ export { isQcDecided, isQcPassed } from './qc-status';
 export async function getPendingGoodsReceipts(): Promise<ApiResult<GoodsReceipt[]>> {
   const lists = await Promise.all(['QC_PENDING','DRAFT'].map((status) =>
     get<Paged<GoodsReceipt>>(`/procurement/api/goods-receipts?status=${status}&page=1&pageSize=20`)));
-  if (lists.some((l)=>!l.live)) return { live:false, status:lists.find(l=>!l.live)?.status ?? 0, kind:'unreachable', data:null };
+  const failed = lists.find((l)=>!l.live || l.data===null); if (failed) return { live:false, status:failed.status, kind:failed.kind, data:null };
   const items = lists.flatMap((l)=>l.data?.items ?? []);
   const detailed = await Promise.all(items.map(async (g)=>{
     const d = await getGoodsReceipt(g.id);
@@ -330,24 +345,8 @@ export function createSupplier(
 }
 
 /** GET /procurement/api/purchase-orders?status=DRAFT — orders not yet sent. */
-export async function getDraftPurchaseOrders(): Promise<
-  ApiResult<PurchaseOrder[]>
-> {
-  const list = await get<Paged<PurchaseOrder>>(
-    '/procurement/api/purchase-orders?status=DRAFT&page=1&pageSize=20',
-  );
-  if (!list.live || list.data === null) {
-    return { live: false, status: list.status, kind: list.kind, data: null };
-  }
-  const detailed = await Promise.all(
-    list.data.items.map(async (po) => {
-      const detail = await getPurchaseOrder(po.id);
-      return detail.live && detail.data !== null
-        ? detail.data
-        : { ...po, lines: [] };
-    }),
-  );
-  return { live: true, status: 200, kind: 'live', data: detailed };
+export function getDraftPurchaseOrders(): Promise<ApiResult<PurchaseOrder[]>> {
+  return listPurchaseOrdersByStatuses(['DRAFT']);
 }
 
 /** POST /procurement/api/purchase-orders — creates a DRAFT PO. */
@@ -383,4 +382,29 @@ export function submitPurchaseOrder(
 /** POST /procurement/api/purchase-orders/{id}/cancel — DRAFT/SENT → CANCELLED (backend-guarded; posted receipts move PO out of SENT). */
 export function cancelPurchaseOrder(id: string): Promise<MutationResult<PurchaseOrder>> {
   return mutate<PurchaseOrder>(`/procurement/api/purchase-orders/${id}/cancel`, { method: 'POST' });
+}
+
+/** PUT /procurement/api/suppliers/{id} — edit name/GSTIN/contact/terms. */
+export function updateSupplier(
+  id: string,
+  input: { name: string; gstin: string | null; contactJson: string | null; paymentTerms: string | null },
+): Promise<MutationResult<Supplier>> {
+  return mutate<Supplier>(`/procurement/api/suppliers/${id}`, {
+    method: 'PUT', body: JSON.stringify(input),
+  });
+}
+
+/** POST /procurement/api/suppliers/{id}/deactivate — ACTIVE → INACTIVE. */
+export function deactivateSupplier(id: string): Promise<MutationResult<Supplier>> {
+  return mutate<Supplier>(`/procurement/api/suppliers/${id}/deactivate`, { method: 'POST' });
+}
+
+/** POST /procurement/api/goods-receipts/{id}/reject — DRAFT/QC_PENDING → REJECTED. */
+export function rejectGoodsReceipt(id: string): Promise<MutationResult<GoodsReceipt>> {
+  return mutate<GoodsReceipt>(`/procurement/api/goods-receipts/${id}/reject`, { method: 'POST' });
+}
+
+/** POST /procurement/api/purchase-orders/{id}/close — RECEIVED → CLOSED only. */
+export function closePurchaseOrder(id: string): Promise<MutationResult<PurchaseOrder>> {
+  return mutate<PurchaseOrder>(`/procurement/api/purchase-orders/${id}/close`, { method: 'POST' });
 }

@@ -53,7 +53,11 @@ import {
   cashMovementAction,
   closeShiftAction,
   holdSaleAction,
+  listDraftSalesAction,
   listHeldSalesAction,
+  failPaymentAction,
+  removePaymentAction,
+  resumeDraftSaleAction,
   openShiftAction,
   recallSaleAction,
   completeSaleAction,
@@ -169,6 +173,7 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
   // Slice 6 lifecycle: shift, hold/recall, drawer movements.
   const [shiftId, setShiftId] = useState<string | null>(null);
   const [heldSales, setHeldSales] = useState<Sale[]>([]);
+  const [draftSales, setDraftSales] = useState<Sale[]>([]);
   const [holdCode, setHoldCode] = useState('');
   const [movementType, setMovementType] = useState('PAID_OUT');
   const [movementAmount, setMovementAmount] = useState('');
@@ -439,6 +444,38 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
       setHits([]);
       setSearching(false);
     }
+  }
+
+  function refreshDrafts(): void {
+    if (offline) return;
+    void listDraftSalesAction(mode, session.id).then((r) => {
+      if (r.ok) setDraftSales(r.items);
+    });
+  }
+  // Resume DRAFT sales for this session after refresh/navigation.
+  useEffect(() => { refreshDrafts(); // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, session.id]);
+
+  function handleResumeDraft(draft: Sale): void {
+    run(() => resumeDraftSaleAction(mode, draft.id), (r) => {
+      if (r.state) { applyState(r.state); setReceipt(null); }
+      refreshDrafts();
+    });
+  }
+
+  function handleRemovePayment(paymentId: string): void {
+    if (!sale) return;
+    if (!window.confirm('Remove this tender? It was entered in error and will be deleted from the draft bill.')) return;
+    run(() => removePaymentAction(mode, sale.id, paymentId), (r) => {
+      if (r.state) applyState(r.state);
+    });
+  }
+  function handleFailPayment(paymentId: string): void {
+    if (!sale) return;
+    if (!window.confirm('Mark this tender failed? It will not count towards the bill and cannot be captured later.')) return;
+    run(() => failPaymentAction(mode, sale.id, paymentId), (r) => {
+      if (r.state) applyState(r.state);
+    });
   }
 
   function refreshHeld(): void {
@@ -966,6 +1003,21 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
             Record drawer movement
           </button>
           {lifecycleNote ? <span role="status" className="text-teal-300">{lifecycleNote}</span> : null}
+        </div>
+      ) : null}
+
+      {!offline && draftSales.filter((d) => d.id !== sale?.id).length > 0 ? (
+        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/60 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
+          <span className="font-semibold">Draft sales to resume ({draftSales.filter((d) => d.id !== sale?.id).length})</span>
+          {draftSales.filter((d) => d.id !== sale?.id).map((d) => (
+            <button key={d.id} type="button" className={btnSecondary}
+              onClick={() => handleResumeDraft(d)} disabled={isPending}>
+              Resume {d.invoiceNumber} · {formatInr(d.grandTotal)}
+            </button>
+          ))}
+          <button type="button" className={btnSecondary} onClick={refreshDrafts} disabled={isPending}>
+            Refresh drafts
+          </button>
         </div>
       ) : null}
 
@@ -1561,6 +1613,7 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
                       <span className="flex items-center gap-2">
                         <span>{formatInr(p.amount)}</span>
                         {p.status === 'AUTHORISED' ? (
+                          <>
                           <button
                             type="button"
                             className="rounded border border-teal-500/60 px-2 py-1 text-xs font-semibold text-teal-300 hover:bg-teal-500/10 disabled:opacity-40"
@@ -1573,6 +1626,21 @@ export default function Till({ mode, session, billsToday, currentUser, storeLabe
                                 : 'Terminal approved — capture'
                               : 'Capture'}
                           </button>
+                          {!offline ? (
+                            <>
+                            <button type="button"
+                              className="rounded border border-slate-500 px-2 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+                              onClick={() => handleRemovePayment(p.id)} disabled={isPending}>
+                              Remove tender
+                            </button>
+                            <button type="button"
+                              className="rounded border border-red-900 px-2 py-1 text-xs font-semibold text-red-300 hover:bg-red-950 disabled:opacity-40"
+                              onClick={() => handleFailPayment(p.id)} disabled={isPending}>
+                              Mark failed
+                            </button>
+                            </>
+                          ) : null}
+                          </>
                         ) : null}
                       </span>
                     </li>

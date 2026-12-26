@@ -41,6 +41,10 @@ export type AttributeDefinition = {
 export type PricingRule = {
   id: string; code: string; name: string; ruleType: string; priority: number; stackable: boolean;
   exclusivityGroup: string | null; value: number; couponCode: string | null; status: string;
+  skuId?: string | null; categoryId?: string | null; minQty?: number | null;
+  thresholdAmount?: number | null; maxDiscountAmount?: number | null;
+  buyQty?: number | null; getQty?: number | null;
+  validFrom?: string | null; validTo?: string | null;
 };
 export type PriceQuote = {
   grossTotal: number; discountTotal: number; netTotal: number; explain: string;

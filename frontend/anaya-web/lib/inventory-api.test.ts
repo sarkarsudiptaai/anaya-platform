@@ -193,3 +193,10 @@ describe('slice 8 stock depth', () => {
     expect(String(fetchMock.mock.calls[0][0])).toContain('/inventory/api/stock-depth/batch-balances');
   });
 });
+describe('kind preservation', () => {
+  it('getAllStockBalances preserves 500 kind', async () => {
+    stubFetch([jsonResponse(500, { title: 'Error' })]);
+    expect(await getAllStockBalances(STORE_ID)).toEqual(
+      { live: false, status: 500, kind: 'error', data: null });
+  });
+});

@@ -6,8 +6,9 @@ import { gatewayFetch, gatewayJson } from './gateway';
 import type { ApiResult } from './api';
 import type { MutationResult } from './pos-api';
 import type {
-  CalendarPeriod, CapacityRow, Coverage, DetectionRule, Execution,
-  OpenCase, ReportSchedule,
+  Bom, CalendarPeriod, CapacityRow, CaseNote, Coverage, DetectionRule,
+  ExceptionCaseRow, Execution, OpenCase, OtbBudget, ReplenishmentSuggestion,
+  ReportSchedule, WorkCentre, WorkOrder,
 } from './engines-shared';
 
 async function get<T>(path: string): Promise<ApiResult<T>> {
@@ -62,7 +63,7 @@ export const computeReplenishment = (b: unknown) =>
 export const listRules = () => get<DetectionRule[]>(`${X}/rules`);
 export const upsertRule = (b: unknown) => post<DetectionRule>(`${X}/rules`, b);
 export const evaluateDetection = (b: unknown) => post<Record<string, unknown>>(`${X}/evaluate`, b);
-export const slaSweep = () => post<Record<string, unknown>>(`${X}/sla-sweep?autoCloseAfterDays=7`);
+export const slaSweep = (autoCloseAfterDays: number) => post<Record<string, unknown>>(`${X}/sla-sweep?autoCloseAfterDays=${autoCloseAfterDays}`);
 export const approvalsInbox = () =>
   get<{ pendingApprovals: Execution[]; openCases: OpenCase[] }>(`${X}/approvals-inbox`);
 export const listExecutions = () => get<Execution[]>(`${X}/executions`);
@@ -94,3 +95,54 @@ export const addSubcontractLeg = (orderId: string, b: unknown) =>
 export const costVariance = (workOrderId: string, b: unknown) =>
   post<Record<string, unknown>>(`${M}/work-orders/${workOrderId}/cost-variance`, b);
 export const recordProductionActual = (b: unknown) => post(`${M}/actuals`, b);
+
+// --- Critical/High gap endpoints (list + lifecycle) ---
+type Paged<T> = { items: T[]; page: number; pageSize: number; total: number };
+
+// Planning suggestions / OTB budgets + commitment release.
+// NOTE: backend has NO GET otb/commitments list endpoint — only commit +
+// release by id. The UI lists budgets and tracks session commitments.
+export const listSuggestions = (status?: string) =>
+  get<Paged<ReplenishmentSuggestion>>(
+    `/planning/api/replenishment-suggestions?page=1&pageSize=100${status ? `&status=${encodeURIComponent(status)}` : ''}`);
+export const suggestionAction = (id: string, verb: string, linkedDocumentId?: string | null) =>
+  post<ReplenishmentSuggestion>(
+    `/planning/api/replenishment-suggestions/${id}/${verb}`,
+    verb === 'mark-ordered' ? { linkedDocumentId: linkedDocumentId ?? null } : undefined);
+export const listOtbBudgets = () =>
+  get<Paged<OtbBudget>>('/planning/api/otb-budgets?page=1&pageSize=100');
+export const releaseOtb = (id: string) =>
+  post<Record<string, unknown>>(`${P}/otb/commitments/${id}/release`);
+
+// Exceptions cases + notes (all statuses, so RESOLVED can be closed)
+export const listCases = () =>
+  get<Paged<ExceptionCaseRow>>('/exceptions/api/exception-cases?page=1&pageSize=100');
+export const caseAction = (id: string, verb: string) =>
+  post<ExceptionCaseRow>(`/exceptions/api/exception-cases/${id}/${verb}`);
+export const assignCase = (id: string, assignedTo: string) =>
+  post<ExceptionCaseRow>(`/exceptions/api/exception-cases/${id}/assign`, { assignedTo });
+export const listCaseNotes = (caseId: string) =>
+  get<Paged<CaseNote>>(`/exceptions/api/exception-cases/${caseId}/notes?page=1&pageSize=100`);
+export const addCaseNote = (caseId: string, note: string) =>
+  post<CaseNote>('/exceptions/api/case-notes', { caseId, note });
+
+// Production work orders / BOMs / work centres
+export const listWorkOrders = () =>
+  get<Paged<WorkOrder>>('/production/api/work-orders?page=1&pageSize=100');
+export const createWorkOrder = (b: unknown) =>
+  post<WorkOrder>('/production/api/work-orders', b);
+export const workOrderAction = (id: string, verb: string) =>
+  post<WorkOrder>(`/production/api/work-orders/${id}/${verb}`);
+export const listBoms = () =>
+  get<Paged<Bom>>('/production/api/boms?page=1&pageSize=100');
+export const createBom = (b: unknown) => post<Bom>('/production/api/boms', b);
+export const addBomLine = (id: string, b: unknown) =>
+  post<Bom>(`/production/api/boms/${id}/lines`, b);
+export const activateBom = (id: string) =>
+  post<Bom>(`/production/api/boms/${id}/activate`);
+export const listWorkCentres = () =>
+  get<Paged<WorkCentre>>('/production/api/work-centres?page=1&pageSize=100');
+export const createWorkCentre = (b: unknown) =>
+  post<WorkCentre>('/production/api/work-centres', b);
+export const capacityBoardFor = (plannedQty: number, workingDays: number) =>
+  get<CapacityRow[]>(`${M}/capacity-board?plannedQty=${plannedQty}&workingDays=${workingDays}`);

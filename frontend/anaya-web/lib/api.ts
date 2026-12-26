@@ -230,7 +230,9 @@ export async function getAllTodaySales(): Promise<ApiResult<Sale[]>> {
   for (let page = 1; page <= 10; page++) {
     const result = await getTodaySales(page, 100);
     if (!result.live || result.data === null) {
-      return { live: false, status: 0, kind: 'unreachable', data: null };
+      // Preserve real kind/status: 403/5xx must not mask as 'unreachable'
+      // (which would wrongly allow demo figures on dashboards).
+      return { live: false, status: result.status, kind: result.kind, data: null };
     }
     all.push(...result.data.items);
     if (result.data.items.length < 100) break;
@@ -258,10 +260,9 @@ export function getStockBalances(
 
 /**
  * GET /reporting/api/kpi-values/{kpiId}/{period} — Reporting 5016.
- * A 404 (no value recorded for that day yet) is live=false with data null,
- * same as any other non-2xx: the page falls back to DEMO for that figure.
- * v1 note: on a fresh backend K01 404s until the first sale lands, so the
- * Owner dashboard shows demo figures until then.
+ * A 404 (no value recorded for that day yet) is live=false, kind
+ * 'not-found': an honest empty, NEVER a demo fallback. Demo figures may
+ * stand in only when kind is 'unreachable'.
  */
 export function getKpiValue(
   kpiId: string,

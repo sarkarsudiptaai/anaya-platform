@@ -2,13 +2,16 @@
 'use server';
 import { revalidatePath } from 'next/cache';
 import {
-  cancelEInvoice, createRegistration, fileReturn, generateFiling, import2b,
-  matchItc, requestEInvoice, requestEWayBill, resolveCase, retryEInvoice,
-  reverseItc, setEligibility,
+  cancelEInvoice, createRegistration, exportFiling, fileReturn,
+  generateFiling, import2b, matchItc, requestEInvoice, requestEWayBill,
+  resolveCase, retryEInvoice, reverseItc, setEligibility,
 } from '@/lib/finance-api';
 import { parseJsonRows } from '@/lib/finance-shared';
 
-export type GstActionResult = { ok: boolean; error?: string; note?: string };
+export type GstActionResult = {
+  ok: boolean; error?: string; note?: string;
+  download?: { name: string; text: string };
+};
 function done(r: { ok: boolean; error?: string }, note?: string): GstActionResult {
   if (r.ok) revalidatePath('/app/gst');
   return { ok: r.ok, error: r.error, note };
@@ -16,12 +19,27 @@ function done(r: { ok: boolean; error?: string }, note?: string): GstActionResul
 export async function registrationAction(input: { gstin: string; legalName: string; scheme: string; effectiveFrom: string; isPrimary: boolean }) {
   return done(await createRegistration(input), 'Registration saved');
 }
-export async function generateAction(returnType: string, period: string) {
-  const r = await generateFiling(returnType, period);
+export async function generateAction(returnType: string, period: string,
+  registrationGstin?: string) {
+  const r = await generateFiling(returnType, period,
+    registrationGstin?.trim() || null);
   return done(r, r.data ? `${returnType} generated for ${period}; ${r.data.validationErrors.length} validation note(s)` : undefined);
 }
+export async function exportFilingAction(id: string, returnType: string,
+  period: string): Promise<GstActionResult> {
+  const r = await exportFiling(id);
+  if (!r.ok || r.data === null) {
+    return { ok: false, error: r.error ?? 'Filing export failed.' };
+  }
+  const text = typeof r.data === 'string' ? r.data : JSON.stringify(r.data, null, 2);
+  return {
+    ok: true, note: `Export ready: ${returnType}-${period}.json`,
+    download: { name: `${returnType}-${period}.json`, text },
+  };
+}
 export async function fileAction(id: string, arn: string) {
-  return done(await fileReturn(id, arn || null), 'Return marked filed (ARN recorded)');
+  return done(await fileReturn(id, arn.trim() || null),
+    arn.trim() ? 'Return marked filed (ARN recorded)' : 'Return marked filed');
 }
 export async function import2bAction(period: string, json: string) {
   const { rows, error } = parseJsonRows(json);

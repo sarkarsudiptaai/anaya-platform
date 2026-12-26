@@ -113,6 +113,7 @@ describe('getOpenPurchaseOrders', () => {
   it('lists SENT orders and fills in lines from GetById', async () => {
     stubFetch([
       jsonResponse(200, { items: [poListItem], page: 1, pageSize: 20, total: 1 }),
+      jsonResponse(200, { items: [], page: 1, pageSize: 20, total: 0 }),
       jsonResponse(200, poDetail),
     ]);
     const result = await getOpenPurchaseOrders();
@@ -244,5 +245,28 @@ describe('GRN lifecycle', () => {
     const posted = await postGoodsReceipt(grn.id);
     expect(posted.ok).toBe(true);
     expect(posted.data?.status).toBe('POSTED');
+  });
+});
+
+import { getPendingGoodsReceipts } from './procurement-api';
+describe('partial PO + kind preservation', () => {
+  it('open POs include PARTIALLY_RECEIVED', async () => {
+    const partial = { ...poListItem, id: '99999999-9999-4999-8999-999999999999', poNumber: 'PO-2002', status: 'PARTIALLY_RECEIVED' };
+    const fetchMock = stubFetch([
+      jsonResponse(200, { items: [poListItem], page: 1, pageSize: 20, total: 1 }),
+      jsonResponse(200, { items: [partial], page: 1, pageSize: 20, total: 1 }),
+      jsonResponse(200, poDetail),
+      jsonResponse(200, { ...partial, lines: poDetail.lines }),
+    ]);
+    const result = await getOpenPurchaseOrders();
+    expect(result.live).toBe(true);
+    expect(result.data?.map((p) => p.status).sort()).toEqual(['PARTIALLY_RECEIVED', 'SENT']);
+    const urls = fetchMock.mock.calls.map((c) => String(c[0]));
+    expect(urls.some((u) => u.includes('status=PARTIALLY_RECEIVED'))).toBe(true);
+  });
+  it('pending GRNs preserve 403 kind, not unreachable', async () => {
+    stubFetch([jsonResponse(403, { title: 'Forbidden' }), jsonResponse(200, { items: [], page: 1, pageSize: 20, total: 0 })]);
+    const result = await getPendingGoodsReceipts();
+    expect(result).toEqual({ live: false, status: 403, kind: 'forbidden', data: null });
   });
 });

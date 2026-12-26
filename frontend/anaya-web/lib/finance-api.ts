@@ -3,12 +3,13 @@
 // state; never demo figures.
 import 'server-only';
 import { gatewayFetch, gatewayJson } from './gateway';
-import type { ApiResult } from './api';
+import type { ApiResult, Paged } from './api';
 import type { MutationResult } from './pos-api';
 import type {
   AccountMapping, Ageing, BooksSummary, DayBookEntry, EDocument, Expense,
   Filing, GiftCard, GstRegistration, GstSummary, HsnRow, ImportLog,
-  ItcClaim, MismatchCase, PaymentProposal, Period, PostingFailure, StatementLine,
+  InvoiceRegisterRow, ItcClaim, MismatchCase, Payable, PaymentProposal,
+  Period, PostingFailure, Receivable, StatementLine,
 } from './finance-shared';
 
 async function get<T>(path: string): Promise<ApiResult<T>> {
@@ -56,6 +57,12 @@ export const listGiftCards = () => get<GiftCard[]>(`${F}/gift-cards`);
 export const issueGiftCard = (b: unknown) => post<GiftCard>(`${F}/gift-cards`, b);
 export const redeemGiftCard = (code: string, b: unknown) => post<GiftCard>(`${F}/gift-cards/${encodeURIComponent(code)}/redeem`, b);
 export const getAgeing = (kind: string) => get<Ageing>(`${F}/ageing?kind=${kind}`);
+// Payables/receivables live outside /books (finance.read). Party ids only —
+// names are resolved by the page from Procurement/Orders, never invented.
+export const listPayables = () =>
+  get<Paged<Payable>>('/finance/api/payables?page=1&pageSize=100');
+export const listReceivables = () =>
+  get<Paged<Receivable>>('/finance/api/receivables?page=1&pageSize=100');
 export const listProposals = () => get<PaymentProposal[]>(`${F}/payment-proposals`);
 export const createProposal = (b: unknown) => post<PaymentProposal>(`${F}/payment-proposals`, b);
 export const decideProposal = (id: string, approve: boolean) => post<PaymentProposal>(`${F}/payment-proposals/${id}/decide`, { approve, note: null });
@@ -78,8 +85,13 @@ export const createRegistration = (b: unknown) => post<GstRegistration>(`${G}/re
 export const getGstSummary = (period: string) => get<GstSummary>(`${G}/summary?period=${period}`);
 export const getHsnSummary = (period: string) => get<HsnRow[]>(`${G}/hsn-summary?period=${period}`);
 export const listFilings = () => get<Filing[]>(`${G}/filings`);
-export const generateFiling = (returnType: string, period: string) =>
-  post<Filing>(`${G}/filings/generate`, { returnType, period, registrationGstin: null });
+export const generateFiling = (returnType: string, period: string,
+  registrationGstin: string | null = null) =>
+  post<Filing>(`${G}/filings/generate`, { returnType, period, registrationGstin });
+export const exportFiling = (id: string) =>
+  mutate<string>(`${G}/filings/${id}/export`, 'GET');
+export const getInvoiceRegister = (period: string) =>
+  get<InvoiceRegisterRow[]>(`${G}/invoice-register?period=${period}`);
 export const fileReturn = (id: string, arn: string | null) => post<Filing>(`${G}/filings/${id}/file`, { arn });
 export const import2b = (period: string, rows: unknown[]) => post<{ received: number; imported: number; duplicates: number; rejected: number; errors: string[] }>(`${G}/gstr2b/import`, { period, rows });
 export const matchItc = (period: string) => post<{ matched: number; mismatchCases: number; unmatchedClaims: number; unmatched2bLines: number }>(`${G}/itc/match?period=${period}`);

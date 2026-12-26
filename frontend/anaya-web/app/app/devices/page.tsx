@@ -3,11 +3,14 @@
 // version acked vs latest, stale flag, offline queue depth/age/value,
 // last closed day (Z), printer, and Slice 5 ingestion truth (rejected /
 // open conflicts from the server ledger; device-reported queue labelled
-// as such). Demo rows only on explicit opt-in (S-E5.13).
+// as such). Demo rows only on explicit opt-in (S-E5.13). Device admin
+// (create/revoke/reissue/price-list) renders for pos.device.manage.
 import { Suspense } from 'react';
 import { io } from 'next/cache';
 
+import DeviceAdmin from '@/components/devices/DeviceAdmin';
 import PageHeader from '@/components/ui/PageHeader';
+import { getSessionUser } from '@/lib/auth';
 import { config } from '@/lib/config';
 import {
   getFleet,
@@ -15,6 +18,9 @@ import {
   syncLabel,
   type DeviceHealth,
 } from '@/lib/devices-api';
+import { listPriceLists } from '@/lib/pricing-api';
+import { hasPermission } from '@/lib/session';
+import { getStoreDirectory } from '@/lib/store-directory';
 
 const DEMO_FLEET: DeviceHealth[] = [
   {
@@ -48,7 +54,24 @@ function Pill({ tone, children }: { tone: 'green' | 'amber' | 'red' | 'slate'; c
 
 async function FleetContent() {
   await io();
-  const result = await getFleet();
+  const session = await getSessionUser();
+  const canManage = hasPermission(session, 'pos.device.manage');
+  const directory = getStoreDirectory();
+  const [result, stores, priceLists] = await Promise.all([
+    getFleet(),
+    directory.getStores(),
+    canManage ? listPriceLists() : Promise.resolve(null),
+  ]);
+  const storeOptions = await Promise.all(
+    stores.map(async (store) => ({
+      ...store,
+      tills: (await directory.getTills(store.id)).map((t) => ({
+        id: t.id,
+        code: t.code,
+        label: t.label,
+      })),
+    })),
+  );
   const demo = result.kind === 'unreachable' && config.demoOptIn;
   const rows = demo ? DEMO_FLEET : (result.data ?? []);
   return (
@@ -62,8 +85,22 @@ async function FleetContent() {
         <p role="alert" className="mb-4 rounded-lg border border-red-900 bg-red-950/60 px-4 py-3 text-sm text-red-200">
           {result.kind === 'unreachable'
             ? 'The server is unreachable — fleet state is unknown, not empty. No demo figures are shown.'
-            : `Fleet could not be loaded (status ${result.status}). Check the pos.device.read permission and that POS is running.`}
+            : result.kind === 'forbidden'
+              ? 'You do not have permission to view the fleet (pos.device.read).'
+              : `Fleet could not be loaded (status ${result.status}). Check that POS is running.`}
         </p>
+      ) : null}
+      {canManage && !demo ? (
+        <DeviceAdmin
+          devices={rows.map((row) => row.device)}
+          stores={storeOptions}
+          priceLists={(priceLists?.data ?? []).map((pl) => ({
+            id: pl.id,
+            code: pl.code,
+            name: pl.name,
+          }))}
+          priceListsAvailable={priceLists?.live ?? false}
+        />
       ) : null}
       <div className="overflow-x-auto">
         <table className="w-full text-left text-sm">

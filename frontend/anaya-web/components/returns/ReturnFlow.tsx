@@ -15,7 +15,7 @@ import InspectForm from './InspectForm';
 import OutcomePanel from './OutcomePanel';
 import ReceiveForm from './ReceiveForm';
 import { formatInr } from './format';
-import type { OpenReturn, ReturnDoc, SaleWithLines } from '@/lib/returns-api';
+import type { OpenReturn, ReturnDoc, ReturnItem, SaleWithLines } from '@/lib/returns-api';
 
 const STEPS = ['Find the bill', 'Receive the goods', 'Inspect', 'Outcome'];
 
@@ -47,9 +47,11 @@ function stepIndex(
 export default function ReturnFlow({
   backendReachable,
   openReturns = [],
+  history = [],
 }: {
   backendReachable: boolean;
   openReturns?: OpenReturn[];
+  history?: ReturnItem[];
 }) {
   const [sale, setSale] = useState<SaleWithLines | null>(null);
   const [demo, setDemo] = useState(false);
@@ -148,6 +150,25 @@ export default function ReturnFlow({
 
       {step === 0 ? (
         <BillLookup backendReachable={backendReachable} onFound={found} />
+      ) : null}
+
+      {step === 0 && history.length > 0 ? (
+        <div className="mt-4">
+        <Dashlet title="Recent returns" pill={{ label: `${history.length} shown`, tone: 'neutral' }}>
+          <ul className="divide-y divide-slate-800 text-sm">
+            {history.map((h) => (
+              <li key={h.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <span>
+                  <span className="font-semibold text-white">{h.returnNumber}</span>
+                  <span className="ml-2 text-slate-400">{h.returnDate} · {h.reasonCode}</span>
+                </span>
+                <StatusPill tone={h.status === 'CLOSED' ? 'green' : 'amber'}>{h.status}</StatusPill>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-sm text-slate-400">Open returns above can be resumed — including finished outcomes waiting to be closed.</p>
+        </Dashlet>
+        </div>
       ) : null}
 
       {sale && (step === 1 || (doc && doc.return.status === 'RECEIVED')) ? (

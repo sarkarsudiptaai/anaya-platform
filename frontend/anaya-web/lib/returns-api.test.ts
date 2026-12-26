@@ -274,3 +274,10 @@ describe('currentUserId', () => {
     await expect(currentUserId()).resolves.toBeNull();
   });
 });
+import { RESUMABLE_RETURN_STATUSES } from './returns-api';
+describe('resumable return statuses', () => {
+  it('includes outcome statuses so Close is reachable after refresh', () => {
+    expect([...RESUMABLE_RETURN_STATUSES]).toEqual(expect.arrayContaining(
+      ['RECEIVED', 'UNDER_INSPECTION', 'RESTOCKED', 'EXCHANGED', 'REFUNDED', 'DISPOSED']));
+  });
+});

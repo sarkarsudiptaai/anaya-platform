@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  creditWithinLimit, maskPhone, maxRedeemablePoints, normalizePhone,
-  parsePointsTenderReference, pointsTenderReference, pointsValueRupees,
-  requiresCustomer,
+  campaignActionsFor, creditWithinLimit, customerActivatable,
+  customerDeactivatable, customerEditable, maskPhone, maxRedeemablePoints,
+  normalizePhone, parsePointsTenderReference, pointsTenderReference,
+  pointsValueRupees, requiresCustomer,
 } from './customer-shared';
 
 describe('phone-first identity helpers', () => {
@@ -42,5 +43,22 @@ describe('points and udhaar bounds', () => {
     expect(parsePointsTenderReference('PTS:other:100', saleId)).toBeNull();
     expect(requiresCustomer('CREDIT')).toBe(true);
     expect(requiresCustomer('CASH')).toBe(false);
+  });
+});
+
+describe('customer/campaign status gating mirrors the backend', () => {
+  it('MERGED/ERASED customers are not editable or status-changeable', () => {
+    expect(customerEditable('ACTIVE')).toBe(true);
+    expect(customerEditable('MERGED')).toBe(false);
+    expect(customerEditable('ERASED')).toBe(false);
+    expect(customerActivatable('INACTIVE')).toBe(true);
+    expect(customerActivatable('ACTIVE')).toBe(false);
+    expect(customerDeactivatable('ACTIVE')).toBe(true);
+    expect(customerDeactivatable('INACTIVE')).toBe(false);
+  });
+  it('campaign buttons follow DRAFT/ACTIVE/ENDED', () => {
+    expect(campaignActionsFor('DRAFT')).toEqual(['activate', 'end']);
+    expect(campaignActionsFor('ACTIVE')).toEqual(['issue-coupons', 'end']);
+    expect(campaignActionsFor('ENDED')).toEqual([]);
   });
 });

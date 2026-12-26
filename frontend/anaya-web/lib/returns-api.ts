@@ -535,9 +535,13 @@ export function todayDate(): string {
 
 export type OpenReturn = { doc: ReturnDoc; sale: SaleWithLines };
 
-/** Open returns (RECEIVED / UNDER_INSPECTION) with doc + source sale, so refresh can resume. */
+/** Resumable returns incl. outcome statuses, so Close stays reachable
+ * after a refresh (RESTOCKED/EXCHANGED/REFUNDED/DISPOSED → close). */
+export const RESUMABLE_RETURN_STATUSES = [
+  'RECEIVED', 'UNDER_INSPECTION', 'RESTOCKED', 'EXCHANGED', 'REFUNDED', 'DISPOSED',
+] as const;
 export async function getOpenReturns(): Promise<OpenReturn[]> {
-  const lists = await Promise.all(['RECEIVED','UNDER_INSPECTION'].map((status) =>
+  const lists = await Promise.all([...RESUMABLE_RETURN_STATUSES].map((status) =>
     get<Paged<ReturnItem>>(`/returns/api/returns?status=${status}&page=1&pageSize=20`)));
   if (lists.some((l) => !l.live || l.data === null)) return [];
   const items = lists.flatMap((l) => l.data?.items ?? []);
@@ -552,4 +556,10 @@ export async function getOpenReturns(): Promise<OpenReturn[]> {
     out.push({ doc, sale: { sale: sale.data, lines: lines.data.items, payments: payments.data.items, skuNames } });
   }
   return out;
+}
+
+/** Recent returns history (all statuses, most recent page) for the list. */
+export async function getReturnsHistory(): Promise<ReturnItem[]> {
+  const r = await get<Paged<ReturnItem>>('/returns/api/returns?page=1&pageSize=20');
+  return r.live && r.data !== null ? r.data.items : [];
 }

@@ -64,3 +64,7 @@ export function parseMapping(text: string): Record<string, string> | null {
   }
   return Object.keys(mapping).length > 0 ? mapping : null;
 }
+
+export const DELIVERY_STATUSES = [
+  'PENDING', 'RETRYING', 'DELIVERED', 'FAILED', 'DEAD_LETTER',
+] as const;

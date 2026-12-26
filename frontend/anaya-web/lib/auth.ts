@@ -11,19 +11,28 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { io } from 'next/cache';
 
-import { callbackUrl } from './config';
+import { callbackUrl, config } from './config';
 import {
   buildKeycloakAuthorizeUrl,
   buildKeycloakLogoutUrl,
 } from './auth-url';
 import {
   ACCESS_TOKEN_COOKIE,
+  OAUTH_STATE_COOKIE,
   REFRESH_TOKEN_COOKIE,
   gatewayJson,
   getAccessToken,
   getRefreshToken,
+  refreshSession,
 } from './gateway';
-import { decodeSession, isExpired, type SessionUser } from './session';
+import {
+  decodeSession,
+  isExpired,
+  landingPath,
+  type SessionUser,
+} from './session';
+
+export { OAUTH_STATE_COOKIE };
 
 /** Platform token pair, exactly as Identity returns it (AuthResponse). */
 export type AuthTokens = {
@@ -36,25 +45,12 @@ export type AuthTokens = {
   permissions: string[];
 };
 
-/** Refresh tokens live 7 days (Identity default). */
-export const REFRESH_TOKEN_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
-
-/** Cookie flags for the token pair: httpOnly, path /, lax, secure in prod. */
-export function authCookieOptions(maxAgeSeconds: number): {
-  path: string;
-  httpOnly: boolean;
-  sameSite: 'lax';
-  secure: boolean;
-  maxAge: number;
-} {
-  return {
-    path: '/',
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
-    maxAge: maxAgeSeconds,
-  };
-}
+/** Refresh-token cookie lifetime + flags live in lib/gateway (shared with
+ * the refresh path); re-exported here for the auth routes. */
+export {
+  REFRESH_TOKEN_MAX_AGE_SECONDS,
+  authCookieOptions,
+} from './gateway';
 
 /** Keycloak authorize URL — the browser is sent here to sign in. */
 export { buildKeycloakAuthorizeUrl };
@@ -99,27 +95,94 @@ export async function exchangeCodeForTokens(
 }
 
 /**
- * Rotate the token pair with the refresh cookie. Returns the new pair, or
- * null when there is no refresh token or Identity refuses it (revoked,
- * expired, reused). The caller sets the new cookies.
+ * Rotate the token pair with the refresh cookie (single-flight in
+ * lib/gateway — Identity treats reuse of a rotated token as theft).
+ * Returns the new pair, or null when there is no refresh token or
+ * Identity refuses it (revoked, expired, reused).
  */
 export async function refreshAccessToken(): Promise<AuthTokens | null> {
-  const refreshToken = await getRefreshToken();
-  if (!refreshToken) return null;
-  const result = await gatewayJson<AuthTokens>('/identity/api/auth/refresh', {
-    method: 'POST',
-    body: JSON.stringify({ refreshToken }),
-  });
-  if (!result.ok || !result.data) return null;
-  return result.data;
+  const pair = await refreshSession();
+  if (!pair) return null;
+  return {
+    accessToken: pair.accessToken,
+    refreshToken: pair.refreshToken,
+    expiresInSeconds: pair.expiresInSeconds,
+    userId: pair.userId ?? '',
+    tenantId: pair.tenantId ?? '',
+    roles: pair.roles ?? [],
+    permissions: pair.permissions ?? [],
+  };
 }
 
-/** Sign out: clear both token cookies, then leave Keycloak too. */
+/** Where this token pair lands after sign-in — by role (landingPath),
+ * falling back to the roles Identity returned when claims don't decode. */
+export function landingPathForTokens(tokens: AuthTokens): string {
+  const session = decodeSession(tokens.accessToken);
+  if (session) return landingPath(session);
+  return landingPath({
+    userId: tokens.userId,
+    name: '',
+    email: '',
+    tenantId: tokens.tenantId,
+    roles: tokens.roles,
+    permissions: tokens.permissions,
+    storeIds: [],
+    expiresAt: null,
+  });
+}
+
+async function postIdentityLogout(
+  refreshToken: string,
+  accessToken: string | undefined,
+): Promise<number> {
+  try {
+    // Direct fetch with explicit tokens: after a rotation the cookie jar
+    // may still hand back the expired access token in this request.
+    const res = await fetch(`${config.gatewayUrl}/identity/api/auth/logout`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      },
+      body: JSON.stringify({ refreshToken }),
+      cache: 'no-store',
+    });
+    return res.status;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Revoke the refresh token at Identity BEFORE the cookies are cleared
+ * (POST /identity/api/auth/logout, authenticated). When the access
+ * token has already expired the first call 401s, so rotate once and
+ * revoke the new pair instead. Best-effort: sign-out must still clear
+ * the local cookies and end the Keycloak session when Identity is
+ * unreachable — a stuck sign-out is worse than a refresh token that
+ * expires on its own.
+ */
+export async function revokeRefreshToken(): Promise<void> {
+  const refreshToken = await getRefreshToken();
+  if (!refreshToken) return;
+  const status = await postIdentityLogout(
+    refreshToken,
+    await getAccessToken(),
+  );
+  if (status === 401) {
+    const pair = await refreshSession();
+    if (pair) await postIdentityLogout(pair.refreshToken, pair.accessToken);
+  }
+}
+
+/** Sign out: revoke at Identity, clear both token cookies, leave Keycloak. */
 export async function logout(): Promise<void> {
   'use server';
+  await revokeRefreshToken();
   const jar = await cookies();
   jar.delete(ACCESS_TOKEN_COOKIE);
   jar.delete(REFRESH_TOKEN_COOKIE);
+  jar.delete(OAUTH_STATE_COOKIE);
   redirect(buildKeycloakLogoutUrl());
 }
 

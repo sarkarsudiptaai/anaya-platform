@@ -60,3 +60,65 @@ export function parseJsonRows(text: string): { rows: Record<string, string>[]; e
     return { rows };
   } catch { return { rows: [], error: 'Invalid JSON.' }; }
 }
+
+export type Payable = {
+  id: string; supplierId: string; invoiceId: string; amount: number;
+  dueDate: string; status: string;
+};
+export type Receivable = {
+  id: string; b2bCustomerId: string | null; orderId: string | null;
+  amount: number; dueDate: string; status: string;
+};
+
+/** Outstanding on a payable: amount minus what ageing says was paid.
+ * Without an ageing row the full amount is the honest figure. */
+export function payableOutstanding(
+  payable: Payable, ageingAp: Ageing | null,
+): number {
+  const row = ageingAp?.rows.find((r) => r.id === payable.id);
+  return row ? Math.max(0, row.outstanding) : payable.amount;
+}
+
+/** Payables a payment proposal may target: not PAID, money still owed.
+ * The backend also refuses a gross above outstanding. */
+export function openPayables(
+  payables: Payable[], ageingAp: Ageing | null,
+): { payable: Payable; outstanding: number }[] {
+  return payables
+    .filter((p) => p.status !== 'PAID')
+    .map((payable) => ({ payable, outstanding: payableOutstanding(payable, ageingAp) }))
+    .filter((x) => x.outstanding > 0)
+    .sort((a, b) => a.payable.dueDate.localeCompare(b.payable.dueDate));
+}
+
+/** Party display name from an id→name map; unresolved ids are labelled
+ * as such (short id) rather than presented as a name. */
+export function partyLabel(
+  partyId: string | null, names: Record<string, string>,
+): string {
+  if (!partyId) return '—';
+  return names[partyId] ?? `Unresolved party ${partyId.slice(0, 8)}…`;
+}
+
+export type InvoiceRegisterRow = {
+  id: string; documentType: string; documentId: string;
+  documentNumber: string | null; taxableValue: number; cgst: number;
+  sgst: number; igst: number; cess: number; placeOfSupply: string | null;
+  counterpartyGstin: string | null; scheme: string | null; period: string;
+};
+
+export function invoiceRegisterTotals(rows: InvoiceRegisterRow[]) {
+  return rows.reduce((t, r) => ({
+    taxableValue: t.taxableValue + r.taxableValue,
+    tax: t.tax + r.cgst + r.sgst + r.igst + r.cess,
+  }), { taxableValue: 0, tax: 0 });
+}
+
+/** A filing can be marked filed only once generated and not yet FILED
+ * (FileReturnAsync refuses ungenerated and re-filing). */
+export function filingFileable(filing: Filing): boolean {
+  return filing.status !== 'FILED' && filing.generatedAt !== null;
+}
+export function filingExportable(filing: Filing): boolean {
+  return filing.generatedAt !== null;
+}

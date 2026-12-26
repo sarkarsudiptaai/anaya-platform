@@ -1,4 +1,7 @@
-// Products (SKUs) — list, create, edit, deactivate, guarded delete.
+// Products (SKUs) — list, create, edit, deactivate, reactivate. There
+// is no delete: the backend deactivates SKUs (history/returns keep
+// working) and reactivates via lifecycle ACTIVE. Writes are gated on
+// catalog.write (canWrite); read-only roles see the list only.
 // A product needs an existing category and unit first (the services
 // refuse a SKU without them), and its code never changes after creation.
 // Prices do NOT live here — a SKU has no price; prices live in Pricing.
@@ -11,11 +14,11 @@ import type { Brand, Sku } from '@/lib/api';
 import type { Category, Uom } from '@/lib/catalog-api';
 import {
   deactivateSkuAction,
-  deleteSkuAction,
+  reactivateSkuAction,
   saveSkuAction,
   type CatalogMode,
 } from './actions';
-import { DeleteConfirm, Field, FormError, SelectField } from './shared';
+import { Field, FormError, SelectField } from './shared';
 import EmptyState from '@/components/ui/EmptyState';
 import StatusPill from '@/components/ui/StatusPill';
 
@@ -25,15 +28,18 @@ export default function SkuManager({
   categories,
   brands,
   uoms,
+  canWrite = false,
 }: {
   mode: CatalogMode;
   skus: Sku[];
   categories: Category[];
   brands: Brand[];
   uoms: Uom[];
+  /** catalog.write (live) — demo mode is writable in the demo store. */
+  canWrite?: boolean;
 }) {
+  const writable = mode === 'demo' || canWrite;
   const [editing, setEditing] = useState<Sku | 'new' | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<Sku | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [formKey, setFormKey] = useState(0);
@@ -58,18 +64,6 @@ export default function SkuManager({
     setFormKey((k) => k + 1);
   }
 
-  async function confirmDelete(): Promise<void> {
-    if (!deleteTarget) return;
-    setError(null);
-    setBusy(true);
-    const result = await deleteSkuAction(mode, deleteTarget.id);
-    setBusy(false);
-    setDeleteTarget(null);
-    if (!result.ok) {
-      setError(result.error ?? 'The delete did not go through — try again.');
-    }
-  }
-
   async function deactivate(sku: Sku): Promise<void> {
     setError(null);
     setBusy(true);
@@ -77,6 +71,16 @@ export default function SkuManager({
     setBusy(false);
     if (!result.ok) {
       setError(result.error ?? 'The deactivation did not go through — try again.');
+    }
+  }
+
+  async function reactivate(sku: Sku): Promise<void> {
+    setError(null);
+    setBusy(true);
+    const result = await reactivateSkuAction(mode, sku.id);
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.error ?? 'The reactivation did not go through — try again.');
     }
   }
 
@@ -96,17 +100,23 @@ export default function SkuManager({
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => {
-            setError(null);
-            setEditing('new');
-          }}
-          className="rounded-md bg-accent px-4 py-2 text-sm font-bold text-on-accent disabled:opacity-50"
-        >
-          Add a product
-        </button>
+        {writable ? (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setError(null);
+              setEditing('new');
+            }}
+            className="rounded-md bg-accent px-4 py-2 text-sm font-bold text-on-accent disabled:opacity-50"
+          >
+            Add a product
+          </button>
+        ) : (
+          <span className="text-sm text-muted">
+            Read-only — changing products needs the catalog.write permission.
+          </span>
+        )}
         {mode === 'demo' ? (
           <span className="text-sm text-muted">
             Demo — saves land in the demo store, not the services.
@@ -251,40 +261,42 @@ export default function SkuManager({
                     )}
                   </td>
                   <td className="px-4 py-2">
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => {
-                          setError(null);
-                          setEditing(sku);
-                        }}
-                        className="rounded-md border border-panel-border px-2 py-1 text-xs font-semibold text-ink-strong disabled:opacity-50"
-                      >
-                        Edit
-                      </button>
-                      {sku.isActive ? (
+                    {writable ? (
+                      <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
                           disabled={busy}
-                          onClick={() => deactivate(sku)}
+                          onClick={() => {
+                            setError(null);
+                            setEditing(sku);
+                          }}
                           className="rounded-md border border-panel-border px-2 py-1 text-xs font-semibold text-ink-strong disabled:opacity-50"
                         >
-                          Deactivate
+                          Edit
                         </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => {
-                          setError(null);
-                          setDeleteTarget(sku);
-                        }}
-                        className="rounded-md border border-panel-border px-2 py-1 text-xs text-slate-300 hover:border-danger hover:text-danger-soft disabled:opacity-50"
-                      >
-                        Delete
-                      </button>
-                    </div>
+                        {sku.isActive ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => deactivate(sku)}
+                            className="rounded-md border border-panel-border px-2 py-1 text-xs font-semibold text-ink-strong disabled:opacity-50"
+                          >
+                            Deactivate
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => reactivate(sku)}
+                            className="rounded-md border border-panel-border px-2 py-1 text-xs font-semibold text-ink-strong disabled:opacity-50"
+                          >
+                            Reactivate
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="text-xs text-muted">—</span>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -292,14 +304,6 @@ export default function SkuManager({
           </table>
         </div>
       )}
-
-      {deleteTarget ? (
-        <DeleteConfirm
-          label={`the product “${deleteTarget.name}”`}
-          onConfirm={confirmDelete}
-          onCancel={() => setDeleteTarget(null)}
-        />
-      ) : null}
     </div>
   );
 }

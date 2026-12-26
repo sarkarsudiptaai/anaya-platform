@@ -22,6 +22,7 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
   { label: 'Receive stock', href: '/app/stock/receive', group: 'Stock', permission: 'procurement.read', keywords: 'grn purchase receive supplier qc' },
   { label: 'Check stock', href: '/app/stock/check', group: 'Stock', permission: 'inventory.read', keywords: 'stock atp balance ledger sku barcode' },
   { label: 'Stock depth', href: '/app/stock/depth', group: 'Stock', permission: 'inventory.read', keywords: 'batch fefo recall replenishment allocation valuation' },
+  { label: 'Warehouse', href: '/app/stock/warehouse', group: 'Stock', permission: 'warehouse.read', keywords: 'warehouse location transfer pick putaway dispatch receive' },
   { label: 'Handheld scanning', href: '/app/handheld', group: 'Stock', permission: 'pos.handheld.read', keywords: 'scan handheld count pick label price check' },
   { label: 'Finance books', href: '/app/finance', group: 'Money', permission: 'finance.read', keywords: 'finance day book payable receivable bank gift card' },
   { label: 'GST & ITC', href: '/app/gst', group: 'Money', permission: 'gst.read', keywords: 'gst gstr itc e-invoice e-way tax' },
@@ -32,6 +33,7 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
   { label: 'Business reports', href: '/app/reporting', group: 'Data & Insight', permission: 'reporting.read', keywords: 'report kpi dashboard export schedule' },
   { label: 'Production', href: '/app/production', group: 'Data & Insight', permission: 'production.read', keywords: 'production bom work order mrp subcontract costing' },
   { label: 'Administration & config', href: '/app/admin', group: 'Platform', permission: 'platform.config.read', keywords: 'admin config flags numbering workflow approval template' },
+  { label: 'Team & roles', href: '/app/admin/team', group: 'Platform', permission: 'identity.users.manage', keywords: 'team users roles permissions staff invite people access' },
   { label: 'Integration & webhooks', href: '/app/integration', group: 'Platform', permission: 'integration.read', keywords: 'integration webhook adapter import export dlq marketplace payment logistics bank sso' },
   { label: 'Tills & devices', href: '/app/devices', group: 'Platform', permission: 'pos.device.read', keywords: 'device till enrol fleet sync' },
   { label: 'Audit & history', href: '/app/audit', group: 'Platform', permission: 'exceptions.read', keywords: 'audit history who when change log receipts' },
@@ -57,16 +59,40 @@ export function searchModules(query: string, permissions: string[],
     || e.group.toLowerCase().includes(q));
 }
 
-/** Route an entity-looking query to its owning screen. */
+/**
+ * Route an entity-looking query to its owning screen, with the query
+ * parameter that screen actually honours: customers reads ?search=
+ * (phone-first search), stock/check reads ?q= (name/code/barcode
+ * filter). Document prefixes go to the screen that owns the document —
+ * never back to /app/search itself. The owning screens do not all
+ * pre-fill the document number yet, so the label says where it opens.
+ */
 export function entityRoute(query: string): { label: string; href: string } | null {
   const q = query.trim();
   if (!q) return null;
-  if (/^\d{10}$/.test(q.replace(/\D/g, '')) && q.replace(/\D/g, '').length === 10)
-    return { label: `Customer by phone ${q}`, href: `/app/customers?phone=${encodeURIComponent(q)}` };
+  const digits = q.replace(/\D/g, '');
+  // Indian mobile: 10 digits, optionally with +91 / 0 prefix. Checked
+  // before barcode so a phone never lands in stock.
+  if (/^(\+91|91|0)?[6-9]\d{9}$/.test(q.replace(/[\s-]/g, ''))) {
+    const phone = digits.slice(-10);
+    return {
+      label: `Customer by phone ${phone}`,
+      href: `/app/customers?search=${encodeURIComponent(phone)}`,
+    };
+  }
   if (/^\d{8,14}$/.test(q))
-    return { label: `Barcode ${q} in catalog/stock`, href: `/app/stock/check?q=${encodeURIComponent(q)}` };
-  if (/^(INV|BILL|RET|PO|ORD)[-/]/i.test(q))
-    return { label: `Document ${q}`, href: `/app/search?q=${encodeURIComponent(q)}` };
+    return { label: `Barcode ${q} in stock`, href: `/app/stock/check?q=${encodeURIComponent(q)}` };
+  const doc = /^(INV|BILL|RET|PO|ORD)[-/]/i.exec(q);
+  if (doc) {
+    const prefix = doc[1].toUpperCase();
+    const encoded = encodeURIComponent(q);
+    if (prefix === 'PO')
+      return { label: `Purchase order ${q} in Receive stock`, href: `/app/stock/receive?q=${encoded}` };
+    if (prefix === 'ORD')
+      return { label: `Order ${q} in Orders & delivery`, href: `/app/orders?q=${encoded}` };
+    // INV / BILL / RET: the return screen owns bill lookup.
+    return { label: `Bill ${q} in Handle a return`, href: `/app/pos/return?q=${encoded}` };
+  }
   return null;
 }
 

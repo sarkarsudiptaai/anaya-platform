@@ -10,6 +10,7 @@ import {
   listReferenceCodes, listStockPolicies, listTemplates, listTenantKpis, listWorkflows,
 } from '@/lib/platform-api';
 import { getSessionUser } from '@/lib/auth';
+import { sectionStateOf } from '@/lib/section-state';
 
 export default function AdminPage() {
   return (
@@ -30,20 +31,12 @@ async function AdminContent() {
     listFiscalPeriods(), listAttributes(), listPricingRules(), listStockPolicies(),
     listTenantKpis(),
   ]);
-  const live = config.live;
   return (
     <div>
       <PageHeader
         title="Administration & domain configuration"
-        subtitle="Templates, feature flags, numbering, approvals, workflows, calendar, attributes, tax and pricing engines — one build, configured per tenant."
+        subtitle="Templates, feature flags, numbering, approvals, workflows, calendar, attributes, tax and pricing engines — one build, configured per tenant. Each section reports its own load error."
       />
-      {!live && (
-        <div role="status" className="mb-4 rounded-lg border border-amber-500 bg-amber-500/10 px-4 py-2 text-sm font-semibold text-amber-300">
-          {config.kind === 'forbidden'
-            ? 'You do not have permission to view platform configuration (platform.config.read).'
-            : 'Backend unreachable — no configuration shown rather than demo values.'}
-        </div>
-      )}
       <AdminClient data={{
         config: config.data,
         templates: templates.data ?? [],
@@ -59,6 +52,17 @@ async function AdminContent() {
         stockPolicies: stockPolicies.data ?? [],
         tenantKpis: tenantKpis.data?.items ?? [],
         permissions,
+        errors: {
+          config: sectionStateOf(config), templates: sectionStateOf(templates),
+          series: sectionStateOf(series), chains: sectionStateOf(chains),
+          requests: sectionStateOf(requests), workflows: sectionStateOf(workflows),
+          referenceCodes: sectionStateOf(referenceCodes),
+          calendar: sectionStateOf(calendar), periods: sectionStateOf(periods),
+          attributes: sectionStateOf(attributes),
+          pricingRules: sectionStateOf(pricingRules),
+          stockPolicies: sectionStateOf(stockPolicies),
+          tenantKpis: sectionStateOf(tenantKpis),
+        },
       }} />
     </div>
   );

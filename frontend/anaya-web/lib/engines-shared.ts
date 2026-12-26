@@ -95,3 +95,115 @@ export function severityTone(severity: string | null): string {
     default: return 'text-slate-300';
   }
 }
+
+export const SEVERITIES = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as const;
+
+// --- Planning: replenishment suggestions + OTB (backend DTOs) ---
+export type ReplenishmentSuggestion = {
+  id: string; skuId: string; storeId: string; suggestedQty: number;
+  reason: string | null; status: string; approvedBy: string | null;
+  createdAt: string; updatedAt: string; version: number;
+};
+export type OtbBudget = {
+  id: string; period: string; categoryId: string | null;
+  budgetAmount: number; spentAmount: number;
+  createdAt?: string; updatedAt?: string; version?: number;
+};
+/** Commitment created this session (backend has release but NO list endpoint). */
+export type OtbCommitment = {
+  id: string; otbBudgetId: string; purchaseOrderId: string;
+  amount: number; decision: string; status: string;
+};
+/** Lifecycle PENDING → APPROVED/REJECTED, APPROVED → ORDERED. */
+export function suggestionActions(status: string): string[] {
+  if (status === 'PENDING') return ['approve', 'reject'];
+  if (status === 'APPROVED') return ['mark-ordered'];
+  return [];
+}
+
+// --- Exceptions: cases + notes ---
+export type ExceptionCaseRow = {
+  id: string; caseNumber: string; title: string; status: string;
+  severity: string | null; ruleCode: string | null;
+  assignedTo: string | null; slaDueAt: string | null;
+  escalationLevel: number; sourceType?: string; openedAt?: string;
+};
+export type CaseNote = {
+  id: string; caseId: string; author: string; note: string; createdAt: string;
+};
+/** OPEN → INVESTIGATING → RESOLVED → CLOSED (resolve also from OPEN). */
+export function caseActions(status: string): string[] {
+  switch (status) {
+    case 'OPEN': return ['assign', 'start-investigation', 'resolve'];
+    case 'INVESTIGATING': return ['assign', 'resolve'];
+    case 'RESOLVED': return ['close'];
+    default: return [];
+  }
+}
+
+/** Validate a user-entered before/after JSON pair + explain. No fabrication:
+ * both images and the explanation must be typed by the proposer. */
+export function validateProposal(beforeJson: string, afterJson: string, explain: string):
+  { error?: string } {
+  if (!beforeJson.trim()) return { error: 'Before image (JSON) is required — enter the current value.' };
+  if (!afterJson.trim()) return { error: 'After image (JSON) is required — enter the proposed value.' };
+  try { JSON.parse(beforeJson); } catch { return { error: 'Before image is not valid JSON.' }; }
+  try { JSON.parse(afterJson); } catch { return { error: 'After image is not valid JSON.' }; }
+  if (beforeJson.trim() === afterJson.trim())
+    return { error: 'Before and after are identical — nothing to approve.' };
+  if (!explain.trim()) return { error: 'Explain is required — why is this change proposed?' };
+  return {};
+}
+
+const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function isGuid(value: string): boolean { return GUID_RE.test(value.trim()); }
+
+// --- Production: work orders, BOMs, work centres (backend DTOs) ---
+export type WorkOrder = {
+  id: string; woNumber: string; bomId: string; fgSkuId: string;
+  storeId: string; qtyPlanned: number; qtyProduced: number; status: string;
+  plannedStart: string; plannedEnd: string | null;
+};
+export type Bom = {
+  id: string; fgSkuId: string; version: number; status: string;
+  effectiveFrom: string | null;
+  lines?: { id: string; rawSkuId: string; qtyPerUnit: number; scrapPct: number | null }[];
+};
+export type WorkCentre = {
+  id: string; code: string; name: string; capacityPerDay: number | null;
+};
+/** DRAFT→RELEASED→IN_PROGRESS→QC_PENDING→COMPLETED→CLOSED; cancel early. */
+export function workOrderActions(status: string): string[] {
+  switch (status) {
+    case 'DRAFT': return ['release', 'cancel'];
+    case 'RELEASED': return ['start', 'cancel'];
+    case 'IN_PROGRESS': return ['submit-for-qc', 'cancel'];
+    case 'QC_PENDING': return ['complete'];
+    case 'COMPLETED': return ['close'];
+    default: return [];
+  }
+}
+export const SUBCONTRACT_LEGS = [
+  'MATERIAL_ISSUE', 'FG_RECEIPT', 'SCRAP_RECEIPT', 'BYPRODUCT_RECEIPT', 'MATERIAL_RETURN',
+] as const;
+
+/** Parse BOM lines: one per line "rawSkuId, qtyPerUnit[, scrapPct]". */
+export function parseBomLines(text: string): {
+  lines: { rawSkuId: string; uomId: null; qtyPerUnit: number; scrapPct: number | null }[];
+  error?: string;
+} {
+  const lines = [];
+  for (const raw of text.split('\n').map((l) => l.trim()).filter(Boolean)) {
+    const [rawSkuId, qty, scrap] = raw.split(',').map((s) => s?.trim());
+    if (!rawSkuId || !isGuid(rawSkuId))
+      return { lines: [], error: `BOM line "${raw}": first field must be the raw SKU id (guid).` };
+    const qtyPerUnit = Number(qty);
+    if (!Number.isFinite(qtyPerUnit) || qtyPerUnit <= 0)
+      return { lines: [], error: `BOM line "${raw}": qtyPerUnit must be > 0.` };
+    const scrapPct = scrap === undefined || scrap === '' ? null : Number(scrap);
+    if (scrapPct !== null && (!Number.isFinite(scrapPct) || scrapPct < 0))
+      return { lines: [], error: `BOM line "${raw}": scrapPct must be >= 0.` };
+    lines.push({ rawSkuId, uomId: null, qtyPerUnit, scrapPct });
+  }
+  return { lines };
+}

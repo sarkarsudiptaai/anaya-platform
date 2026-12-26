@@ -265,3 +265,31 @@ export function attachDemoCustomer(
   state.sale = { ...state.sale, customerId, customerPhone };
   return state;
 }
+
+/** Remove an AUTHORISED demo tender entered in error (DRAFT only). */
+export function removeDemoPayment(saleId: string, paymentId: string): DemoSaleState | null {
+  const state = store.sales.get(saleId);
+  if (!state || state.sale.status !== 'DRAFT') return null;
+  const payment = state.payments.find((p) => p.id === paymentId);
+  if (!payment || payment.status !== 'AUTHORISED') return null;
+  state.payments = state.payments.filter((p) => p.id !== paymentId);
+  return state;
+}
+
+/** Mark an AUTHORISED demo tender FAILED (terminal, never counts). */
+export function failDemoPayment(saleId: string, paymentId: string): DemoSaleState | null {
+  const state = store.sales.get(saleId);
+  if (!state) return null;
+  const payment = state.payments.find((p) => p.id === paymentId);
+  if (!payment || payment.status !== 'AUTHORISED') return null;
+  payment.status = 'FAILED';
+  payment.updatedAt = nowIso();
+  payment.version += 1;
+  return state;
+}
+
+/** DRAFT demo sales for a session (resume after refresh). */
+export function getDemoDraftSales(sessionId: string): Sale[] {
+  return getDemoTodaySales().filter(
+    (s) => s.daySessionId === sessionId && s.status === 'DRAFT');
+}

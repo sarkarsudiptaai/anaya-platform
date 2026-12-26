@@ -8,6 +8,7 @@
 import { revalidatePath } from 'next/cache';
 
 import type { Brand, Sku } from '@/lib/api';
+import { getSessionUser } from '@/lib/auth';
 import {
   createBrand,
   createCategory,
@@ -15,9 +16,9 @@ import {
   createUom,
   deleteBrand,
   deleteCategory,
-  deleteSku,
   deleteUom,
   deactivateSku,
+  reactivateSku,
   updateBrand,
   updateCategory,
   updateSku,
@@ -25,6 +26,7 @@ import {
   type Category,
   type Uom,
 } from '@/lib/catalog-api';
+import { hasPermission } from '@/lib/session';
 import {
   demoCreateBrand,
   demoCreateCategory,
@@ -33,8 +35,8 @@ import {
   demoDeactivateSku,
   demoDeleteBrand,
   demoDeleteCategory,
-  demoDeleteSku,
   demoDeleteUom,
+  demoReactivateSku,
   demoUpdateBrand,
   demoUpdateCategory,
   demoUpdateSku,
@@ -228,6 +230,21 @@ export async function deleteUomAction(
 }
 
 // ---- SKUs ----
+// No delete action: the backend has no SKU DELETE. Deactivate +
+// reactivate (lifecycle ACTIVE) only. Live writes require
+// catalog.write here as well as in Catalog itself.
+
+async function requireCatalogWrite(
+  mode: CatalogMode,
+): Promise<string | null> {
+  if (mode === 'demo') return null;
+  const session = await getSessionUser();
+  if (!session) return 'Your sign-in has run out — log in again and retry.';
+  if (!hasPermission(session, 'catalog.write')) {
+    return 'Your role cannot change products (catalog.write) — ask the shop owner.';
+  }
+  return null;
+}
 
 export async function saveSkuAction(
   mode: CatalogMode,
@@ -258,6 +275,8 @@ export async function saveSkuAction(
     hsnCode: hsnCode === '' ? null : hsnCode,
     barcode: barcode === '' ? null : barcode,
   };
+  const denied = await requireCatalogWrite(mode);
+  if (denied) return fail(denied);
   if (mode === 'demo') {
     const result =
       id === ''
@@ -274,23 +293,27 @@ export async function saveSkuAction(
   return { ok: true };
 }
 
-export async function deleteSkuAction(
-  mode: CatalogMode,
-  id: string,
-): Promise<CatalogActionResult> {
-  if (mode === 'demo') return fromDemo(demoDeleteSku(id));
-  const result = await deleteSku(id);
-  if (!result.ok) return fail(result.error ?? errorForStatus(result.status, 'delete'));
-  revalidatePath('/app/catalog/skus');
-  return { ok: true };
-}
-
 export async function deactivateSkuAction(
   mode: CatalogMode,
   id: string,
 ): Promise<CatalogActionResult> {
+  const denied = await requireCatalogWrite(mode);
+  if (denied) return fail(denied);
   if (mode === 'demo') return fromDemo(demoDeactivateSku(id));
   const result = await deactivateSku(id);
+  if (!result.ok) return fail(result.error ?? errorForStatus(result.status, 'save'));
+  revalidatePath('/app/catalog/skus');
+  return { ok: true };
+}
+
+export async function reactivateSkuAction(
+  mode: CatalogMode,
+  id: string,
+): Promise<CatalogActionResult> {
+  const denied = await requireCatalogWrite(mode);
+  if (denied) return fail(denied);
+  if (mode === 'demo') return fromDemo(demoReactivateSku(id));
+  const result = await reactivateSku(id);
   if (!result.ok) return fail(result.error ?? errorForStatus(result.status, 'save'));
   revalidatePath('/app/catalog/skus');
   return { ok: true };

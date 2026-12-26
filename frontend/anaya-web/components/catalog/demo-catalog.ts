@@ -368,19 +368,23 @@ export function demoUpdateSku(
   return { ok: true, item };
 }
 
-export function demoDeleteSku(id: string): DemoSaveResult<null> {
-  if (!skus.some((s) => s.id === id)) {
-    return { ok: false, error: 'That product no longer exists in the demo data.' };
-  }
-  skus = skus.filter((s) => s.id !== id);
-  return { ok: true, item: null };
-}
+// No demoDeleteSku: SKUs are never hard-deleted, in demo or live —
+// deactivate/reactivate only, mirroring the backend contract.
 
 export function demoDeactivateSku(id: string): DemoSaveResult<Sku> {
   const found = skus.find((s) => s.id === id);
   if (!found) return { ok: false, error: 'That product no longer exists in the demo data.' };
   if (!found.isActive) return { ok: false, error: 'That product is already inactive.' };
   const item: Sku = { ...found, isActive: false, updatedAt: now(), version: found.version + 1 };
+  skus = skus.map((s) => (s.id === id ? item : s));
+  return { ok: true, item };
+}
+
+export function demoReactivateSku(id: string): DemoSaveResult<Sku> {
+  const found = skus.find((s) => s.id === id);
+  if (!found) return { ok: false, error: 'That product no longer exists in the demo data.' };
+  if (found.isActive) return { ok: false, error: 'That product is already active.' };
+  const item: Sku = { ...found, isActive: true, updatedAt: now(), version: found.version + 1 };
   skus = skus.map((s) => (s.id === id ? item : s));
   return { ok: true, item };
 }

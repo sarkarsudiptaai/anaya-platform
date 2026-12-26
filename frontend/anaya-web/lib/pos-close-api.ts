@@ -41,7 +41,7 @@ export type DaySummary = {
   expectedCash: number;
 };
 
-export type DaySummaryResult = { live: boolean; summary: DaySummary | null };
+export type DaySummaryResult = { live: boolean; status: number; kind: import('./session').GatewayKind; summary: DaySummary | null };
 
 export type CloseResult = {
   ok: boolean;
@@ -140,20 +140,21 @@ export async function getDaySummary(
   tillIds: string[],
 ): Promise<DaySummaryResult> {
   const open = await getOpenSession(tillIds);
-  if (!open.live) return { live: false, summary: null };
-  if (open.session === null) return { live: true, summary: null };
+  if (!open.live) return { live: false, status: open.status, kind: open.kind, summary: null };
+  if (open.session === null) return { live: true, status: 200, kind: 'live', summary: null };
   const session = open.session;
   const salesResult = await getAllTodaySales();
   if (!salesResult.live || salesResult.data === null) {
-    return { live: false, summary: null };
+    return { live: false, status: salesResult.status, kind: salesResult.kind, summary: null };
   }
   const sessionSales = todaySessionSales(session.id, salesResult.data);
   const completed = sessionSales.filter((s) => s.status === 'COMPLETED');
   const paymentResults = await Promise.all(
     completed.map((s) => getSalePayments(s.id)),
   );
-  if (paymentResults.some((r) => !r.live || r.data === null)) {
-    return { live: false, summary: null };
+  const failedPayment = paymentResults.find((r) => !r.live || r.data === null);
+  if (failedPayment) {
+    return { live: false, status: failedPayment.status, kind: failedPayment.kind, summary: null };
   }
   const paymentsBySale = new Map(
     completed.map((sale, i) => [
@@ -169,7 +170,7 @@ export async function getDaySummary(
     sale,
     payments: paymentsBySale.get(sale.id) ?? [],
   }));
-  return { live: true, summary: summariseDay(session, withPayments) };
+  return { live: true, status: 200, kind: 'live', summary: summariseDay(session, withPayments) };
 }
 
 /**

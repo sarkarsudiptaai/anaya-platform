@@ -59,9 +59,17 @@ async function CustomersContent({
       )}
       <CustomersClient
         customers={customers.data?.items ?? []}
+        customersError={customers.live ? null
+          : { kind: customers.kind, status: customers.status }}
         segments={segments.data?.items ?? []}
+        segmentsError={segments.live ? null
+          : { kind: segments.kind, status: segments.status }}
         campaigns={campaigns.data?.items ?? []}
+        campaignsError={campaigns.live ? null
+          : { kind: campaigns.kind, status: campaigns.status }}
         coupons={coupons.data?.items ?? []}
+        couponsError={coupons.live ? null
+          : { kind: coupons.kind, status: coupons.status }}
         permissions={effective}
         search={search}
       />

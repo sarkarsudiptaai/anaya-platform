@@ -14,6 +14,9 @@ import {
   addSalePayment,
   atpShortfallMessage,
   capturePayment,
+  failPayment,
+  getDraftSalesForSession,
+  removeSalePayment,
   completeSale,
   createSale,
   findAtpShortfall,
@@ -79,6 +82,9 @@ import {
   addDemoLine,
   addDemoPayment,
   captureDemoPayment,
+  failDemoPayment,
+  getDemoDraftSales,
+  removeDemoPayment,
   completeDemoSale,
   createDemoSale,
   attachDemoCustomer,
@@ -554,6 +560,75 @@ export async function capturePaymentAction(
   const refreshed = await refreshSaleState(saleId);
   if (!refreshed.ok || !refreshed.state) {
     return { ok: false, error: refreshed.error ?? 'Could not read the sale.' };
+  }
+  return { ok: true, state: refreshed.state };
+}
+
+
+/** Remove an AUTHORISED tender entered in error (DRAFT sale only). */
+export async function removePaymentAction(
+  mode: TillMode, saleId: string, paymentId: string,
+): Promise<TillActionResult> {
+  if (mode === 'demo') {
+    const state = removeDemoPayment(saleId, paymentId);
+    return state ? { ok: true, state }
+      : { ok: false, error: 'Only an authorised tender on an open sale can be removed.' };
+  }
+  const before = await refreshSaleState(saleId);
+  if (!before.ok || !before.state) return { ok: false, error: before.error ?? 'Could not read the sale.' };
+  const payment = before.state.payments.find((p) => p.id === paymentId);
+  if (!payment) return { ok: false, error: 'Payment not found.' };
+  if (payment.status !== 'AUTHORISED') {
+    return { ok: false, error: 'Only an authorised tender can be removed — captured money is refunded, not deleted.' };
+  }
+  const removed = await removeSalePayment(saleId, paymentId);
+  if (!removed.ok) return { ok: false, error: removed.error ?? 'Could not remove the tender.' };
+  const refreshed = await refreshSaleState(saleId);
+  return refreshed.ok && refreshed.state ? { ok: true, state: refreshed.state }
+    : { ok: false, error: refreshed.error ?? 'Could not read the sale.' };
+}
+
+/** Mark an AUTHORISED tender FAILED (terminal declined / did not go through). */
+export async function failPaymentAction(
+  mode: TillMode, saleId: string, paymentId: string,
+): Promise<TillActionResult> {
+  if (mode === 'demo') {
+    const state = failDemoPayment(saleId, paymentId);
+    return state ? { ok: true, state }
+      : { ok: false, error: 'Only an authorised payment can be marked failed.' };
+  }
+  const failed = await failPayment(paymentId);
+  if (!failed.ok) return { ok: false, error: failed.error ?? 'Could not mark the payment failed.' };
+  const refreshed = await refreshSaleState(saleId);
+  return refreshed.ok && refreshed.state ? { ok: true, state: refreshed.state }
+    : { ok: false, error: refreshed.error ?? 'Could not read the sale.' };
+}
+
+/** DRAFT sales for the open session — resume after refresh/navigation. */
+export async function listDraftSalesAction(
+  mode: TillMode, sessionId: string,
+): Promise<{ ok: boolean; error?: string; items: Sale[] }> {
+  if (mode === 'demo') return { ok: true, items: getDemoDraftSales(sessionId) };
+  const r = await getDraftSalesForSession(sessionId);
+  return r.live && r.data !== null ? { ok: true, items: r.data }
+    : { ok: false, error: 'Could not load draft sales.', items: [] };
+}
+
+/** Resume one DRAFT sale (lines + payments) into the till. */
+export async function resumeDraftSaleAction(
+  mode: TillMode, saleId: string,
+): Promise<TillActionResult> {
+  if (mode === 'demo') {
+    const state = getDemoSaleState(saleId);
+    return state && state.sale.status === 'DRAFT' ? { ok: true, state }
+      : { ok: false, error: 'That draft sale is no longer open.' };
+  }
+  const refreshed = await refreshSaleState(saleId);
+  if (!refreshed.ok || !refreshed.state) {
+    return { ok: false, error: refreshed.error ?? 'Could not read the sale.' };
+  }
+  if (refreshed.state.sale.status !== 'DRAFT') {
+    return { ok: false, error: 'That sale is no longer a draft.' };
   }
   return { ok: true, state: refreshed.state };
 }

@@ -11,7 +11,7 @@ import { io } from 'next/cache';
 
 import PageHeader from '@/components/ui/PageHeader';
 import ReturnFlow from '@/components/returns/ReturnFlow';
-import { getOpenReturns, probeReturnsBackend } from '@/lib/returns-api';
+import { getOpenReturns, getReturnsHistory, probeReturnsBackend } from '@/lib/returns-api';
 
 function DemoBadge() {
   return (
@@ -36,6 +36,7 @@ async function ReturnPageContent() {
   await io();
   const reachable = await probeReturnsBackend();
   const openReturns = reachable ? await getOpenReturns() : [];
+  const history = reachable ? await getReturnsHistory() : [];
   return (
     <div>
       <PageHeader
@@ -44,7 +45,7 @@ async function ReturnPageContent() {
         subtitle="A customer brings goods back. Be kind, be quick, and keep the goods aside until they are checked."
       />
       {!reachable ? <DemoBadge /> : null}
-      <ReturnFlow backendReachable={reachable} openReturns={openReturns} />
+      <ReturnFlow backendReachable={reachable} openReturns={openReturns} history={history} />
     </div>
   );
 }

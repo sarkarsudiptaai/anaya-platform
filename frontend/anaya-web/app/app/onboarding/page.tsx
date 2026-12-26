@@ -14,7 +14,7 @@ const STEPS = [
   { id: 'catalog', label: 'Add goods (catalog or import)', href: '/app/catalog', note: 'Or bulk-import SKUs in Integration.' },
   { id: 'import', label: 'Import masters (dry-run first)', href: '/app/integration', note: 'SKU / price / customer / opening stock.' },
   { id: 'device', label: 'Enrol tills & handhelds', href: '/app/devices', note: 'Device bound to store/till before selling.' },
-  { id: 'team', label: 'Invite team & assign roles', href: '/invite-team', note: 'Roles gate every screen and action.' },
+  { id: 'team', label: 'Add team & assign roles', href: '/app/admin/team', note: 'Team & roles: people, role assignment, permissions. Roles gate every screen and action.' },
   { id: 'sell', label: 'Open the day & make the first sale', href: '/app/pos/sell', note: 'Server price/tax authority from the first bill.' },
 ] as const;
 

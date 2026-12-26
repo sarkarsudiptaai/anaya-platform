@@ -1,15 +1,22 @@
 // Finance books — Slice 12 (S-E11.3). Simple traditional finance, live
-// through the Gateway; honest unreachable/forbidden state, no demo figures.
+// through the Gateway; each section reports its own
+// live/forbidden/unreachable state, no demo figures. Party names for
+// payables/receivables resolve from Procurement suppliers / Orders B2B
+// customers; if those reads are forbidden the id is labelled unresolved.
 import { Suspense } from 'react';
 import { io } from 'next/cache';
 import PageHeader from '@/components/ui/PageHeader';
 import FinanceClient from '@/components/finance/FinanceClient';
+import type { ApiResult } from '@/lib/api';
 import {
   getAgeing, getBooksSummary, getDayBook, getRegister, listExpenses,
-  listGiftCards, listImportLogs, listMappings, listPeriods,
-  listPostingFailures, listProposals, listStatementLines,
+  listGiftCards, listImportLogs, listMappings, listPayables, listPeriods,
+  listPostingFailures, listProposals, listReceivables, listStatementLines,
 } from '@/lib/finance-api';
 import { getSessionUser } from '@/lib/auth';
+import { listB2bCustomers } from '@/lib/orders-api';
+import type { SectionError } from '@/lib/orders-shared';
+import { getSuppliers } from '@/lib/procurement-api';
 
 export default function FinancePage() {
   return (
@@ -19,18 +26,30 @@ export default function FinancePage() {
   );
 }
 
+function sectionError<T>(result: ApiResult<T>): SectionError {
+  return result.live ? null : { kind: result.kind, status: result.status };
+}
+
 async function FinanceContent() {
   await io();
   const session = await getSessionUser();
   const permissions = session?.permissions ?? [];
   const [summary, dayBook, sales, purchase, periods, expenses, giftCards,
-    ageingAr, ageingAp, proposals, statementLines, failures, mappings, importLogs] =
+    ageingAr, ageingAp, proposals, statementLines, failures, mappings,
+    importLogs, payables, receivables, suppliers, b2bCustomers] =
     await Promise.all([
       getBooksSummary(), getDayBook(), getRegister('sales'), getRegister('purchase'),
       listPeriods(), listExpenses(), listGiftCards(), getAgeing('AR'), getAgeing('AP'),
       listProposals(), listStatementLines(), listPostingFailures(), listMappings(),
-      listImportLogs(),
+      listImportLogs(), listPayables(), listReceivables(), getSuppliers(),
+      listB2bCustomers(),
     ]);
+  const supplierNames: Record<string, string> = {};
+  for (const s of suppliers.data ?? []) supplierNames[s.id] = `${s.name} (${s.code})`;
+  const b2bNames: Record<string, string> = {};
+  for (const c of b2bCustomers.data?.items ?? []) {
+    b2bNames[c.id] = `${c.legalName} (${c.code})`;
+  }
   return (
     <div>
       <PageHeader
@@ -52,7 +71,23 @@ async function FinanceContent() {
         ageingAp: ageingAp.data, proposals: proposals.data ?? [],
         statementLines: statementLines.data ?? [], failures: failures.data ?? [],
         mappings: mappings.data ?? [], importLogs: importLogs.data ?? [],
-        permissions,
+        payables: payables.data?.items ?? [],
+        receivables: receivables.data?.items ?? [],
+        supplierNames, b2bNames, permissions,
+        errors: {
+          dayBook: sectionError(dayBook), sales: sectionError(sales),
+          purchase: sectionError(purchase), periods: sectionError(periods),
+          expenses: sectionError(expenses), giftCards: sectionError(giftCards),
+          ageingAr: sectionError(ageingAr), ageingAp: sectionError(ageingAp),
+          proposals: sectionError(proposals),
+          statementLines: sectionError(statementLines),
+          failures: sectionError(failures), mappings: sectionError(mappings),
+          importLogs: sectionError(importLogs),
+          payables: sectionError(payables),
+          receivables: sectionError(receivables),
+          suppliers: sectionError(suppliers),
+          b2bCustomers: sectionError(b2bCustomers),
+        },
       }} />
     </div>
   );

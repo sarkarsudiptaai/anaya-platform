@@ -316,3 +316,17 @@ describe('closeDaySession', () => {
     expect(second.error).toBe('This day is already closed.');
   });
 });
+describe('payment mix POINTS/COUPON', () => {
+  it('includes points and coupon tenders in the mix', () => {
+    const summary = summariseDay(session, [{
+      sale: sale({ grandTotal: 330 }),
+      payments: [
+        payment({ method: 'POINTS', amount: 100 }),
+        payment({ method: 'COUPON', amount: 50 }),
+        payment({ method: 'CASH', amount: 180 }),
+      ],
+    }]);
+    expect(summary.paymentMix).toEqual({ POINTS: 100, COUPON: 50, CASH: 180 });
+    expect(summary.cashTaken).toBe(180);
+  });
+});

@@ -2,12 +2,11 @@
 // anaya-user-journey-clean/day/receive-stock.html: "The supplier's van
 // is here. Count everything before you sign."
 //
-// The page loads the open orders (SENT) server-side; the interactive
-// counting, checking and posting lives in the client component below.
-// Live mode reads Procurement + Inventory through the Gateway; when the
-// gateway is unreachable the page runs the whole flow against the demo
-// figures with a visible badge.
+// The page loads open orders (SENT + PARTIALLY_RECEIVED) server-side.
+// Demo figures ONLY on explicit opt-in (ANAYA_DEMO=1) when unreachable,
+// like Sell; 401 → login, 403/5xx honest, unreachable w/o opt-in offline.
 import { Suspense } from 'react';
+import { redirect } from 'next/navigation';
 import { io } from 'next/cache';
 
 import PageHeader from '@/components/ui/PageHeader';
@@ -25,6 +24,8 @@ import {
 import { getBatches } from '@/lib/inventory-api';
 import {
   getOpenPurchaseOrders,
+  getReceivedPurchaseOrders,
+  RECEIVABLE_PO_STATUSES,
   getPendingGoodsReceipts,
   getPurchaseOrder,
   getSkuById,
@@ -38,6 +39,7 @@ import { getSkus } from '@/lib/api';
 import { getSessionUser } from '@/lib/auth';
 import { todayPeriod } from '@/lib/api';
 import { DEMO } from '@/lib/demo-data';
+import { config } from '@/lib/config';
 
 function DemoBadge() {
   return (
@@ -45,7 +47,7 @@ function DemoBadge() {
       role="status"
       className="mb-4 rounded-lg border border-amber-500 bg-amber-500/10 px-4 py-2 text-sm font-semibold text-amber-300"
     >
-      Demo data — backend unreachable
+      DEMO DATA — explicit demo mode (ANAYA_DEMO=1), not your shop
     </div>
   );
 }
@@ -85,6 +87,24 @@ async function ReceiveContent({
   const storeId = defaultStore?.id ?? '';
 
   const openResult = await getOpenPurchaseOrders();
+  if (openResult.kind === 'unauthenticated') redirect('/login');
+  if (!openResult.live && openResult.kind !== 'unreachable') {
+    return (<div><PageHeader eyebrow={`Today · ${storeName}`} title="Receive stock"
+      subtitle="The supplier's van is here. Count everything before you sign." />
+      <div role="alert" className="rounded-lg border border-red-900 bg-red-950/60 px-4 py-3 text-sm text-red-200">
+        {openResult.kind === 'forbidden'
+          ? 'You do not have permission to receive stock (procurement.read). Ask an administrator.'
+          : `The procurement service answered ${openResult.status}. No demo figures are shown. Try again, or ask for help if it stays.`}
+      </div></div>);
+  }
+  if (!openResult.live && !config.demoOptIn) {
+    return (<div><PageHeader eyebrow={`Today · ${storeName}`} title="Receive stock"
+      subtitle="The supplier's van is here. Count everything before you sign." />
+      <div role="alert" className="rounded-lg border border-amber-500 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+        The server is unreachable. This is not demo data and no orders are
+        shown. Reconnect to receive stock.
+      </div></div>);
+  }
   const mode = openResult.live ? 'live' : 'demo';
   const session = await getSessionUser();
   const canWrite = session?.permissions.includes('procurement.write') ?? false;
@@ -93,6 +113,7 @@ async function ReceiveContent({
     : [null, null, null];
 
   let pendingGrns: PendingGrnView[] = [];
+  let closablePOs: OpenPoRow[] = [];
   let openPOs: OpenPoRow[] = [];
   let selected: ReceivePoView | null = null;
   let selectedNote: string | null = null;
@@ -110,6 +131,16 @@ async function ReceiveContent({
       ordered: po.lines.reduce((sum, l) => sum + l.qtyOrdered, 0),
       received: po.lines.reduce((sum, l) => sum + l.qtyReceived, 0),
     }));
+    const receivedResult = await getReceivedPurchaseOrders();
+    if (receivedResult.live && receivedResult.data !== null) {
+      closablePOs = receivedResult.data.map((po) => ({
+        po,
+        supplierName: supplierNames.get(po.supplierId) ?? 'Supplier',
+        storeName: storeNames.get(po.storeId) ?? 'Store',
+        ordered: po.lines.reduce((sum, l) => sum + l.qtyOrdered, 0),
+        received: po.lines.reduce((sum, l) => sum + l.qtyReceived, 0),
+      }));
+    }
     const pendingResult = await getPendingGoodsReceipts();
     if (pendingResult.live && pendingResult.data !== null) {
       pendingGrns = await Promise.all(pendingResult.data.map(async (grn) => {
@@ -126,7 +157,7 @@ async function ReceiveContent({
       const poResult = await getPurchaseOrder(params.po);
       if (poResult.live && poResult.data !== null) {
         const po = poResult.data;
-        if (po.status !== 'SENT') {
+        if (!(RECEIVABLE_PO_STATUSES as readonly string[]).includes(po.status)) {
           selectedNote = `Order ${po.poNumber} is ${po.status} — it can no longer be received.`;
         } else {
           const lines: ReceiveLineView[] = await Promise.all(
@@ -215,6 +246,7 @@ async function ReceiveContent({
         defaultGrnNumber={newGrnNumber()}
         receivedDate={todayPeriod()}
         pendingGrns={pendingGrns}
+        closablePOs={closablePOs}
         canWrite={canWrite}
       />
     </div>

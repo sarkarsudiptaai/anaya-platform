@@ -3,10 +3,10 @@
 //
 // The page loads the OPEN day session plus the day's trading. If no day is
 // open it says so plainly with a link to Sell — it never opens a session
-// from here. Live mode reads from POS; when the gateway is unreachable the
-// page runs the close against the in-memory demo session with a visible
-// badge. Stores and tills come from the store directory (config/stores.json).
+// from here. Demo ONLY on explicit opt-in when unreachable, like Sell;
+// 401 → login, 403/5xx honest, unreachable w/o opt-in offline.
 import { Suspense } from 'react';
+import { redirect } from 'next/navigation';
 import { io } from 'next/cache';
 
 import PageHeader from '@/components/ui/PageHeader';
@@ -30,6 +30,7 @@ import {
   getDemoTodaySales,
 } from '@/components/pos/demo-store';
 import { DEMO } from '@/lib/demo-data';
+import { config } from '@/lib/config';
 
 function DemoBadge() {
   return (
@@ -37,7 +38,7 @@ function DemoBadge() {
       role="status"
       className="mb-4 rounded-lg border border-amber-500 bg-amber-500/10 px-4 py-2 text-sm font-semibold text-amber-300"
     >
-      Demo data — backend unreachable
+      DEMO DATA — explicit demo mode (ANAYA_DEMO=1), not your shop
     </div>
   );
 }
@@ -90,6 +91,25 @@ async function CloseDayContent() {
     await Promise.all(stores.map((s) => directory.getTills(s.id)))
   ).flat();
   const result = await getDaySummary(tills.map((t) => t.id));
+  if (result.kind === 'unauthenticated') redirect('/login');
+  if (!result.live && result.kind !== 'unreachable') {
+    return (<div><PageHeader eyebrow="Today" title="Close the day"
+      subtitle="Count the cash, check it against the day's bills, and close the till." />
+      <div role="alert" className="rounded-lg border border-red-900 bg-red-950/60 px-4 py-3 text-sm text-red-200">
+        {result.kind === 'forbidden'
+          ? 'You do not have permission to close the day. Ask an administrator.'
+          : `The till service answered ${result.status}. No demo figures are shown. Try again, or ask for help if it stays.`}
+      </div></div>);
+  }
+  if (!result.live && !config.demoOptIn) {
+    return (<div><PageHeader eyebrow="Today" title="Close the day"
+      subtitle="Count the cash, check it against the day's bills, and close the till." />
+      <div role="alert" className="rounded-lg border border-amber-500 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+        The server is unreachable. This is not demo data and no figures
+        are shown. Reconnect to close the day — do not close against
+        invented numbers.
+      </div></div>);
+  }
   const mode: CloseMode = result.live ? 'live' : 'demo';
   // Demo mode: the in-memory demo session and its sales, same rules as
   // live — the demo day is whatever was sold in the demo till.

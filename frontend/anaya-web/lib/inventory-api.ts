@@ -11,7 +11,7 @@
 // not duplicated here. JSON is camelCase (ASP.NET Core default).
 import 'server-only';
 
-import { gatewayJson } from './gateway';
+import { gatewayFetch, gatewayJson } from './gateway';
 import {
   getStockBalances,
   type ApiResult,
@@ -89,7 +89,8 @@ export async function getAllStockBalances(
   for (let page = 1; page <= 10; page++) {
     const result = await getStockBalances(storeId, undefined, page, 100);
     if (!result.live || result.data === null) {
-      return { live: false, status: 0, kind: 'unreachable', data: null };
+      // Preserve kind/status: 401/403/5xx must not masquerade as unreachable.
+      return { live: false, status: result.status, kind: result.kind, data: null };
     }
     all.push(...result.data.items);
     if (result.data.items.length < 100) break;
@@ -148,4 +149,74 @@ export function getInTransit(storeId?: string): Promise<ApiResult<InTransit[]>> 
 export function getValuation(storeId?: string): Promise<ApiResult<ValuationSnapshot>> {
   const q = storeId ? `?storeId=${encodeURIComponent(storeId)}` : '';
   return get<ValuationSnapshot>(`/inventory/api/stock-depth/valuation${q}`);
+}
+
+// ---- Inventory ops: adjustments + quarantine release ----
+export type StockAdjustment = {
+  id: string; skuId: string; storeId: string; qtyDelta: number;
+  reasonCode: string; status: string; approvedBy: string | null; createdAt: string;
+};
+export type InventoryMutation<T> = { ok: boolean; status: number; data: T | null; error?: string };
+
+async function mutate<T>(path: string, init: RequestInit): Promise<InventoryMutation<T>> {
+  let res: Response;
+  try { res = await gatewayFetch(path, init); }
+  catch { return { ok: false, status: 0, data: null, error: 'Could not reach the Anaya services.' }; }
+  if (!res.ok) {
+    let detail: string | undefined;
+    try {
+      const body = (await res.json()) as { detail?: unknown; title?: unknown };
+      if (typeof body.detail === 'string') detail = body.detail;
+      else if (typeof body.title === 'string') detail = body.title;
+    } catch { /* status message below */ }
+    const fallback = res.status === 401 ? 'Your sign-in has expired — log in again.'
+      : res.status === 403 ? 'You do not have permission for this step.'
+      : res.status === 404 ? 'Not found — it may have been changed elsewhere.'
+      : `The services answered ${res.status}.`;
+    return { ok: false, status: res.status, data: null, error: detail ?? fallback };
+  }
+  if (res.status === 204) return { ok: true, status: 204, data: null };
+  return { ok: true, status: res.status, data: (await res.json()) as T };
+}
+
+/** GET /inventory/api/adjustments — inventory.read. */
+export async function getAdjustments(storeId?: string): Promise<ApiResult<StockAdjustment[]>> {
+  const q = storeId ? `&storeId=${encodeURIComponent(storeId)}` : '';
+  const result = await get<Paged<StockAdjustment>>(`/inventory/api/adjustments?page=1&pageSize=50${q}`);
+  if (!result.live || result.data === null) return { live: false, status: result.status, kind: result.kind, data: null };
+  return { live: true, status: result.status, kind: 'live', data: result.data.items };
+}
+
+/** POST /inventory/api/adjustments — DRAFT; reasonCode must exist (ADJUSTMENT). */
+export function createAdjustment(input: {
+  skuId: string; storeId: string; qtyDelta: number; reasonCode: string;
+}): Promise<InventoryMutation<StockAdjustment>> {
+  return mutate('/inventory/api/adjustments', { method: 'POST', body: JSON.stringify(input) });
+}
+export function submitAdjustment(id: string) {
+  return mutate<StockAdjustment>(`/inventory/api/adjustments/${id}/submit-for-approval`, { method: 'POST' });
+}
+export function approveAdjustment(id: string) {
+  return mutate<StockAdjustment>(`/inventory/api/adjustments/${id}/approve`, { method: 'POST' });
+}
+export function rejectAdjustment(id: string) {
+  return mutate<StockAdjustment>(`/inventory/api/adjustments/${id}/reject`, { method: 'POST' });
+}
+export function postAdjustment(id: string) {
+  return mutate<StockAdjustment>(`/inventory/api/adjustments/${id}/post`, { method: 'POST' });
+}
+/** POST /inventory/api/stock/release-quarantine — inventory.write. */
+export function releaseQuarantine(input: { skuId: string; storeId: string; qty: number }) {
+  return mutate<StockBalance>('/inventory/api/stock/release-quarantine', {
+    method: 'POST', body: JSON.stringify(input),
+  });
+}
+export type ReasonCode = { id: string; code: string; category: string; description: string | null };
+export async function getAdjustmentReasonCodes(): Promise<ApiResult<ReasonCode[]>> {
+  const r = await get<Paged<ReasonCode>>('/inventory/api/reason-codes?category=ADJUSTMENT&page=1&pageSize=100');
+  if (!r.live || r.data === null) return { live: false, status: r.status, kind: r.kind, data: null };
+  return { live: true, status: r.status, kind: 'live', data: r.data.items };
+}
+export function createReasonCode(input: { code: string; category: string; description: string | null }) {
+  return mutate<ReasonCode>('/inventory/api/reason-codes', { method: 'POST', body: JSON.stringify(input) });
 }

@@ -1,6 +1,10 @@
 // Products (route /app/catalog/skus). Live-first: the list comes from
-// Catalog 5002 with server-side ?search=; when the gateway is unreachable
-// the demo products render with the badge and the search filters them.
+// Catalog 5002 with server-side ?search=. Demo products stand in ONLY
+// when the backend is unreachable AND demo is explicitly opted in
+// (ANAYA_DEMO=1) — a 401/403/5xx is an honest error state with no
+// products shown, never demo dressed as truth. Masters (brands/
+// categories/units) follow the same rule: live data or empty, never
+// demo rows mixed into a live screen. Writes need catalog.write.
 // A product needs an existing category and unit — the form only offers
 // the ones that exist. Prices do NOT live here — a SKU has no price;
 // prices live in Pricing.
@@ -18,7 +22,10 @@ import {
   getDemoUoms,
 } from '@/components/catalog/demo-catalog';
 import { getSkus } from '@/lib/api';
+import { getSessionUser } from '@/lib/auth';
 import { listBrands, listCategories, listUoms } from '@/lib/catalog-api';
+import { config } from '@/lib/config';
+import { hasPermission } from '@/lib/session';
 
 export default function SkusPage({
   searchParams,
@@ -40,46 +47,90 @@ async function SkusContent({
   await io();
   const sp = await searchParams;
   const q = typeof sp.q === 'string' ? sp.q.trim() : '';
+  const session = await getSessionUser();
+  const canWrite = hasPermission(session, 'catalog.write');
 
   const probe = await getSkus(q === '' ? undefined : q, 1, 100);
   const live = probe.live;
+  const demo = !live && probe.kind === 'unreachable' && config.demoOptIn;
 
   const skus = live
     ? (probe.data?.items ?? [])
-    : getDemoSkus().filter((s) => {
-        if (q === '') return true;
-        const needle = q.toLowerCase();
-        return (
-          s.name.toLowerCase().includes(needle) ||
-          s.skuCode.toLowerCase().includes(needle)
-        );
-      });
+    : demo
+      ? getDemoSkus().filter((s) => {
+          if (q === '') return true;
+          const needle = q.toLowerCase();
+          return (
+            s.name.toLowerCase().includes(needle) ||
+            s.skuCode.toLowerCase().includes(needle) ||
+            (s.barcode ?? '').toLowerCase().includes(needle)
+          );
+        })
+      : [];
 
   const [brandsResult, categoriesResult, uomsResult] = live
     ? await Promise.all([listBrands(1, 100), listCategories(1, 100), listUoms(1, 100)])
     : [null, null, null];
 
-  const brands = live ? (brandsResult?.data?.items ?? []) : getDemoBrands();
+  const brands = live
+    ? (brandsResult?.data?.items ?? [])
+    : demo
+      ? getDemoBrands()
+      : [];
   const categories = live
     ? (categoriesResult?.data?.items ?? [])
-    : getDemoCategories();
-  const uoms = live ? (uomsResult?.data?.items ?? []) : getDemoUoms();
+    : demo
+      ? getDemoCategories()
+      : [];
+  const uoms = live
+    ? (uomsResult?.data?.items ?? [])
+    : demo
+      ? getDemoUoms()
+      : [];
+  const mastersFailed =
+    live &&
+    [brandsResult, categoriesResult, uomsResult].some((r) => r && !r.live);
 
   return (
     <div>
-      {!live && <DemoBadge />}
+      {demo && <DemoBadge />}
       <PageHeader
         eyebrow="Catalog · Master data"
         title="Products"
         subtitle="One row per sellable or makeable product. Create a category and a unit first — a product cannot exist without them."
       />
+      {!live && !demo ? (
+        <p
+          role="alert"
+          className="mb-4 rounded-lg border border-red-900 bg-red-950/60 px-4 py-3 text-sm text-red-200"
+        >
+          {probe.kind === 'unreachable'
+            ? 'The server is unreachable — products are unknown, not empty. No demo products are shown.'
+            : probe.kind === 'forbidden'
+              ? 'You do not have permission to view products (catalog.read).'
+              : probe.kind === 'unauthenticated'
+                ? 'Your sign-in has expired — log in again.'
+                : `Products could not be loaded (status ${probe.status}).`}
+        </p>
+      ) : null}
+      {mastersFailed ? (
+        <p
+          role="alert"
+          className="mb-4 rounded-lg border border-amber-500 bg-amber-500/10 px-4 py-3 text-sm text-amber-200"
+        >
+          Some masters (brands, categories or units) could not be loaded,
+          so the product form may offer fewer choices than exist. No demo
+          masters are mixed in.
+        </p>
+      ) : null}
       <SearchForm q={q} placeholder="Search products by code or name…" clearHref="/app/catalog/skus" />
       <SkuManager
-        mode={live ? 'live' : 'demo'}
+        mode={demo ? 'demo' : 'live'}
         skus={skus}
         categories={categories}
         brands={brands}
         uoms={uoms}
+        canWrite={canWrite}
       />
     </div>
   );

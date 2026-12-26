@@ -23,10 +23,12 @@ const METHOD_LABELS: Record<string, string> = {
   UPI: 'UPI',
   CARD: 'Card',
   VOUCHER: 'Voucher',
-  CREDIT: 'Credit',
+  CREDIT: 'Credit (udhaar)',
+  POINTS: 'Points',
+  COUPON: 'Coupon',
 };
 
-const METHOD_ORDER = ['CASH', 'UPI', 'CARD', 'VOUCHER', 'CREDIT'];
+const METHOD_ORDER = ['CASH', 'UPI', 'CARD', 'VOUCHER', 'CREDIT', 'POINTS', 'COUPON'];
 
 type Checklist = {
   counted: boolean;
@@ -222,9 +224,13 @@ export default function CloseDay({
     );
   }
 
-  const mixMethods = METHOD_ORDER.filter(
-    (m) => (summary.paymentMix[m] ?? 0) > 0,
-  );
+  // Known order first, then any other method the service recorded —
+  // POINTS/COUPON (and future tenders) must never vanish from the mix.
+  const mixMethods = [
+    ...METHOD_ORDER.filter((m) => (summary.paymentMix[m] ?? 0) > 0),
+    ...Object.keys(summary.paymentMix).filter(
+      (m) => !METHOD_ORDER.includes(m) && (summary.paymentMix[m] ?? 0) > 0),
+  ];
   const mixTotal = mixMethods.reduce(
     (sum, m) => sum + (summary.paymentMix[m] ?? 0),
     0,

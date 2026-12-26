@@ -42,4 +42,9 @@ describe('Keycloak logout URL', () => {
   it('authorize forces the sign-in form (no silent SSO auto-login)', () => {
     expect(new URL(buildKeycloakAuthorizeUrl()).searchParams.get('prompt')).toBe('login');
   });
+  it('authorize carries the OAuth state when /auth/login mints one', () => {
+    const url = new URL(buildKeycloakAuthorizeUrl('state-123'));
+    expect(url.searchParams.get('state')).toBe('state-123');
+    expect(new URL(buildKeycloakAuthorizeUrl()).searchParams.get('state')).toBeNull();
+  });
 });

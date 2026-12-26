@@ -5,9 +5,19 @@
 
 export type Customer = {
   id: string; code: string; fullName: string; phone: string | null;
-  email: string | null; status: string; marketingConsent: boolean;
+  email: string | null; identityKeyType?: string; status: string;
+  marketingConsent: boolean;
   consentSource: string | null; mergedIntoCustomerId: string | null;
   lastPurchaseAt: string | null; createdAt: string;
+};
+export type CustomerAddress = {
+  id: string; customerId: string; addressType: string; address: string;
+  isDefault: boolean;
+};
+export type LoyaltyTransaction = {
+  id: string; loyaltyAccountId: string; saleId: string | null;
+  pointsDelta: number; txnType: string; createdAt: string;
+  balanceAfter: number | null; reason: string | null;
 };
 export type LoyaltyAccount = {
   id: string; customerId: string; pointsBalance: number;
@@ -83,4 +93,27 @@ export const CUSTOMER_TENDER_METHODS = ['CREDIT', 'POINTS', 'COUPON'] as const;
 
 export function requiresCustomer(method: string): boolean {
   return (CUSTOMER_TENDER_METHODS as readonly string[]).includes(method);
+}
+
+/** Status-gated customer actions mirroring Customer.cs: MERGED/ERASED
+ * customers cannot be edited, activated or deactivated. */
+export function customerEditable(status: string): boolean {
+  return status !== 'MERGED' && status !== 'ERASED';
+}
+export function customerActivatable(status: string): boolean {
+  return status === 'INACTIVE';
+}
+export function customerDeactivatable(status: string): boolean {
+  return status === 'ACTIVE';
+}
+
+/** Campaign buttons mirroring Campaign.cs + IssueCoupons handler:
+ * activate only from DRAFT, issue only from ACTIVE, end unless ENDED. */
+export type CampaignAction = 'activate' | 'issue-coupons' | 'end';
+export function campaignActionsFor(status: string): CampaignAction[] {
+  switch (status) {
+    case 'DRAFT': return ['activate', 'end'];
+    case 'ACTIVE': return ['issue-coupons', 'end'];
+    default: return [];
+  }
 }
