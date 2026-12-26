@@ -2,6 +2,7 @@ import { DEMO } from "@/lib/demo-data";
 import { getSessionUser } from "@/lib/auth";
 import { hasPermission, roleLabel } from "@/lib/session";
 
+import AssistantPanel from "@/components/assistant/AssistantPanel";
 import LeftNav from "./LeftNav";
 import TopBar from "./TopBar";
 
@@ -41,6 +42,7 @@ export default async function AppShell({ children }: { children: React.ReactNode
           {children}
         </main>
       </div>
+      <AssistantPanel permissions={permissions} signedIn={session !== null} />
     </div>
   );
 }
