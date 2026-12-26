@@ -205,6 +205,12 @@ export default function TopBar({
         >
           {initials(userName)}
         </span>
+        <a
+          href="/auth/logout"
+          className="flex h-9 items-center justify-center rounded-full border border-panel-border bg-panel px-3 text-xs font-semibold text-ink no-underline hover:text-ink-strong focus-visible:ring-2 focus-visible:ring-teal-400"
+        >
+          Sign out
+        </a>
       </div>
     </header>
   );

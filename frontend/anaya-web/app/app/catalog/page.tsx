@@ -99,11 +99,12 @@ async function CatalogHubContent() {
         subtitle="The products, brands, categories and units everything else is built on. Create a unit and a category before the first product."
       />
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <MasterCard href="/app/catalog/brands" title="Brands" count={counts.brands} note="Who makes the product." />
         <MasterCard href="/app/catalog/categories" title="Categories" count={counts.categories} note="How products are grouped." />
         <MasterCard href="/app/catalog/uoms" title="Units of measure" count={counts.uoms} note="Pieces, kilograms — how a product is counted." />
         <MasterCard href="/app/catalog/skus" title="Products" count={counts.skus} note="One row per sellable or makeable product." />
+        <MasterCard href="/app/catalog/prices" title="Prices" count={counts.skus} note="Price lists, MRP and selling price the till charges." />
       </div>
 
       <h2 className="mt-6 text-lg font-bold text-ink-strong">Tax slabs</h2>

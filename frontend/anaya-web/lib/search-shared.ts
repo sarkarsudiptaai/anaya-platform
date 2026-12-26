@@ -26,6 +26,7 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
   { label: 'Finance books', href: '/app/finance', group: 'Money', permission: 'finance.read', keywords: 'finance day book payable receivable bank gift card' },
   { label: 'GST & ITC', href: '/app/gst', group: 'Money', permission: 'gst.read', keywords: 'gst gstr itc e-invoice e-way tax' },
   { label: 'Catalog', href: '/app/catalog', group: 'Data & Insight', permission: 'catalog.read', keywords: 'catalog sku brand category uom hsn barcode' },
+  { label: 'Prices', href: '/app/catalog/prices', group: 'Data & Insight', permission: 'pricing.read', keywords: 'price pricing mrp selling price list rate' },
   { label: 'Planning & forecast', href: '/app/planning', group: 'Data & Insight', permission: 'planning.read', keywords: 'forecast replenishment otb assortment' },
   { label: 'Exceptions & approvals', href: '/app/exceptions', group: 'Data & Insight', permission: 'exceptions.read', keywords: 'exception approval audit anomaly case' },
   { label: 'Business reports', href: '/app/reporting', group: 'Data & Insight', permission: 'reporting.read', keywords: 'report kpi dashboard export schedule' },

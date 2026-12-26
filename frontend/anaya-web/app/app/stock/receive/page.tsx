@@ -30,6 +30,10 @@ import {
   getSuppliers,
 } from '@/lib/procurement-api';
 import { getStoreDirectory } from '@/lib/store-directory';
+import PurchaseSetup from '@/components/stock/PurchaseSetup';
+import { getDraftPurchaseOrders } from '@/lib/procurement-api';
+import { getSkus } from '@/lib/api';
+import { getSessionUser } from '@/lib/auth';
 import { todayPeriod } from '@/lib/api';
 import { DEMO } from '@/lib/demo-data';
 
@@ -80,6 +84,11 @@ async function ReceiveContent({
 
   const openResult = await getOpenPurchaseOrders();
   const mode = openResult.live ? 'live' : 'demo';
+  const session = await getSessionUser();
+  const canWrite = session?.permissions.includes('procurement.write') ?? false;
+  const [setupSuppliers, setupDrafts, setupSkus] = mode === 'live'
+    ? await Promise.all([getSuppliers(), getDraftPurchaseOrders(), getSkus(undefined, 1, 100)])
+    : [null, null, null];
 
   let openPOs: OpenPoRow[] = [];
   let selected: ReceivePoView | null = null;
@@ -169,6 +178,19 @@ async function ReceiveContent({
         <p className="mb-4 rounded-lg border border-amber-500 bg-amber-500/10 px-4 py-2 text-sm text-amber-200">
           {selectedNote}
         </p>
+      ) : null}
+      {mode === 'live' ? (
+        <div className="mb-4">
+          <PurchaseSetup
+            canWrite={canWrite}
+            suppliers={setupSuppliers?.data ?? []}
+            draftPOs={setupDrafts?.data ?? []}
+            skus={setupSkus?.data?.items ?? []}
+            stores={stores.map((s) => ({ id: s.id, name: s.name }))}
+            defaultPoNumber={`PO-${newGrnNumber().slice(4)}`}
+            orderDate={todayPeriod()}
+          />
+        </div>
       ) : null}
       <ReceiveFlow
         key={selected?.po.id ?? 'none'}

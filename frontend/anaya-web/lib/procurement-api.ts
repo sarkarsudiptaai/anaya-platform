@@ -278,3 +278,89 @@ export function postGoodsReceipt(
     method: 'POST',
   });
 }
+
+export type CreateSupplierInput = {
+  code: string;
+  name: string;
+  gstin: string | null;
+  contactJson: string | null;
+  paymentTerms: string | null;
+};
+
+export type CreatePurchaseOrderLineInput = {
+  skuId: string;
+  uomId: string | null;
+  qtyOrdered: number;
+  unitCost: number;
+};
+
+export type CreatePurchaseOrderInput = {
+  poNumber: string;
+  supplierId: string;
+  storeId: string;
+  orderDate: string;
+  expectedDate: string | null;
+  idempotencyKey: string;
+  lines: CreatePurchaseOrderLineInput[];
+};
+
+/** POST /procurement/api/suppliers — procurement.write. */
+export function createSupplier(
+  input: CreateSupplierInput,
+): Promise<MutationResult<Supplier>> {
+  return mutate<Supplier>('/procurement/api/suppliers', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+/** GET /procurement/api/purchase-orders?status=DRAFT — orders not yet sent. */
+export async function getDraftPurchaseOrders(): Promise<
+  ApiResult<PurchaseOrder[]>
+> {
+  const list = await get<Paged<PurchaseOrder>>(
+    '/procurement/api/purchase-orders?status=DRAFT&page=1&pageSize=20',
+  );
+  if (!list.live || list.data === null) {
+    return { live: false, status: list.status, kind: list.kind, data: null };
+  }
+  const detailed = await Promise.all(
+    list.data.items.map(async (po) => {
+      const detail = await getPurchaseOrder(po.id);
+      return detail.live && detail.data !== null
+        ? detail.data
+        : { ...po, lines: [] };
+    }),
+  );
+  return { live: true, status: 200, kind: 'live', data: detailed };
+}
+
+/** POST /procurement/api/purchase-orders — creates a DRAFT PO. */
+export function createPurchaseOrder(
+  input: CreatePurchaseOrderInput,
+): Promise<MutationResult<PurchaseOrder>> {
+  return mutate<PurchaseOrder>('/procurement/api/purchase-orders', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+/** POST /procurement/api/purchase-orders/{id}/approve — records approval (stays DRAFT). */
+export function approvePurchaseOrder(
+  id: string,
+): Promise<MutationResult<PurchaseOrder>> {
+  return mutate<PurchaseOrder>(
+    `/procurement/api/purchase-orders/${id}/approve`,
+    { method: 'POST' },
+  );
+}
+
+/** POST /procurement/api/purchase-orders/{id}/submit — DRAFT (approved) → SENT. */
+export function submitPurchaseOrder(
+  id: string,
+): Promise<MutationResult<PurchaseOrder>> {
+  return mutate<PurchaseOrder>(
+    `/procurement/api/purchase-orders/${id}/submit`,
+    { method: 'POST' },
+  );
+}

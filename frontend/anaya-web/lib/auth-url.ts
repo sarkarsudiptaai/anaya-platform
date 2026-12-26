@@ -8,16 +8,19 @@ export function buildKeycloakAuthorizeUrl(): string {
   return (
     `${config.keycloakAuthority}/protocol/openid-connect/auth` +
     `?client_id=${encodeURIComponent(config.keycloakClientId)}` +
-    `&response_type=code&scope=openid%20email%20profile` +
+    `&response_type=code&scope=openid%20email%20profile&prompt=login` +
     `&redirect_uri=${encodeURIComponent(callbackUrl)}`
   );
 }
 
-/** Keycloak logout URL — the browser is sent here after cookies are cleared. */
+/** Keycloak logout URL — sent here after cookies are cleared. The
+ * post-logout URI is {appUrl}/login, covered by the registered
+ * Valid post logout redirect URI http://localhost:3000/* (KEYCLOAK_SETUP.md);
+ * the bare appUrl (no path) is rejected by Keycloak. */
 export function buildKeycloakLogoutUrl(): string {
   return (
     `${config.keycloakAuthority}/protocol/openid-connect/logout` +
     `?client_id=${encodeURIComponent(config.keycloakClientId)}` +
-    `&post_logout_redirect_uri=${encodeURIComponent(config.appUrl)}`
+    `&post_logout_redirect_uri=${encodeURIComponent(`${config.appUrl}/login`)}`
   );
 }

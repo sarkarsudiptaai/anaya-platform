@@ -191,3 +191,98 @@ export async function postGrnAction(
     grn: fresh.live && fresh.data !== null ? fresh.data : posted.data,
   };
 }
+
+import {
+  approvePurchaseOrder,
+  createPurchaseOrder,
+  createSupplier,
+  submitPurchaseOrder,
+  type PurchaseOrder,
+  type Supplier,
+} from '@/lib/procurement-api';
+
+export type SupplierActionResult = {
+  ok: boolean;
+  supplier: Supplier | null;
+  error?: string;
+};
+
+export type PoActionResult = {
+  ok: boolean;
+  po: PurchaseOrder | null;
+  error?: string;
+};
+
+/** Create a supplier (live only — write actions never fall back to demo). */
+export async function createSupplierAction(input: {
+  code: string;
+  name: string;
+  gstin: string;
+  paymentTerms: string;
+}): Promise<SupplierActionResult> {
+  const code = input.code.trim();
+  const name = input.name.trim();
+  if (!code || !name) {
+    return { ok: false, supplier: null, error: 'Supplier code and name are required.' };
+  }
+  const created = await createSupplier({
+    code,
+    name,
+    gstin: input.gstin.trim() || null,
+    contactJson: null,
+    paymentTerms: input.paymentTerms.trim() || null,
+  });
+  if (!created.ok || created.data === null) {
+    return { ok: false, supplier: null, error: created.error };
+  }
+  revalidatePath('/app/stock/receive');
+  return { ok: true, supplier: created.data };
+}
+
+/** Create a DRAFT purchase order (live only). */
+export async function createPurchaseOrderAction(input: {
+  poNumber: string;
+  supplierId: string;
+  storeId: string;
+  orderDate: string;
+  expectedDate: string;
+  lines: { skuId: string; uomId: string | null; qtyOrdered: number; unitCost: number }[];
+}): Promise<PoActionResult> {
+  const poNumber = input.poNumber.trim();
+  if (!poNumber) return { ok: false, po: null, error: 'Give the order a number.' };
+  if (!input.supplierId) return { ok: false, po: null, error: 'Choose a supplier.' };
+  if (!input.storeId) return { ok: false, po: null, error: 'Choose a store.' };
+  const lines = input.lines.filter((l) => l.skuId && l.qtyOrdered > 0);
+  if (lines.length === 0) {
+    return { ok: false, po: null, error: 'Add at least one line with quantity above zero.' };
+  }
+  if (lines.some((l) => l.unitCost < 0)) {
+    return { ok: false, po: null, error: 'Unit cost cannot be below zero.' };
+  }
+  const created = await createPurchaseOrder({
+    poNumber,
+    supplierId: input.supplierId,
+    storeId: input.storeId,
+    orderDate: input.orderDate,
+    expectedDate: input.expectedDate || null,
+    idempotencyKey: `po-${poNumber}`,
+    lines,
+  });
+  if (!created.ok || created.data === null) {
+    return { ok: false, po: null, error: created.error };
+  }
+  revalidatePath('/app/stock/receive');
+  return { ok: true, po: created.data };
+}
+
+/** Approve then submit a DRAFT PO in one step (approve-then-submit lifecycle). */
+export async function approveSubmitPoAction(poId: string): Promise<PoActionResult> {
+  const approved = await approvePurchaseOrder(poId);
+  if (!approved.ok) return { ok: false, po: null, error: approved.error };
+  const submitted = await submitPurchaseOrder(poId);
+  if (!submitted.ok || submitted.data === null) {
+    return { ok: false, po: approved.data, error: submitted.error };
+  }
+  revalidatePath('/app/stock/receive');
+  return { ok: true, po: submitted.data };
+}
