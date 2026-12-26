@@ -15,7 +15,7 @@ import InspectForm from './InspectForm';
 import OutcomePanel from './OutcomePanel';
 import ReceiveForm from './ReceiveForm';
 import { formatInr } from './format';
-import type { ReturnDoc, SaleWithLines } from '@/lib/returns-api';
+import type { OpenReturn, ReturnDoc, SaleWithLines } from '@/lib/returns-api';
 
 const STEPS = ['Find the bill', 'Receive the goods', 'Inspect', 'Outcome'];
 
@@ -46,8 +46,10 @@ function stepIndex(
 
 export default function ReturnFlow({
   backendReachable,
+  openReturns = [],
 }: {
   backendReachable: boolean;
+  openReturns?: OpenReturn[];
 }) {
   const [sale, setSale] = useState<SaleWithLines | null>(null);
   const [demo, setDemo] = useState(false);
@@ -121,6 +123,27 @@ export default function ReturnFlow({
         >
           {error}
         </p>
+      ) : null}
+
+      {step === 0 && openReturns.length > 0 ? (
+        <Dashlet title="Returns waiting" pill={{ label: `${openReturns.length} open`, tone: 'amber' }}>
+          <ul className="divide-y divide-slate-800 text-sm">
+            {openReturns.map((o) => (
+              <li key={o.doc.return.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <span>
+                  <span className="font-semibold text-white">{o.doc.return.returnNumber}</span>
+                  <span className="ml-2 text-slate-400">bill {o.sale.sale.invoiceNumber} · {o.doc.return.returnDate}</span>
+                  <span className="ml-2"><StatusPill tone="amber">{o.doc.return.status}</StatusPill></span>
+                </span>
+                <button type="button"
+                  onClick={() => { setSale(o.sale); setDoc(o.doc); setDemo(false); setError(null); }}
+                  className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500">
+                  Resume return
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Dashlet>
       ) : null}
 
       {step === 0 ? (

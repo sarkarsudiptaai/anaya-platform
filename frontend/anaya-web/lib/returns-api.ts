@@ -532,3 +532,24 @@ export function createExchange(
 export function todayDate(): string {
   return todayPeriod();
 }
+
+export type OpenReturn = { doc: ReturnDoc; sale: SaleWithLines };
+
+/** Open returns (RECEIVED / UNDER_INSPECTION) with doc + source sale, so refresh can resume. */
+export async function getOpenReturns(): Promise<OpenReturn[]> {
+  const lists = await Promise.all(['RECEIVED','UNDER_INSPECTION'].map((status) =>
+    get<Paged<ReturnItem>>(`/returns/api/returns?status=${status}&page=1&pageSize=20`)));
+  if (lists.some((l) => !l.live || l.data === null)) return [];
+  const items = lists.flatMap((l) => l.data?.items ?? []);
+  const out: OpenReturn[] = [];
+  for (const item of items) {
+    const doc = await fetchReturnDoc(item.id);
+    if (doc === null) continue;
+    const [sale, lines, payments] = await Promise.all([
+      getSaleById(item.sourceId), getSaleLines(item.sourceId), getSalePayments(item.sourceId)]);
+    if (!sale.live || sale.data === null || !lines.live || lines.data === null || !payments.live || payments.data === null) continue;
+    const skuNames = await getSkuNames(lines.data.items.map((l) => l.skuId));
+    out.push({ doc, sale: { sale: sale.data, lines: lines.data.items, payments: payments.data.items, skuNames } });
+  }
+  return out;
+}

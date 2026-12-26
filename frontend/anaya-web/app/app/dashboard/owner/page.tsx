@@ -103,7 +103,9 @@ async function OwnerDashboardContent() {
     getAllTodaySales(),
     getPosDaySessions(),
   ]);
-  const live = k01.live && sales.live && sessions.live;
+  // K01 is absent (404) until the first sale lands — that is a live, empty
+  // shop, not demo. Live = sales + sessions reachable; K01 only enriches.
+  const live = sales.live && sessions.live;
 
   const todaysSales = live ? completedToday(sales.data ?? [], period) : [];
   const billsToday = live ? todaysSales.length : DEMO.salesToday.bills;
