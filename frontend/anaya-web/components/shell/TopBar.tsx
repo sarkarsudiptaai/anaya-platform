@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import SyncBadge from "./SyncBadge";
 import { useRouter } from "next/navigation";
-import { readLocale, storeLocale, t, type Locale } from "@/lib/i18n";
+import { readLocale, storeLocale, subscribeLocale, t, type Locale } from "@/lib/i18n";
 
 export type TopBarProps = {
   tenant: string;
@@ -90,8 +90,7 @@ export default function TopBar({
   notificationCount,
 }: TopBarProps) {
   const [query, setQuery] = useState("");
-  const [locale, setLocale] = useState<Locale>(() =>
-    typeof window === "undefined" ? "en" : readLocale());
+  const locale = useSyncExternalStore(subscribeLocale, readLocale, () => "en" as Locale);
   const [theme, setTheme] = useState<"dark" | "light">(() => {
     if (typeof window === "undefined") return "dark";
     const stored = window.localStorage.getItem("anaya-theme");
@@ -111,7 +110,6 @@ export default function TopBar({
   };
   const toggleLocale = () => {
     const next: Locale = locale === "en" ? "hi" : "en";
-    setLocale(next);
     storeLocale(next);
     router.refresh();
   };
@@ -159,7 +157,7 @@ export default function TopBar({
             }
           }}
           placeholder={t(locale, "search")}
-          aria-label="Search shops, goods, bills, reports"
+          aria-label={t(locale, "search")}
           className="w-full min-w-0 bg-transparent text-sm text-ink outline-none placeholder:text-muted"
         />
         <kbd className="whitespace-nowrap rounded border border-panel-border px-1.5 py-px text-[11px] text-muted">
@@ -169,18 +167,18 @@ export default function TopBar({
 
       <div className="ml-auto flex flex-wrap items-center gap-2.5">
         <SyncBadge />
-        <Switcher label="TENANT" value={tenant} href="/app/dashboard/owner" />
+        <Switcher label={t(locale, "tenant")} value={tenant} href="/app/dashboard/owner" />
         <Switcher
-          label="COMPANY"
+          label={t(locale, "company")}
           value={company}
           href="#"
           placeholder
         />
-        <Switcher label="ROLE" value={roleLabel} href="/app/dashboard/owner" />
+        <Switcher label={t(locale, "role")} value={roleLabel} href="/app/dashboard/owner" />
         <button type="button" onClick={toggleTheme}
           aria-label={`${t(locale, "theme")}: ${theme}`}
           className="flex h-9 items-center justify-center rounded-full border border-panel-border bg-panel px-2 text-xs text-ink focus-visible:ring-2 focus-visible:ring-teal-400">
-          {theme === "dark" ? "Light" : "Dark"}
+          {theme === "dark" ? t(locale, "light") : t(locale, "dark")}
         </button>
         <button type="button" onClick={toggleLocale}
           aria-label={`${t(locale, "language")}: ${locale}`}
@@ -189,7 +187,7 @@ export default function TopBar({
         </button>
         <button
           type="button"
-          aria-label={`${notificationCount} notifications`}
+          aria-label={`${notificationCount} ${t(locale, "notifications")}`}
           className="relative flex h-9 w-9 items-center justify-center rounded-full border border-panel-border bg-panel text-ink"
         >
           <BellIcon />
@@ -212,7 +210,7 @@ export default function TopBar({
             type="submit"
             className="flex h-9 items-center justify-center rounded-full border border-panel-border bg-panel px-3 text-xs font-semibold text-ink hover:text-ink-strong focus-visible:ring-2 focus-visible:ring-teal-400"
           >
-            Sign out
+            {t(locale, "signOut")}
           </button>
         </form>
       </div>

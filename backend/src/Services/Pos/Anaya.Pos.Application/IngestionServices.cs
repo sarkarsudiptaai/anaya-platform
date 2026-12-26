@@ -22,11 +22,12 @@ public sealed record OfflinePolicyOptions(
     double PackBlockAgeHours = 168,
     decimal OfflineReturnCap = 5000m,
     double LateAcceptHours = 72,
-    double ClockSkewMinutes = 15)
+    double ClockSkewMinutes = 15,
+    string? MinimumClientVersion = null)
 {
     public OfflinePolicyResponse ToResponse() => new(MaxSaleValue, MaxQueuedValue,
         MaxQueuedCount, PackWarnAgeHours, PackBlockAgeHours, OfflineReturnCap,
-        LateAcceptHours, ClockSkewMinutes);
+        LateAcceptHours, ClockSkewMinutes, MinimumClientVersion);
 }
 
 /// <summary>Canonical payload hash for duplicate detection beyond the

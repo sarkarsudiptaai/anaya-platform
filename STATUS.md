@@ -529,3 +529,15 @@ Partial / deferred, explicitly not done:
    needs them (payment and logistics first, typically).
 4. SLM agent phase (C# agents; user-assistant chatbot + AI search).
 5. E-commerce build-vs-buy decision, then build/buy accordingly.
+
+## Slice C — operations UI/backend (built 2026-12-26, not pushed)
+
+Operations panels for procurement/inventory/warehouse/POS/orders/
+customer/finance/GST/planning/reporting (permission-gated, live-first),
+bin hierarchy + serial register backend, PRICE/SUPPLIER import
+appliers, G1 gateway device routes, G7 server version floor,
+storefront loyalty redeem UI + 429 UX. Detail + verification in
+backend/BUILD_NOTES.md Slice C. SQL appends to run once:
+06_inventory.sql (serial_units), 07_warehouse.sql (bin parent/kind).
+Backend build/harness owed (no dotnet in build VM this session).
+Not pushed — awaiting Slice B approval, parent batches the push.

@@ -6,8 +6,10 @@
 
 import { getAtp } from '@/lib/inventory-api';
 import {
+  cancelHandheldTask,
   claimHandheldTask,
   completeHandheldTask,
+  createHandheldTask,
   createBatch,
   dispatchTransfer,
   listHandheldTasks,
@@ -18,6 +20,7 @@ import {
   priceCheck,
   queueLabelJob,
   reprintLabel,
+  releaseHandheldTask,
   reportHandheldProgress,
   scanDeduct,
   scanPick,
@@ -193,4 +196,21 @@ export async function dispatchAction(input: {
   scannedLines: { skuId: string; qty: number }[];
 }): Promise<ActionResult<{ id: string; status: string }>> {
   return wrap(await dispatchTransfer(input), 'Dispatch');
+}
+
+// Slice B task lifecycle.
+
+export async function createTaskAction(input: {
+  storeId: string; deviceId: string | null; taskType: string; title: string;
+  reference: string | null; expectedLines: number;
+}): Promise<ActionResult<HandheldTask>> {
+  if (!input.storeId || !input.title.trim() || !input.taskType.trim())
+    return { ok: false, data: null, error: 'Store, task type and title are required.' };
+  return wrap(await createHandheldTask({ ...input, operatorId: null }), 'Create task');
+}
+export async function cancelTaskAction(id: string, note: string | null): Promise<ActionResult<HandheldTask>> {
+  return wrap(await cancelHandheldTask(id, note), 'Cancel task');
+}
+export async function releaseTaskAction(id: string, note: string | null): Promise<ActionResult<HandheldTask>> {
+  return wrap(await releaseHandheldTask(id, note), 'Release task');
 }

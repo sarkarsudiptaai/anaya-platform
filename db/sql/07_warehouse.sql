@@ -243,3 +243,16 @@ CREATE TABLE IF NOT EXISTS short_pick_exceptions (
     created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS idx_short_pick_exceptions_status ON short_pick_exceptions (tenant_id, status);
+
+-- ============================================================
+-- Slice C (2026-12-26) bin hierarchy: parent + kind on storage
+-- locations (ZONE > AISLE > RACK > SHELF > BIN). Idempotent;
+-- run once on existing DBs.
+-- ============================================================
+SET search_path TO warehouse;
+ALTER TABLE storage_locations ADD COLUMN IF NOT EXISTS parent_location_id uuid
+    REFERENCES storage_locations (id);
+ALTER TABLE storage_locations ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'BIN'
+    CHECK (kind IN ('ZONE','AISLE','RACK','SHELF','BIN'));
+CREATE INDEX IF NOT EXISTS idx_storage_locations_parent
+    ON storage_locations (tenant_id, parent_location_id);

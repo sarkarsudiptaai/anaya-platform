@@ -106,4 +106,5 @@ public sealed record OfflineIngestionResponse(Guid Id, Guid DeviceId, Guid Store
 public sealed record OfflinePolicyResponse(
     decimal MaxSaleValue, decimal MaxQueuedValue, int MaxQueuedCount,
     double PackWarnAgeHours, double PackBlockAgeHours,
-    decimal OfflineReturnCap, double LateAcceptHours, double ClockSkewMinutes);
+    decimal OfflineReturnCap, double LateAcceptHours, double ClockSkewMinutes,
+    string? MinimumClientVersion = null); // Slice C G7 server version floor

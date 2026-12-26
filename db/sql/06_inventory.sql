@@ -346,3 +346,27 @@ CREATE TABLE IF NOT EXISTS sku_stock_policies (
     version integer NOT NULL DEFAULT 1
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_sku_stock_policies ON sku_stock_policies (tenant_id, sku_id);
+
+-- ============================================================
+-- Slice C (2026-12-26) serial tracking register. Idempotent;
+-- run once on existing DBs.
+-- ============================================================
+SET search_path TO inventory;
+CREATE TABLE IF NOT EXISTS serial_units (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    sku_id uuid NOT NULL,
+    serial_number text NOT NULL,
+    store_id uuid, batch_id uuid, location_id uuid,
+    status text NOT NULL DEFAULT 'IN_STOCK'
+        CHECK (status IN ('IN_STOCK','RESERVED','SOLD','RETURNED','QUARANTINE','SCRAPPED')),
+    reference text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by uuid, updated_by uuid, version integer NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, serial_number)
+);
+CREATE INDEX IF NOT EXISTS idx_serial_units_sku_status
+    ON serial_units (tenant_id, sku_id, status);
+CREATE INDEX IF NOT EXISTS idx_serial_units_store_status
+    ON serial_units (tenant_id, store_id, status);

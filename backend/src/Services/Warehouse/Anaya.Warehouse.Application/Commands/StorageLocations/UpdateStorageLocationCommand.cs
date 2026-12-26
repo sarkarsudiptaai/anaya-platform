@@ -52,6 +52,27 @@ public sealed class UpdateStorageLocationCommandHandler
             return Result<StorageLocationResponse>.Failure(updated.Error!);
         }
 
+        // Slice C bin hierarchy: same-warehouse parent, no cycles.
+        if (cmd.Request.ParentLocationId is { } parentId)
+        {
+            var cursor = await _locations.GetByIdAsync(parentId, ct);
+            if (cursor is null || cursor.WarehouseId != location.WarehouseId)
+                return Result<StorageLocationResponse>.Failure(Errors.Validation(
+                    "Parent location must exist in the same warehouse."));
+            for (var depth = 0; cursor is not null && depth < 32; depth++)
+            {
+                if (cursor.Id == location.Id)
+                    return Result<StorageLocationResponse>.Failure(Errors.Validation(
+                        "Parent would create a cycle in the bin hierarchy."));
+                cursor = cursor.ParentLocationId is { } next
+                    ? await _locations.GetByIdAsync(next, ct) : null;
+            }
+        }
+        var reparented = location.SetParent(cmd.Request.ParentLocationId,
+            cmd.Request.Kind ?? location.Kind);
+        if (reparented.IsFailure)
+            return Result<StorageLocationResponse>.Failure(reparented.Error!);
+
         await _uow.SaveChangesAsync(ct);
         return Result<StorageLocationResponse>.Success(StorageLocationResponse.From(location));
     }

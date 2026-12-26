@@ -92,3 +92,14 @@ export function nextNumberPreview(series: NumberingSeries): string {
   const prefix = series.prefix.replace('{FY}', series.periodKey ?? 'FY');
   return `${prefix}${String(series.nextNumber).padStart(series.padding, '0')}${series.suffix}`;
 }
+
+// Slice B platform types.
+export type DataScope = { id: string; userId: string; scopeType: string; scopeId: string };
+export type PlatformAudit = {
+  id: string; entityType: string; entityKey: string; action: string;
+  actorId: string | null; beforeValue: string | null; afterValue: string | null; createdAt: string;
+};
+export type NumberingGap = {
+  allocationId: string; documentType: string; periodKey: string;
+  gapFrom: number; gapTo: number; deviceRef: string | null;
+};

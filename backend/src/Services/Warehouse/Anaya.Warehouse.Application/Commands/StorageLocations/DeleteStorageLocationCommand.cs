@@ -54,6 +54,13 @@ public sealed class DeleteStorageLocationCommandHandler
                 "Storage location cannot be deleted: putaway or pick lines still reference it."));
         }
 
+        if (await _locations.ExistsAsync(
+                l => l.ParentLocationId == cmd.StorageLocationId, ct))
+        {
+            return Result.Failure(Errors.Conflict(
+                "Storage location cannot be deleted: child bins still sit under it. Reparent them first."));
+        }
+
         _locations.Remove(location);
         await _uow.SaveChangesAsync(ct);
         return Result.Success();

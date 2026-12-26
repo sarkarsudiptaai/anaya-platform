@@ -2,8 +2,10 @@
 // expiry/FEFO order, in-transit bucket, weighted-average valuation.
 // Live-first through the Gateway; honest empty/error state, no demo figures.
 import { Suspense } from 'react';
+import OperationsPanel from '@/components/operations/OperationsPanel';
 import { io } from 'next/cache';
 import PageHeader from '@/components/ui/PageHeader';
+import { getSessionUser } from '@/lib/auth';
 import { getBatchBalances, getInTransit, getValuation } from '@/lib/inventory-api';
 import { getStoreDirectory } from '@/lib/store-directory';
 
@@ -17,6 +19,7 @@ export default function StockDepthPage() {
 
 async function StockDepthContent() {
   await io();
+  const session = await getSessionUser();
   const stores = await getStoreDirectory().getStores();
   const storeId = stores[0]?.id;
   const [batches, transit, valuation] = await Promise.all([
@@ -78,6 +81,7 @@ async function StockDepthContent() {
           </p>
         ) : <p className="text-sm text-slate-400">Valuation unavailable (needs inventory.valuation.read).</p>}
       </section>
+      <OperationsPanel area="inventory" permissions={session?.permissions ?? []} />
     </div>
   );
 }

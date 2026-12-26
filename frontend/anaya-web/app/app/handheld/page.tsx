@@ -44,6 +44,7 @@ async function HandheldContent() {
         initialTasks={tasksResult?.data?.items ?? []}
         initialLabels={labelsResult?.data?.items ?? []}
         loadError={loadError}
+        permissions={session?.permissions ?? []}
       />
     </>
   );

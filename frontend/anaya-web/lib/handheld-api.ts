@@ -229,3 +229,19 @@ export function dispatchTransfer(input: {
     scannedLines: input.scannedLines,
   });
 }
+
+// ---- Slice B: create / cancel / release handheld tasks ----
+// Create+cancel need pos.handheld.manage; release pos.handheld.read
+// (claimant or manager, enforced by POS).
+export function createHandheldTask(input: {
+  storeId: string; deviceId: string | null; operatorId: string | null;
+  taskType: string; title: string; reference: string | null; expectedLines: number;
+}): Promise<GatewayResult<HandheldTask>> {
+  return post<HandheldTask>('/pos/api/handheld/tasks', input);
+}
+export function cancelHandheldTask(id: string, note: string | null): Promise<GatewayResult<HandheldTask>> {
+  return post<HandheldTask>(`/pos/api/handheld/tasks/${id}/cancel`, { note });
+}
+export function releaseHandheldTask(id: string, note: string | null): Promise<GatewayResult<HandheldTask>> {
+  return post<HandheldTask>(`/pos/api/handheld/tasks/${id}/release`, { note });
+}

@@ -221,3 +221,44 @@ export async function listPermissions(): Promise<
   }
   return { live: true, status: 200, kind: 'live', data: all };
 }
+
+// ---- Slice B: user reactivate + organisation masters ----
+// Stores/registers/regions need identity.stores.manage, organisations
+// identity.tenants.manage, approval limits identity.approval-limits.manage
+// (enforced by Identity; each result carries its own kind).
+export type Organisation = { id: string; legalName: string | null; gstin: string | null; pan: string | null; status: string; version: number };
+export type Region = { id: string; organisationId: string; code: string; name: string; version: number };
+export type Store = { id: string; regionId: string | null; code: string; name: string; storeType: string; status: string; version: number };
+export type Register = { id: string; storeId: string; code: string; name: string; openingCash: number; status: string; version: number };
+export type ApprovalLimit = { id: string; roleId: string; documentType: string; maxAmount: number | null; requiresChecker: boolean; version: number };
+
+export const reactivateUser = (id: string) => post<null>(`/identity/api/users/${id}/reactivate`);
+export const listOrganisations = (page = 1, pageSize = 100) =>
+  get<Paged<Organisation>>(`/identity/api/organisations?page=${page}&pageSize=${pageSize}`);
+export const createOrganisation = (b: { legalName: string | null; gstin: string | null; pan: string | null }) =>
+  post<Organisation>('/identity/api/organisations', b);
+export const updateOrganisation = (id: string, b: { legalName: string | null; gstin: string | null; pan: string | null }) =>
+  put<Organisation>(`/identity/api/organisations/${id}`, b);
+export const listRegions = (page = 1, pageSize = 100) =>
+  get<Paged<Region>>(`/identity/api/regions?page=${page}&pageSize=${pageSize}`);
+export const createRegion = (b: { organisationId: string; code: string; name: string }) =>
+  post<Region>('/identity/api/regions', b);
+export const updateRegion = (id: string, name: string) => put<Region>(`/identity/api/regions/${id}`, { name });
+export const listStores = (page = 1, pageSize = 100) =>
+  get<Paged<Store>>(`/identity/api/stores?page=${page}&pageSize=${pageSize}`);
+export const createStore = (b: { regionId: string | null; code: string; name: string; storeType: string }) =>
+  post<Store>('/identity/api/stores', b);
+export const updateStore = (id: string, b: { name: string; regionId: string | null; storeType: string }) =>
+  put<Store>(`/identity/api/stores/${id}`, b);
+export const listRegisters = (page = 1, pageSize = 100) =>
+  get<Paged<Register>>(`/identity/api/registers?page=${page}&pageSize=${pageSize}`);
+export const createRegister = (b: { storeId: string; code: string; name: string; openingCash: number }) =>
+  post<Register>('/identity/api/registers', b);
+export const updateRegister = (id: string, b: { name: string; openingCash: number }) =>
+  put<Register>(`/identity/api/registers/${id}`, b);
+export const listApprovalLimits = (page = 1, pageSize = 100) =>
+  get<Paged<ApprovalLimit>>(`/identity/api/approval-limits?page=${page}&pageSize=${pageSize}`);
+export const createApprovalLimit = (b: { roleId: string; documentType: string; maxAmount: number | null; requiresChecker: boolean }) =>
+  post<ApprovalLimit>('/identity/api/approval-limits', b);
+export const updateApprovalLimit = (id: string, b: { maxAmount: number | null; requiresChecker: boolean }) =>
+  put<ApprovalLimit>(`/identity/api/approval-limits/${id}`, b);

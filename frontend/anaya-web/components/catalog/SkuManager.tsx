@@ -194,6 +194,13 @@ export default function SkuManager({
             hint="Optional. The GST rate comes from the HSN master."
           />
           <Field
+            label="PLU code"
+            name="pluCode"
+            defaultValue={editing === 'new' ? '' : (editing.pluCode ?? '')}
+            placeholder="e.g. 4011"
+            hint="Optional. Preserved on edit — clearing it removes the PLU."
+          />
+          <Field
             label="Barcode"
             name="barcode"
             defaultValue={editing === 'new' ? '' : (editing.barcode ?? '')}
@@ -238,6 +245,7 @@ export default function SkuManager({
                 <th className="px-4 py-2 font-semibold">Buy/Make</th>
                 <th className="px-4 py-2 font-semibold">HSN</th>
                 <th className="px-4 py-2 font-semibold">Barcode</th>
+                <th className="px-4 py-2 font-semibold">PLU</th>
                 <th className="px-4 py-2 font-semibold">Status</th>
                 <th className="px-4 py-2 font-semibold">Actions</th>
               </tr>
@@ -253,11 +261,12 @@ export default function SkuManager({
                   <td className="px-4 py-2 text-muted">{sku.makeOrBuy}</td>
                   <td className="px-4 py-2 text-muted">{sku.hsnCode ?? '—'}</td>
                   <td className="px-4 py-2 text-muted">{sku.barcode ?? '—'}</td>
+                  <td className="px-4 py-2 text-muted">{sku.pluCode ?? '—'}</td>
                   <td className="px-4 py-2">
                     {sku.isActive ? (
-                      <StatusPill tone="green">Active</StatusPill>
+                      <StatusPill tone="green">{sku.lifecycleStatus ?? 'Active'}</StatusPill>
                     ) : (
-                      <StatusPill tone="neutral">Inactive</StatusPill>
+                      <StatusPill tone="neutral">{sku.lifecycleStatus ?? 'Inactive'}</StatusPill>
                     )}
                   </td>
                   <td className="px-4 py-2">

@@ -16,6 +16,7 @@ import OutcomePanel from './OutcomePanel';
 import ReceiveForm from './ReceiveForm';
 import { formatInr } from './format';
 import type { OpenReturn, ReturnDoc, ReturnItem, SaleWithLines } from '@/lib/returns-api';
+import { cancelReturnAction } from './actions';
 
 const STEPS = ['Find the bill', 'Receive the goods', 'Inspect', 'Outcome'];
 
@@ -137,11 +138,25 @@ export default function ReturnFlow({
                   <span className="ml-2 text-slate-400">bill {o.sale.sale.invoiceNumber} · {o.doc.return.returnDate}</span>
                   <span className="ml-2"><StatusPill tone="amber">{o.doc.return.status}</StatusPill></span>
                 </span>
-                <button type="button"
-                  onClick={() => { setSale(o.sale); setDoc(o.doc); setDemo(false); setError(null); }}
-                  className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500">
-                  Resume return
-                </button>
+                <span className="inline-flex gap-2">
+                  <button type="button"
+                    onClick={() => { setSale(o.sale); setDoc(o.doc); setDemo(false); setError(null); }}
+                    className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500">
+                    Resume return
+                  </button>
+                  {['RECEIVED', 'UNDER_INSPECTION'].includes(o.doc.return.status) ? (
+                    <button type="button"
+                      onClick={async () => {
+                        if (!window.confirm(`Cancel return ${o.doc.return.returnNumber}? This cannot be undone.`)) return;
+                        const r = await cancelReturnAction(o.doc.return.id);
+                        if (!r.ok) setError(r.error ?? 'Cancel refused.');
+                        else window.location.reload();
+                      }}
+                      className="rounded-lg border border-red-500/60 px-4 py-2 text-sm font-medium text-red-300">
+                      Cancel return
+                    </button>
+                  ) : null}
+                </span>
               </li>
             ))}
           </ul>
@@ -268,6 +283,26 @@ export default function ReturnFlow({
             </p>
           </div>
         </Dashlet>
+      ) : null}
+
+      {sale && doc && !demo && ['RECEIVED', 'UNDER_INSPECTION'].includes(doc.return.status) ? (
+        <p className="mt-6">
+          <button type="button"
+            onClick={async () => {
+              if (!window.confirm(`Cancel return ${doc.return.returnNumber}? This cannot be undone.`)) return;
+              const r = await cancelReturnAction(doc.return.id);
+              if (!r.ok) setError(r.error ?? 'Cancel refused.');
+              else if (r.doc) { setDoc(r.doc); setError(null); }
+            }}
+            className="rounded-lg border border-red-500/60 px-4 py-2 text-sm font-medium text-red-300">
+            Cancel this return
+          </button>
+        </p>
+      ) : null}
+      {sale && doc && doc.return.status === 'CANCELLED' ? (
+        <p role="status" className="mt-6 rounded-lg border border-slate-600 bg-slate-800/60 px-4 py-3 text-sm text-slate-100">
+          Return {doc.return.returnNumber} is CANCELLED — no stock or refund moved.
+        </p>
       ) : null}
 
       {sale ? (

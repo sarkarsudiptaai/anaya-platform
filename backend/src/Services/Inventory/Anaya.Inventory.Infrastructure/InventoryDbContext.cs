@@ -46,6 +46,7 @@ public sealed class InventoryDbContext : DbContext, IInventoryDbContext, IUnitOf
     public DbSet<CogsSnapshot> CogsSnapshots => Set<CogsSnapshot>();
     public DbSet<AllocationPolicy> AllocationPolicies => Set<AllocationPolicy>();
     public DbSet<SkuStockPolicy> SkuStockPolicies => Set<SkuStockPolicy>();
+    public DbSet<SerialUnit> SerialUnits => Set<SerialUnit>();
     public DbSet<OutboxEvent> OutboxEvents => Set<OutboxEvent>();
     public DbSet<InboxEvent> InboxEvents => Set<InboxEvent>();
 
@@ -65,6 +66,7 @@ public sealed class InventoryDbContext : DbContext, IInventoryDbContext, IUnitOf
         ConfigureCogsSnapshot(modelBuilder.Entity<CogsSnapshot>());
         ConfigureAllocationPolicy(modelBuilder.Entity<AllocationPolicy>());
         ConfigureSkuStockPolicy(modelBuilder.Entity<SkuStockPolicy>());
+        ConfigureSerialUnit(modelBuilder.Entity<SerialUnit>());
         ConfigureOutbox(modelBuilder.Entity<OutboxEvent>());
         ConfigureInbox(modelBuilder.Entity<InboxEvent>());
     }
@@ -356,6 +358,23 @@ public sealed class InventoryDbContext : DbContext, IInventoryDbContext, IUnitOf
         e.Property(x => x.ExpiryBlockSale).HasColumnName("expiry_block_sale");
         e.Property(x => x.RecallTraceEnabled).HasColumnName("recall_trace_enabled");
         e.HasIndex(x => new { x.TenantId, x.SkuId }).IsUnique();
+    }
+
+    private void ConfigureSerialUnit(EntityTypeBuilder<SerialUnit> e)
+    {
+        ConfigureAuditable(e, "serial_units", tb => tb.HasCheckConstraint(
+            "CK_SerialUnits_Status",
+            "status IN ('IN_STOCK','RESERVED','SOLD','RETURNED','QUARANTINE','SCRAPPED')"));
+        e.Property(x => x.SkuId).HasColumnName("sku_id");
+        e.Property(x => x.SerialNumber).HasColumnName("serial_number");
+        e.Property(x => x.StoreId).HasColumnName("store_id");
+        e.Property(x => x.BatchId).HasColumnName("batch_id");
+        e.Property(x => x.LocationId).HasColumnName("location_id");
+        e.Property(x => x.Status).HasColumnName("status");
+        e.Property(x => x.Reference).HasColumnName("reference");
+        e.HasIndex(x => new { x.TenantId, x.SerialNumber }).IsUnique();
+        e.HasIndex(x => new { x.TenantId, x.SkuId, x.Status });
+        e.HasIndex(x => new { x.TenantId, x.StoreId, x.Status });
     }
 
     private void ConfigureOutbox(EntityTypeBuilder<OutboxEvent> e)

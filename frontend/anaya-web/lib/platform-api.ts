@@ -110,3 +110,56 @@ export const createTenantKpi = (body: unknown) => post<TenantKpi>('/reporting/ap
 export const computeTenantKpi = (code: string, period: string) =>
   get<{ value: number; unit: string | null }>(
     `/reporting/api/tenant-kpis/${encodeURIComponent(code)}/compute?period=${encodeURIComponent(period)}`);
+
+// ---- Slice B: data scopes, platform audit, numbering gaps,
+// approval delegate/cancel, onboarding server state (platform settings) ----
+import type { DataScope, NumberingGap, PlatformAudit } from './platform-shared';
+
+const del = <T>(path: string) => mutate<T>(path, { method: 'DELETE' });
+export const listDataScopes = (userId?: string) =>
+  get<DataScope[]>(`/identity/api/platform/data-scopes${userId ? `?userId=${encodeURIComponent(userId)}` : ''}`);
+export const grantDataScope = (b: { userId: string; scopeType: string; scopeId: string }) =>
+  post<DataScope>('/identity/api/platform/data-scopes', b);
+export const revokeDataScope = (id: string) => del<boolean>(`/identity/api/platform/data-scopes/${id}`);
+export const listPlatformAudit = (page = 1, pageSize = 20, entityType?: string) =>
+  get<Paged<PlatformAudit>>(`/identity/api/platform/audit?page=${page}&pageSize=${pageSize}${entityType ? `&entityType=${encodeURIComponent(entityType)}` : ''}`);
+export const listNumberingGaps = (documentType?: string) =>
+  get<NumberingGap[]>(`/identity/api/platform/numbering/gaps${documentType ? `?documentType=${encodeURIComponent(documentType)}` : ''}`);
+export const delegateApproval = (id: string, toUserId: string) =>
+  post<ApprovalRequest>(`/identity/api/platform/approvals/requests/${id}/delegate`, { toUserId });
+export const cancelApproval = (id: string) =>
+  post<ApprovalRequest>(`/identity/api/platform/approvals/requests/${id}/cancel`);
+export const listSettings = (category?: string) =>
+  get<Paged<Setting>>(`/identity/api/platform/settings?page=1&pageSize=100${category ? `&category=${encodeURIComponent(category)}` : ''}`);
+
+/** Onboarding server state lives in platform settings (category
+ * ONBOARDING) — no dedicated onboarding table/endpoint exists, and
+ * settings are tenant-scoped, audited and already permission-gated
+ * (read platform.config.read, write platform.config.manage). */
+export type BusinessDetails = {
+  legalName: string; gstin: string; pan: string; address: string; city: string; state: string;
+};
+export async function getOnboardingState(): Promise<{
+  live: boolean; kind: string; status: number;
+  business: BusinessDetails | null; checklist: string[];
+}> {
+  const result = await listSettings('ONBOARDING');
+  if (!result.live || !result.data)
+    return { live: false, kind: result.kind, status: result.status, business: null, checklist: [] };
+  const byKey = new Map(result.data.items.map((s) => [s.key, s.value]));
+  let business: BusinessDetails | null = null;
+  let checklist: string[] = [];
+  try { business = byKey.has('onboarding.businessDetails') ? JSON.parse(byKey.get('onboarding.businessDetails')!) as BusinessDetails : null; } catch { business = null; }
+  try { const v = JSON.parse(byKey.get('onboarding.checklist') ?? '[]') as unknown; checklist = Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []; } catch { checklist = []; }
+  return { live: true, kind: 'live', status: 200, business, checklist };
+}
+export const saveBusinessDetails = (b: BusinessDetails) => upsertSetting({
+  key: 'onboarding.businessDetails', category: 'ONBOARDING', valueType: 'JSON',
+  value: JSON.stringify(b), storeId: null, isFeatureFlag: false,
+  description: 'Onboarding business details (bills/tax papers)',
+});
+export const saveChecklist = (done: string[]) => upsertSetting({
+  key: 'onboarding.checklist', category: 'ONBOARDING', valueType: 'JSON',
+  value: JSON.stringify(done), storeId: null, isFeatureFlag: false,
+  description: 'Onboarding checklist completed step ids',
+});

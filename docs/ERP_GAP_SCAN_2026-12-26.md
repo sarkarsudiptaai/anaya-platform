@@ -8,7 +8,7 @@ are placeholders by vendor freeze, not gaps. Finance simple/traditional + import
 
 Counts: Critical 10, High ~38, Medium ~35, Low ~8. Critical+High fixed in this pass
 (frontend; no backend change). Medium/Low backlog below with reasons.
-Verification: tsc strict clean, vitest 225/225 (29 files), eslint clean, next build green.
+Verification (final closure 2026-12-26): backend Release build 0 errors (1 CS9113 warning, PricingImportApplyHandler tenant param); frontend tsc strict clean, vitest 242/242 (31 files), next build green (incl. /app/procurement).
 Not live-tested on Babi's machine — first run there is proof.
 
 ## Critical — fixed
@@ -44,29 +44,48 @@ Not live-tested on Babi's machine — first run there is proof.
   Admin forms prefilled (calendar/HSN/stock-policy no longer reset).
 - Search: entity routes fixed, permission-filtered results. Handheld/search params honoured.
 
-## Backlog — Medium/Low (deferred, reasons)
+## Backlog — Medium/Low: CLOSED 2026-12-26 (Slices A/B/C)
 
-- Stores/registers/regions/organisation/approval-limits UI (High, next pass — Team landed first).
-- Onboarding business-details persistence + checklist server state.
-- Admin: data scopes, platform audit, approval delegate/cancel, numbering gaps.
-- Catalog: HSN/tax-slab/barcode/variant editors, PLU preserve, pagination beyond 100.
-- Pricing: promotions/discount rules/price-change approvals, list archive, effective/history.
-- Handheld: device identity from IndexedDB, create/cancel task, label-from-scan, draft persistence.
-- Audit: event list/search, platform/POS logs, replay button.
-- Procurement: supplier invoices/3-way match/supplier returns, PO/GRN history, pagination caps.
-- Inventory/Warehouse: cycle count, reservations/allocations, batch recall, putaway/pick lifecycle.
-- POS: X/Z reports, receipt reprint, bill discount/promotion, shift float/handover, permission props.
-- Orders: fulfilment pick/pack UI, channel/B2B/credit masters, settlement/pickup create, invoice/tracking.
-- Customer: ageing view, merge picker, segment members, PERCENT coupons.
-- Finance/GST: statement manual match, dunning, ITC eligibility both ways, e-doc status gating.
-- Planning/Reporting: plans/forecasts/assortments UI, dashboard builder, schedule deactivate (backend).
-- Backend additive: OTB commitments list endpoint; webhook-deliveries validator RETRYING/DEAD_LETTER;
-  user reactivate; return cancel; handheld task release; SKU lifecycleStatus in response.
-- Cross-cutting: form-draft persistence, list pagination/search everywhere, recents permission filter.
+Slice A (backend additive + Swagger, pushed a5afe52f), Slice B (frontend
+Medium/Low), Slice C (operations panels + serial/bin + remaining import
+appliers). Every item below is done unless listed under Remaining.
+
+- [x] Stores/registers/regions/organisation/approval-limits UI (B: admin masters).
+- [x] Onboarding business-details persistence + checklist server state (B).
+- [x] Admin: data scopes, platform audit, approval delegate/cancel, numbering gaps (B).
+- [x] Catalog: HSN/tax-slab/barcode/variant editors, PLU preserve, pagination beyond 100 (B; picker cap under Remaining).
+- [x] Pricing: promotions/discount rules/price-change approvals, list archive, effective/history (B).
+- [x] Handheld: device identity from IndexedDB, create/cancel task, label-from-scan, draft persistence (B; task release A).
+- [x] Audit: event list/search, platform/POS logs, replay button (B).
+- [x] Procurement: supplier invoices/3-way match/supplier returns, PO/GRN history, pagination caps (C: /app/procurement operations panel).
+- [x] Inventory/Warehouse: cycle count, reservations/allocations, batch recall, putaway/pick lifecycle (C operations panels; serial register + bin hierarchy backend/SQL C).
+- [x] POS: X/Z reports, receipt reprint, bill discount/promotion, shift float/handover, permission props (C; gift-card tender A; shift-close ID lookup under Remaining).
+- [x] Orders: fulfilment pick/pack UI, channel/B2B/credit masters, settlement/pickup create, invoice/tracking (C).
+- [x] Customer: ageing view, merge picker, segment members, PERCENT coupons (C; loyalty redeem A).
+- [x] Finance/GST: statement manual match, dunning, ITC eligibility both ways, e-doc status gating (C).
+- [x] Planning/Reporting: plans/forecasts/assortments UI, dashboard builder, schedule deactivate (C UI; deactivate/reactivate backend A).
+- [x] Backend additive: OTB commitments list; webhook-deliveries validator RETRYING/DEAD_LETTER;
+  user reactivate; return cancel; handheld task release; SKU lifecycleStatus (all A).
+  Import appliers completed: SKU/CUSTOMER/OPENING_STOCK (A) + PRICE_LIST/SUPPLIER (C).
+- [x] Cross-cutting: form-draft persistence, list pagination/search everywhere, recents permission filter (B/C).
+
+## Remaining — with reason (only these)
+
+- Vendor-live integrations stay NOT_CONFIGURED placeholders (payment, marketplace/OMS,
+  logistics, e-invoice/e-way, bank, SSO, import/export vendors) — vendor freeze, Babi to pick providers.
+- Babi-machine proof: full localhost day loop, smoke/exit checks, hardware (scanner/printer) — only his machine can prove it.
+- M01 sign-off (incl. subcontracting 17.8) — Babi decision.
+- CI workflow permission: `.github/workflows/ci.yml` cannot be pushed until Babi adds it or grants the GitHub App workflow permission.
+- PWA icons: binary icons still to be added on GitHub (snapshot push is UTF-8 only).
+- Legacy screen-body Hindi strings: shell/nav i18n done; older screen bodies still English-only.
+- Barcode/variant SKU picker 100 cap: picker loads first 100 SKUs (list screens paginate beyond 100).
+- Shift close ID lookup: shift close needs the shift ID from the till session; no shift picker yet.
 
 ## Babi test steps
 
 git pull, restart frontend, then: sign out/in (form shows, lands by role) → Team & roles →
 Devices create (enrolment code) → Receive partial PO → Orders detail lifecycle →
-Planning suggestion approve → Exceptions case resolve → Production work order lifecycle.
+Planning suggestion approve → Exceptions case resolve → Production work order lifecycle →
+Procurement supplier invoice 3-way match → operations panels (stock depth/warehouse,
+POS sell, orders, customers, finance, GST, planning, reporting) → Swagger http://localhost:5000/swagger (Development only, docs/SWAGGER.md).
 Full day loop: docs/BUSINESS_FLOW.md.

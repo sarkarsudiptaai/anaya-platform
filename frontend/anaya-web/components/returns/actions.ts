@@ -10,6 +10,7 @@ import { getEffectivePrice } from '@/lib/pos-api';
 import {
   addReturnLine,
   approveRefund,
+  cancelReturn,
   closeReturn,
   createExchange,
   createRefund,
@@ -322,6 +323,17 @@ export async function closeReturnAction(
 ): Promise<ActionResult> {
   const closed = await closeReturn(returnId);
   if (!closed.live) return fail(errorForStatus(closed.status));
+  return refreshedDoc(returnId);
+}
+
+/** Slice B: cancel a RECEIVED/UNDER_INSPECTION return (Slice A endpoint).
+ * Backend refuses once lines are restocked/disposed or a refund is
+ * pending/approved — that refusal is shown, not masked. */
+export async function cancelReturnAction(
+  returnId: string,
+): Promise<ActionResult> {
+  const cancelled = await cancelReturn(returnId);
+  if (!cancelled.live) return fail(errorForStatus(cancelled.status));
   return refreshedDoc(returnId);
 }
 

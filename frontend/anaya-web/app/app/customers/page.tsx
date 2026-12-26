@@ -1,6 +1,7 @@
 // Customers & loyalty — Slice 10 Part B (S-E11.5). Live-first through
 // the Gateway; honest unreachable state, no demo figures.
 import { Suspense } from 'react';
+import OperationsPanel from '@/components/operations/OperationsPanel';
 import { io } from 'next/cache';
 import PageHeader from '@/components/ui/PageHeader';
 import CustomersClient from '@/components/customers/CustomersClient';
@@ -8,12 +9,14 @@ import {
   listCampaigns, listCoupons, listCustomers, listSegments,
 } from '@/lib/customer-api';
 import { getSessionUser } from '@/lib/auth';
+import ListPager from '@/components/ui/ListPager';
+import { parsePage } from '@/lib/list-utils';
 import { hasPermission } from '@/lib/session';
 
 export default function CustomersPage({
   searchParams,
 }: {
-  searchParams: Promise<{ search?: string }>;
+  searchParams: Promise<{ search?: string; page?: string }>;
 }) {
   return (
     <Suspense fallback={<p className="text-sm text-slate-400">Loading customers…</p>}>
@@ -25,14 +28,15 @@ export default function CustomersPage({
 async function CustomersContent({
   searchParams,
 }: {
-  searchParams: Promise<{ search?: string }>;
+  searchParams: Promise<{ search?: string; page?: string }>;
 }) {
   await io();
-  const { search = '' } = await searchParams;
+  const { search = '', page: pageRaw } = await searchParams;
+  const page = parsePage(pageRaw);
   const session = await getSessionUser();
   const permissions = session?.permissions ?? [];
   const [customers, segments, campaigns, coupons] = await Promise.all([
-    listCustomers(search || undefined, 1, 50),
+    listCustomers(search || undefined, page, 20),
     listSegments(), listCampaigns(), listCoupons(),
   ]);
   const live = customers.live;
@@ -73,6 +77,9 @@ async function CustomersContent({
         permissions={effective}
         search={search}
       />
+      <ListPager base="/app/customers" params={{ search: search || undefined }}
+        page={page} total={customers.data?.total ?? 0} pageSize={20} label="Customers" />
+      <OperationsPanel area="customer" permissions={effective} />
     </div>
   );
 }

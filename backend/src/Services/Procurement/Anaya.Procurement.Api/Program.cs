@@ -98,6 +98,8 @@ builder.Services.AddScoped<ReplenishmentApprovedHandler>();
 builder.Services.AddHostedService<OutboxRelayWorker>();
 builder.Services.AddHostedService<PosOfflineDocumentIngestedConsumerWorker>();
 builder.Services.AddHostedService<ReplenishmentApprovedConsumerWorker>();
+builder.Services.AddScoped<Anaya.Procurement.Application.Consumers.ProcurementImportApplyHandler>();
+builder.Services.AddHostedService<ImportApplyConsumerWorker>();
 builder.Services.AddHealthChecks().AddDbContextCheck<ProcurementDbContext>("procurement-db");
 
 var app = builder.Build();

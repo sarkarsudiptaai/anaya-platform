@@ -15,11 +15,16 @@ import {
   createPriceListAction,
   setPriceAction,
 } from './actions';
+import { archivePriceListAction } from './extras-actions';
+import { useFormDraft } from '@/lib/draft';
 
 export type PriceManagerProps = {
   canWrite: boolean;
   priceLists: PriceList[];
+  /** Items of the selected list (not just first/active — Slice B). */
   items: PriceListItem[];
+  itemsTotal?: number;
+  selectedListId?: string;
   skus: Sku[];
   stores: { id: string; name: string }[];
   today: string;
@@ -33,6 +38,8 @@ export default function PriceManager({
   canWrite,
   priceLists,
   items,
+  itemsTotal,
+  selectedListId,
   skus,
   stores,
   today,
@@ -41,19 +48,17 @@ export default function PriceManager({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [list, setList] = useState({
-    code: 'PL-MAIN',
-    name: 'Main Road prices',
-    scope: 'STORE',
-    storeId: stores[0]?.id ?? '',
+  const [list, setList, clearListDraft] = useFormDraft('pricing-new-list', {
+    code: '', name: '', scope: 'STORE', storeId: stores[0]?.id ?? '',
   });
   const activeLists = priceLists.filter((l) => l.status === 'ACTIVE');
-  const [price, setPriceForm] = useState({
-    priceListId: activeLists[0]?.id ?? priceLists[0]?.id ?? '',
+  const [price, setPriceForm, clearPriceDraft] = useFormDraft('pricing-set-price', {
+    priceListId: selectedListId ?? activeLists[0]?.id ?? priceLists[0]?.id ?? '',
     skuId: skus[0]?.id ?? '',
     mrp: '',
     sellingPrice: '',
   });
+  const selectedList = priceLists.find((l) => l.id === (selectedListId ?? price.priceListId));
 
   async function run(work: () => Promise<string | null>) {
     setBusy(true);
@@ -111,6 +116,24 @@ export default function PriceManager({
                       Activate
                     </button>
                   ) : null}
+                  {canWrite && l.status !== 'ARCHIVED' ? (
+                    <button type="button" disabled={busy}
+                      onClick={() => {
+                        if (!window.confirm(`Archive price list ${l.name}? It stops being used for new prices.`)) return;
+                        void run(async () => {
+                          const r = await archivePriceListAction(l.id);
+                          if (!r.ok) { setError(r.error ?? 'Archive failed.'); return null; }
+                          return `${l.name} archived.`;
+                        });
+                      }}
+                      className="rounded-md border border-panel-border px-3 py-1 text-xs font-medium text-slate-300 disabled:opacity-50">
+                      Archive
+                    </button>
+                  ) : null}
+                  <a href={`/app/catalog/prices?listId=${l.id}`}
+                    className="rounded-md border border-panel-border px-3 py-1 text-xs font-medium text-teal-300 no-underline">
+                    View items
+                  </a>
                 </span>
               </li>
             ))}
@@ -138,7 +161,7 @@ export default function PriceManager({
               onClick={() => run(async () => {
                 const r = await createPriceListAction(list);
                 if (!r.ok) { setError(r.error ?? 'Price list not created.'); return null; }
-                if (r.priceList) setPriceForm((p) => ({ ...p, priceListId: r.priceList!.id }));
+                if (r.priceList) { setPriceForm((p) => ({ ...p, priceListId: r.priceList!.id })); clearListDraft(); }
                 return `Price list ${r.priceList?.name ?? ''} created and ACTIVE.`;
               })}
               className="mt-3 rounded-lg bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-500 disabled:opacity-50">
@@ -148,14 +171,18 @@ export default function PriceManager({
         ) : null}
       </Dashlet>
 
-      <Dashlet title="Set a price" pill={{ label: `${items.length} priced`, tone: 'neutral' }}>
+      <Dashlet title={`Set a price${selectedList ? ` — ${selectedList.name}` : ''}`}
+        pill={{ label: `${itemsTotal ?? items.length} priced in selected list`, tone: 'neutral' }}>
         {skus.length === 0 ? (
           <p className="text-sm text-amber-200">No products yet — create a product in Catalog first.</p>
         ) : canWrite ? (
           <>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
               <label className="block text-sm"><span className={labelCls}>Price list *</span>
-                <select value={price.priceListId} onChange={(e) => setPriceForm({ ...price, priceListId: e.target.value })} className={inputCls}>
+                <select value={price.priceListId} onChange={(e) => {
+                    setPriceForm({ ...price, priceListId: e.target.value });
+                    router.push(`/app/catalog/prices?listId=${e.target.value}`);
+                  }} className={inputCls}>
                   <option value="">Choose price list</option>
                   {priceLists.map((l) => <option key={l.id} value={l.id}>{l.name} ({l.status})</option>)}
                 </select></label>
@@ -175,6 +202,7 @@ export default function PriceManager({
               onClick={() => run(async () => {
                 const r = await setPriceAction({ ...price, validFrom: today });
                 if (!r.ok) { setError(r.error ?? 'Price not set.'); return null; }
+                clearPriceDraft();
                 return `Price set: ${skuName(price.skuId)} ₹${price.sellingPrice} from ${today}. The till will charge this.`;
               })}
               className="mt-3 rounded-lg bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-500 disabled:opacity-50">
@@ -194,7 +222,7 @@ export default function PriceManager({
             ))}
           </ul>
         ) : (
-          <p className="mt-3 text-sm text-slate-400">No prices set yet in the first price list.</p>
+          <p className="mt-3 text-sm text-slate-400">No prices set yet in the selected price list.</p>
         )}
       </Dashlet>
     </div>

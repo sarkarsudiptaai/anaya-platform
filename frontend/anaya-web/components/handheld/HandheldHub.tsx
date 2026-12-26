@@ -7,7 +7,7 @@
 // typed) feeds the same pipeline (lib/scanner.ts). Offline capture goes
 // through the Slice 5 IndexedDB queue + ingestion; queued work is
 // labelled queued-not-synced until the server acks it.
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   allocateSequence,
@@ -27,8 +27,10 @@ import {
 } from '@/lib/scanner';
 import type { BarcodeLookup, HandheldTask, LabelPrintJob } from '@/lib/handheld-api';
 import {
+  cancelTaskAction,
   claimTaskAction,
   completeTaskAction,
+  createTaskAction,
   createBatchAction,
   dispatchAction,
   labelFailedAction,
@@ -39,9 +41,16 @@ import {
   lookupBarcodeAction,
   priceCheckAction,
   queueLabelAction,
+  releaseTaskAction,
   scanDeductAction,
   scanPickAction,
 } from './actions';
+import { enrolDeviceAction } from '@/components/pos/actions';
+import {
+  loadDeviceIdentity, saveDeviceIdentity, type DeviceIdentity,
+} from '@/lib/device-sync';
+import { metaStore } from '@/lib/idb';
+import { useFormDraft } from '@/lib/draft';
 
 type Mode =
   | 'tasks' | 'price' | 'register' | 'count' | 'receive' | 'pick'
@@ -75,24 +84,33 @@ export default function HandheldHub({
   initialTasks,
   initialLabels,
   loadError,
+  permissions = [],
 }: {
   storeId: string;
   operatorName: string;
   initialTasks: HandheldTask[];
   initialLabels: LabelPrintJob[];
   loadError: string | null;
+  permissions?: string[];
 }) {
+  const canManageTasks = permissions.includes('pos.handheld.manage');
+  const canPrintLabels = permissions.includes('pos.label.print');
   const [mode, setMode] = useState<Mode>('tasks');
   const [glove, setGlove] = useState(false);
   const [operator, setOperator] = useState(operatorName);
-  const deviceId = useSyncExternalStore(
-    () => () => {},
-    () => {
-      try { return window.localStorage.getItem('anaya-device-id'); }
-      catch { return null; }
-    },
-    () => null,
-  );
+  // Slice B: device identity from IndexedDB enrolment (same identity the
+  // offline till binds to), not a stray localStorage id. Legacy
+  // localStorage id is honoured only until enrolment replaces it.
+  const [identity, setIdentity] = useState<DeviceIdentity | null>(null);
+  const [legacyDeviceId, setLegacyDeviceId] = useState<string | null>(null);
+  const [enrol, setEnrol] = useState({ deviceCode: '', enrolmentCode: '' });
+  useEffect(() => {
+    void (async () => {
+      try { setIdentity(await loadDeviceIdentity()); } catch { /* shown as not enrolled */ }
+      try { setLegacyDeviceId(window.localStorage.getItem('anaya-device-id')); } catch { /* ignore */ }
+    })();
+  }, []);
+  const deviceId = identity?.deviceId ?? legacyDeviceId;
   const [message, setMessage] = useState<string | null>(loadError);
   const [tasks, setTasks] = useState(initialTasks);
   const [labels, setLabels] = useState(initialLabels);
@@ -100,6 +118,35 @@ export default function HandheldHub({
   const [reference, setReference] = useState('');
   const [locationCode, setLocationCode] = useState('');
   const [cartonCode, setCartonCode] = useState('');
+  const [draftRestored, setDraftRestored] = useState(false);
+  const draftLoaded = useRef(false);
+  // Draft persistence (IndexedDB meta store): scanned lines + references
+  // survive a refresh mid-count/receive/pick. Cleared when lines empty
+  // after submit/clear.
+  useEffect(() => {
+    void (async () => {
+      try {
+        const draft = await metaStore.get<{
+          lines: ScannedLine[]; reference: string; locationCode: string; cartonCode: string; mode: Mode;
+        }>('handheld-draft');
+        if (draft && draft.lines.length > 0) {
+          setLines(draft.lines); setReference(draft.reference);
+          setLocationCode(draft.locationCode); setCartonCode(draft.cartonCode);
+          setMode(draft.mode); setDraftRestored(true);
+        }
+      } catch { /* draft is best-effort */ }
+      draftLoaded.current = true;
+    })();
+  }, []);
+  useEffect(() => {
+    if (!draftLoaded.current) return;
+    void metaStore.put('handheld-draft', { lines, reference, locationCode, cartonCode, mode })
+      .catch(() => { /* best-effort */ });
+  }, [lines, reference, locationCode, cartonCode, mode]);
+  const [taskForm, setTaskForm, clearTaskDraft] = useFormDraft('handheld-new-task',
+    { taskType: 'COUNT', title: '', reference: '', expectedLines: '0' });
+  const [labelScan, setLabelScan] = useState('');
+  const [labelCopies, setLabelCopies] = useState('1');
   const [manualCode, setManualCode] = useState('');
   const [priceResult, setPriceResult] = useState<string | null>(null);
   const [cameraOn, setCameraOn] = useState(false);
@@ -189,6 +236,25 @@ export default function HandheldHub({
         found.quantity ??
         found.qtyMultiplier ??
         1;
+      if (currentMode === 'labels') {
+        // Label-from-scan: resolve the product, queue a shelf-edge label
+        // carrying its identity (printer rendering stays vendor config).
+        const copies = Math.max(1, Number(labelCopies) || 1);
+        const r = await queueLabelAction({
+          storeId, deviceId, template: 'SHELF_EDGE',
+          payload: JSON.stringify({
+            skuId: found.sku.id, skuCode: found.sku.skuCode, name: found.sku.name,
+            barcode: found.sku.barcode ?? rawCode, pluCode: found.sku.pluCode,
+            hsnCode: found.sku.hsnCode,
+          }),
+          copies,
+        });
+        say(r.ok
+          ? `Label queued for ${found.sku.name} (${found.sku.skuCode}) × ${copies}. Mark printed only after it prints.`
+          : r.error ?? 'Label queue failed.', r.ok);
+        void refreshLabels();
+        return;
+      }
       if (currentMode === 'price') {
         const result = await priceCheckAction(found.sku.id, storeId);
         if (result.ok && result.data) {
@@ -287,7 +353,7 @@ export default function HandheldHub({
       });
       say(`Scanned ${found.sku.name} × ${qty}.`);
     },
-    [cartonCode, deviceId, locationCode, reference, say, storeId],
+    [cartonCode, deviceId, labelCopies, locationCode, reference, refreshLabels, say, storeId],
   );
 
   // Wedge / Bluetooth HID: window-level, not focus-dependent.
@@ -334,7 +400,14 @@ export default function HandheldHub({
       <div className="flex flex-wrap items-center gap-2 text-sm text-slate-300">
         <span>
           Store <strong className="text-slate-100">{storeId}</strong> · Device{' '}
-          <strong className="text-slate-100">{deviceId ?? 'not enrolled on this browser'}</strong>
+          <strong className="text-slate-100">
+            {identity
+              ? `${identity.deviceCode} (${identity.deviceType}, enrolled ${new Date(identity.enrolledAt).toLocaleDateString('en-IN')})`
+              : legacyDeviceId
+                ? `${legacyDeviceId} (legacy id — enrol below to bind identity)`
+                : 'not enrolled on this browser'}
+          </strong>
+          {draftRestored ? ' · scan draft restored' : ''}
         </span>
         <label className="flex items-center gap-1">
           Operator
@@ -352,6 +425,46 @@ export default function HandheldHub({
           Glove mode {glove ? 'on' : 'off'}
         </button>
       </div>
+
+      {!identity ? (
+        <form className="flex flex-wrap items-end gap-2 rounded-lg border border-slate-700 px-4 py-3"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const result = await enrolDeviceAction({
+              deviceCode: enrol.deviceCode.trim(),
+              enrolmentCode: enrol.enrolmentCode.trim(),
+            });
+            if (!result.ok) { say(result.error, false); return; }
+            const enrolled: DeviceIdentity = {
+              deviceId: result.data.device.id,
+              deviceCode: result.data.device.deviceCode,
+              credential: result.data.deviceCredential,
+              storeId: result.data.device.storeId,
+              tillId: result.data.device.tillId,
+              deviceType: result.data.device.deviceType,
+              effectivePriceListId: result.data.device.effectivePriceListId,
+              enrolledAt: new Date().toISOString(),
+            };
+            await saveDeviceIdentity(enrolled);
+            setIdentity(enrolled);
+            setEnrol({ deviceCode: '', enrolmentCode: '' });
+            say(`This browser is enrolled as ${enrolled.deviceCode}. Tasks and labels now bind to it.`);
+          }}>
+          <label className="text-sm">Device code
+            <input className={input} value={enrol.deviceCode}
+              onChange={(e) => setEnrol({ ...enrol, deviceCode: e.target.value })} required />
+          </label>
+          <label className="text-sm">One-time enrolment code
+            <input className={input} value={enrol.enrolmentCode}
+              onChange={(e) => setEnrol({ ...enrol, enrolmentCode: e.target.value })} required />
+          </label>
+          <button type="submit" className={btn}>Enrol this handheld</button>
+          <span className="text-xs text-slate-500">
+            Create the device in Tills &amp; devices to get the one-time code.
+            Identity is stored in IndexedDB on this browser.
+          </span>
+        </form>
+      ) : null}
 
       <nav aria-label="Handheld tasks" className="flex flex-wrap gap-2">
         {MODES.map((m) => (
@@ -411,7 +524,7 @@ export default function HandheldHub({
         </div>
       )}
 
-      {mode !== 'tasks' && mode !== 'labels' ? (
+      {mode !== 'tasks' ? (
         <div className="space-y-2">
           <div className="flex flex-wrap gap-2">
             <input
@@ -549,6 +662,45 @@ export default function HandheldHub({
       {mode === 'tasks' ? (
         <div className="space-y-2">
           <button type="button" className={btn} onClick={() => void refreshTasks()}>Refresh tasks</button>
+          {canManageTasks ? (
+            <form className="grid gap-2 rounded-lg border border-slate-700 px-4 py-3 sm:grid-cols-4"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const r = await createTaskAction({
+                  storeId, deviceId, taskType: taskForm.taskType,
+                  title: taskForm.title.trim(),
+                  reference: taskForm.reference.trim() || null,
+                  expectedLines: Math.max(0, Number(taskForm.expectedLines) || 0),
+                });
+                say(r.ok ? 'Task created.' : r.error ?? 'Task create refused.', r.ok);
+                if (r.ok) { clearTaskDraft(); setTaskForm({ taskType: 'COUNT', title: '', reference: '', expectedLines: '0' }); }
+                void refreshTasks();
+              }}>
+              <label className="text-sm">Task type
+                <select className={input} value={taskForm.taskType}
+                  onChange={(e) => setTaskForm({ ...taskForm, taskType: e.target.value })}>
+                  <option value="COUNT">COUNT</option><option value="RECEIVE">RECEIVE</option>
+                  <option value="PICK">PICK</option><option value="DISPATCH">DISPATCH</option>
+                  <option value="PRICE_CHECK">PRICE_CHECK</option><option value="LABEL">LABEL</option>
+                </select>
+              </label>
+              <label className="text-sm">Title
+                <input className={input} value={taskForm.title} required
+                  onChange={(e) => setTaskForm({ ...taskForm, title: e.target.value })} />
+              </label>
+              <label className="text-sm">Reference
+                <input className={input} value={taskForm.reference}
+                  onChange={(e) => setTaskForm({ ...taskForm, reference: e.target.value })} />
+              </label>
+              <label className="text-sm">Expected lines
+                <input type="number" min={0} className={input} value={taskForm.expectedLines}
+                  onChange={(e) => setTaskForm({ ...taskForm, expectedLines: e.target.value })} />
+              </label>
+              <button type="submit" className={btn}>Create task</button>
+            </form>
+          ) : (
+            <p className="text-sm text-slate-400">Creating/cancelling tasks needs pos.handheld.manage — you can claim, release and complete.</p>
+          )}
           {tasks.length === 0 ? (
             <p className="text-sm text-slate-400">No handheld tasks for this store. Tasks are assigned per device/operator (receive/count/pick/dispatch/price-check/label).</p>
           ) : (
@@ -566,11 +718,26 @@ export default function HandheldHub({
                       }}>Claim</button>
                     ) : null}
                     {task.status === 'CLAIMED' ? (
+                      <>
+                        <button type="button" className={btn} onClick={async () => {
+                          const r = await completeTaskAction(task.id, `completed by ${operator}`);
+                          say(r.ok ? 'Task completed.' : r.error ?? 'Complete refused.', r.ok);
+                          void refreshTasks();
+                        }}>Complete</button>
+                        <button type="button" className={btn} onClick={async () => {
+                          const r = await releaseTaskAction(task.id, `released by ${operator}`);
+                          say(r.ok ? 'Task released back to the inbox.' : r.error ?? 'Release refused.', r.ok);
+                          void refreshTasks();
+                        }}>Release</button>
+                      </>
+                    ) : null}
+                    {canManageTasks && (task.status === 'OPEN' || task.status === 'CLAIMED') ? (
                       <button type="button" className={btn} onClick={async () => {
-                        const r = await completeTaskAction(task.id, `completed by ${operator}`);
-                        say(r.ok ? 'Task completed.' : r.error ?? 'Complete refused.', r.ok);
+                        if (!window.confirm(`Cancel task “${task.title}”?`)) return;
+                        const r = await cancelTaskAction(task.id, `cancelled by ${operator}`);
+                        say(r.ok ? 'Task cancelled.' : r.error ?? 'Cancel refused.', r.ok);
                         void refreshTasks();
-                      }}>Complete</button>
+                      }}>Cancel task</button>
                     ) : null}
                   </span>
                 </li>
@@ -582,6 +749,24 @@ export default function HandheldHub({
 
       {mode === 'labels' ? (
         <div className="space-y-3">
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="text-sm">Scan / type barcode for a label
+              <input data-scan-manual="true" className={input} value={labelScan}
+                placeholder="Scan product barcode + Enter"
+                onChange={(e) => setLabelScan(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && labelScan.trim()) {
+                    void handleScan(labelScan.trim());
+                    setLabelScan('');
+                  }
+                }} />
+            </label>
+            <label className="text-sm">Copies
+              <input type="number" min={1} className={input} value={labelCopies}
+                onChange={(e) => setLabelCopies(e.target.value)} />
+            </label>
+            {!canPrintLabels ? <span className="text-sm text-amber-200">Queueing labels needs pos.label.print.</span> : null}
+          </div>
           <div className="flex flex-wrap gap-2">
             <button type="button" className={btn} onClick={() => void refreshLabels()}>Refresh label queue</button>
             <button type="button" className={btn} onClick={async () => {

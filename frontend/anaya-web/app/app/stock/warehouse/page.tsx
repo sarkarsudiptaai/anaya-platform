@@ -1,6 +1,7 @@
 // Warehouse — minimal screen (route /app/stock/warehouse).
 // Live only, no demo figures: 401 → login, 403/5xx/unreachable honest.
 import { Suspense } from 'react';
+import OperationsPanel from '@/components/operations/OperationsPanel';
 import { redirect } from 'next/navigation';
 import { io } from 'next/cache';
 import PageHeader from '@/components/ui/PageHeader';
@@ -74,6 +75,7 @@ async function WarehouseContent() {
         defaultTransferNumber={`TR-${todayPeriod().replaceAll('-', '')}-${(transfers.data?.length ?? 0) + 1}`}
         loadErrors={loadErrors}
       />
+      <OperationsPanel area="warehouse" permissions={session?.permissions ?? []} />
     </div>
   );
 }

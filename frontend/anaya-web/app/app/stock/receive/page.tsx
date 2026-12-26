@@ -34,6 +34,8 @@ import {
 import type { PendingGrnView } from '@/components/stock/ReceiveFlow';
 import { getStoreDirectory } from '@/lib/store-directory';
 import PurchaseSetup from '@/components/stock/PurchaseSetup';
+import ListPager from '@/components/ui/ListPager';
+import { filterBySearch, paginate, parsePage } from '@/lib/list-utils';
 import { getDraftPurchaseOrders } from '@/lib/procurement-api';
 import { getSkus } from '@/lib/api';
 import { getSessionUser } from '@/lib/auth';
@@ -64,7 +66,7 @@ function newGrnNumber(now: Date = new Date()): string {
 export default function ReceivePage({
   searchParams,
 }: {
-  searchParams?: Promise<{ po?: string }>;
+  searchParams?: Promise<{ po?: string; q?: string; search?: string; page?: string }>;
 }) {
   return (
     <Suspense fallback={<p className="text-sm text-slate-400">Loading open orders…</p>}>
@@ -76,7 +78,7 @@ export default function ReceivePage({
 async function ReceiveContent({
   searchParams,
 }: {
-  searchParams?: Promise<{ po?: string }>;
+  searchParams?: Promise<{ po?: string; q?: string; search?: string; page?: string }>;
 }) {
   await io();
   const params = (await searchParams) ?? {};
@@ -212,6 +214,16 @@ async function ReceiveContent({
     }
   }
 
+  // Slice B procurement list search + pagination (PO number / supplier).
+  const poQuery = (params.q ?? params.search ?? '').trim();
+  const filteredOpen = filterBySearch(openPOs, poQuery,
+    (r) => [r.po.poNumber, r.supplierName, r.po.status]);
+  const pagedOpen = paginate(filteredOpen, parsePage(params.page), 20);
+  const filteredClosable = filterBySearch(closablePOs, poQuery,
+    (r) => [r.po.poNumber, r.supplierName, r.po.status]);
+  const filteredDrafts = filterBySearch(setupDrafts?.data ?? [], poQuery,
+    (po) => [po.poNumber, po.status]);
+
   return (
     <div>
       {mode === 'demo' && <DemoBadge />}
@@ -220,6 +232,21 @@ async function ReceiveContent({
         title="Receive stock"
         subtitle="The supplier's van is here. Count everything before you sign."
       />
+      <form method="get" className="mb-4 flex flex-wrap items-end gap-2" aria-label="Purchase order search">
+        <label className="text-sm text-slate-400">Search purchase orders
+          <input name="q" type="search" defaultValue={poQuery}
+            placeholder="PO number or supplier…"
+            className="mt-1 block min-h-[44px] rounded-lg border border-[#2a3a5c] bg-[#0b1220] px-3 py-2 text-white placeholder:text-slate-500" />
+        </label>
+        <button type="submit" className="min-h-[44px] rounded-lg border border-teal-500/60 px-4 py-2 text-sm font-medium text-teal-300">Search</button>
+        {poQuery ? (
+          <a href="/app/stock/receive" className="min-h-[44px] rounded-lg border border-panel-border px-4 py-2 text-sm text-ink-strong no-underline">Clear</a>
+        ) : null}
+        <span className="text-xs text-slate-500">
+          {filteredOpen.length} open order{filteredOpen.length === 1 ? '' : 's'}
+          {poQuery ? ` matching “${poQuery}”` : ''} · page {pagedOpen.page} of {pagedOpen.pages}
+        </span>
+      </form>
       {selectedNote !== null ? (
         <p className="mb-4 rounded-lg border border-amber-500 bg-amber-500/10 px-4 py-2 text-sm text-amber-200">
           {selectedNote}
@@ -230,7 +257,7 @@ async function ReceiveContent({
           <PurchaseSetup
             canWrite={canWrite}
             suppliers={setupSuppliers?.data ?? []}
-            draftPOs={setupDrafts?.data ?? []}
+            draftPOs={filteredDrafts}
             skus={setupSkus?.data?.items ?? []}
             stores={stores.map((s) => ({ id: s.id, name: s.name }))}
             defaultPoNumber={`PO-${newGrnNumber().slice(4)}`}
@@ -241,14 +268,16 @@ async function ReceiveContent({
       <ReceiveFlow
         key={selected?.po.id ?? 'none'}
         mode={mode}
-        openPOs={openPOs}
+        openPOs={pagedOpen.items}
         selected={selected}
         defaultGrnNumber={newGrnNumber()}
         receivedDate={todayPeriod()}
         pendingGrns={pendingGrns}
-        closablePOs={closablePOs}
+        closablePOs={filteredClosable}
         canWrite={canWrite}
       />
+      <ListPager base="/app/stock/receive" params={{ q: poQuery || undefined }}
+        page={pagedOpen.page} total={pagedOpen.total} pageSize={20} label="Open purchase orders" />
     </div>
   );
 }

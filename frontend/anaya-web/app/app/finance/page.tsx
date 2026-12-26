@@ -4,6 +4,7 @@
 // payables/receivables resolve from Procurement suppliers / Orders B2B
 // customers; if those reads are forbidden the id is labelled unresolved.
 import { Suspense } from 'react';
+import OperationsPanel from '@/components/operations/OperationsPanel';
 import { io } from 'next/cache';
 import PageHeader from '@/components/ui/PageHeader';
 import FinanceClient from '@/components/finance/FinanceClient';
@@ -89,6 +90,7 @@ async function FinanceContent() {
           b2bCustomers: sectionError(b2bCustomers),
         },
       }} />
+      <OperationsPanel area="finance" permissions={permissions} />
     </div>
   );
 }

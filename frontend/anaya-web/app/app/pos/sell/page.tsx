@@ -17,6 +17,8 @@ import PageHeader from '@/components/ui/PageHeader';
 import Till from '@/components/pos/Till';
 import OpenDayForm, { type StoreOption } from '@/components/pos/OpenDayForm';
 import OfflineQueuePanel from '@/components/pos/OfflineQueuePanel';
+import OperationsPanel from '@/components/operations/OperationsPanel';
+import { getSessionUser } from '@/lib/auth';
 import { getBillsToday, type TillMode } from '@/components/pos/actions';
 import { getCurrentUserId, getOpenSession } from '@/lib/pos-api';
 import { getStoreDirectory } from '@/lib/store-directory';
@@ -50,6 +52,7 @@ export default function SellPage() {
 async function SellContent() {
   await io();
   const directory = getStoreDirectory();
+  const authSession = await getSessionUser();
   const stores = await directory.getStores();
   const tills = (
     await Promise.all(stores.map((s) => directory.getTills(s.id)))
@@ -153,6 +156,9 @@ async function SellContent() {
           />
         </div>
       ) : null}
+      {mode === 'live' && (
+        <div className="mt-6"><OperationsPanel area="pos" permissions={authSession?.permissions ?? []} /></div>
+      )}
     </div>
   );
 }

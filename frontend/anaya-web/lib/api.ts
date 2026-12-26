@@ -49,6 +49,8 @@ export type Sku = {
   makeOrBuy: string;
   hsnCode: string | null;
   barcode: string | null;
+  pluCode?: string | null;
+  lifecycleStatus?: string;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;

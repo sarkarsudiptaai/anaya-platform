@@ -14,6 +14,8 @@ import { io } from 'next/cache';
 import PageHeader from '@/components/ui/PageHeader';
 import SkuManager from '@/components/catalog/SkuManager';
 import SearchForm from '@/components/catalog/SearchForm';
+import ListPager from '@/components/ui/ListPager';
+import { parsePage } from '@/lib/list-utils';
 import { DemoBadge } from '@/components/catalog/shared';
 import {
   getDemoBrands,
@@ -30,7 +32,7 @@ import { hasPermission } from '@/lib/session';
 export default function SkusPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string | string[] }>;
+  searchParams: Promise<{ q?: string | string[]; page?: string | string[] }>;
 }) {
   return (
     <Suspense fallback={<p className="text-sm text-slate-400">Loading products…</p>}>
@@ -42,15 +44,16 @@ export default function SkusPage({
 async function SkusContent({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string | string[] }>;
+  searchParams: Promise<{ q?: string | string[]; page?: string | string[] }>;
 }) {
   await io();
   const sp = await searchParams;
   const q = typeof sp.q === 'string' ? sp.q.trim() : '';
+  const page = parsePage(sp.page);
   const session = await getSessionUser();
   const canWrite = hasPermission(session, 'catalog.write');
 
-  const probe = await getSkus(q === '' ? undefined : q, 1, 100);
+  const probe = await getSkus(q === '' ? undefined : q, page, 20);
   const live = probe.live;
   const demo = !live && probe.kind === 'unreachable' && config.demoOptIn;
 
@@ -124,6 +127,10 @@ async function SkusContent({
         </p>
       ) : null}
       <SearchForm q={q} placeholder="Search products by code or name…" clearHref="/app/catalog/skus" />
+      {live ? (
+        <ListPager base="/app/catalog/skus" params={{ q: q || undefined }}
+          page={page} total={probe.data?.total ?? 0} pageSize={20} label="Products" />
+      ) : null}
       <SkuManager
         mode={demo ? 'demo' : 'live'}
         skus={skus}

@@ -2,6 +2,7 @@
 // approve/reject/mark-ordered, OTB budgets + commitments. Per-section
 // error states — a failed section never looks like an empty list.
 import { Suspense } from 'react';
+import OperationsPanel from '@/components/operations/OperationsPanel';
 import { io } from 'next/cache';
 import PageHeader from '@/components/ui/PageHeader';
 import { listCalendar, listOtbBudgets, listSuggestions } from '@/lib/engines-api';
@@ -37,6 +38,7 @@ async function Content() {
           budgets: sectionStateOf(budgets),
         },
       }} />
+      <OperationsPanel area="planning" permissions={session?.permissions ?? []} />
     </div>
   );
 }

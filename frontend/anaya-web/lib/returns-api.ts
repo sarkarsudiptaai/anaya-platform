@@ -563,3 +563,13 @@ export async function getReturnsHistory(): Promise<ReturnItem[]> {
   const r = await get<Paged<ReturnItem>>('/returns/api/returns?page=1&pageSize=20');
   return r.live && r.data !== null ? r.data.items : [];
 }
+
+/** Slice B: POST /returns/api/returns/{id}/cancel (Slice A endpoint).
+ * Backend refuses once outcome/refund has moved — error surfaces honestly. */
+export function cancelReturn(
+  returnId: string,
+): Promise<ReturnApiResult<ReturnItem>> {
+  return postEmpty<ReturnItem>(
+    `/returns/api/returns/${encodeURIComponent(returnId)}/cancel`,
+  );
+}

@@ -98,6 +98,8 @@ builder.Services.AddSwaggerGen(options =>
 
 builder.Services.AddHostedService<PricingOutboxRelayWorker>();
 builder.Services.AddHostedService<CatalogSkuCreatedConsumerWorker>();
+builder.Services.AddScoped<Anaya.Pricing.Application.Consumers.PricingImportApplyHandler>();
+builder.Services.AddHostedService<ImportApplyConsumerWorker>();
 builder.Services.AddHealthChecks().AddDbContextCheck<PricingDbContext>("pricing-db");
 
 var app = builder.Build();

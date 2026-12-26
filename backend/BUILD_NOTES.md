@@ -2264,3 +2264,46 @@ VM — `dotnet test` cannot run here). Full solution Release 0/0.
 Not yet checked in at writing; Babi approves check-in, then pulls,
 rebuilds Identity, drops the `Tenancy__DefaultTenantId` workaround and
 re-logins to confirm OWNER + permissions.
+
+## Slice C — operations UI/backend (built 2026-12-26, not pushed)
+
+- **Frontend:** allowlisted operations registry (`lib/operations-shared.ts`)
+  + server-action gateway client (browser sends area/section/action ids,
+  never URLs) + permission-gated, draft-resumable panels mounted on
+  procurement (new `/app/procurement`), stock depth, warehouse, POS sell,
+  orders, customers, finance, GST, planning, reporting. Covers supplier
+  invoices/3-way match/returns/PO-GRN history; cycle counts,
+  reservations/allocations release, batch recall, serial register;
+  bin hierarchy tree, putaway/pick lifecycle, short-picks; X/Z +
+  reprint, receipt reprint, bill discount/promotion, shift float,
+  gift-card validate→capture, held-bill server recall; fulfilment
+  pick/pack, channel/B2B/credit masters, settlement create/approve,
+  pickup create, invoice/tracking lookup; customer ageing, merge
+  picker (maker-checker), segment members, PERCENT coupons; statement
+  manual match, dunning log, ITC eligibility both ways + reversal-due +
+  mismatch, e-invoice/e-way NOT_CONFIGURED plainly; plans/forecasts/
+  assortments, dashboard builder, weekly/monthly rollup recompute,
+  schedule deactivate/reactivate.
+- **Backend:** bin hierarchy (`parent_location_id` + `kind`
+  ZONE/AISLE/RACK/SHELF/BIN, same-warehouse + cycle + child-delete
+  guards); serial register (`serial_units`, status transitions,
+  sold→RETURNED before restock, scrapped final); PRICE import applier
+  (Pricing, via SetPriceCommand; skuId required, priceListCode or sole
+  ACTIVE list) + SUPPLIER import applier (Procurement), both
+  inbox-idempotent with per-row failures; G1 narrow anonymous gateway
+  device routes (enrol/heartbeat/sync/ingestion, rate-limited, device
+  credential validated in POS); G7 server version floor
+  (`Pos:MinimumClientVersion` in offline policy response; client gate
+  takes strongest of feed/server/config). SQL appends in
+  `06_inventory.sql` + `07_warehouse.sql` (all copies) — run once.
+- **Storefront:** loyalty redeem UI at checkout (balance, points input,
+  use-max; BFF now forwards `loyaltyPointsToRedeem`), 429 rate-limit
+  UX (Retry-After aware, cart-safe copy) on quote + place.
+- **Verification:** frontend tsc clean, Vitest 242/242, ESLint clean on
+  touched files, `next build` green incl. `/app/procurement`;
+  storefront tsc clean, Vitest 38/38, ESLint clean, build green.
+  Backend Release build + harness NOT run in this VM (no dotnet SDK on
+  PATH this session) — Babi/parent must build `Anaya.sln` Release and
+  run tests before push; new domain tests added
+  (SliceCBinHierarchyTests, SliceCSerialTests).
+- **Not pushed** — Slice B push approval still pending; parent batches.

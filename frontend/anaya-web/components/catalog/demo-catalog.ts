@@ -296,6 +296,7 @@ export function demoCreateSku(input: {
   makeOrBuy: string;
   hsnCode: string | null;
   barcode: string | null;
+  pluCode?: string | null;
 }): DemoSaveResult<Sku> {
   const skuCode = input.skuCode.trim().toUpperCase();
   const name = input.name.trim();
@@ -326,6 +327,8 @@ export function demoCreateSku(input: {
     makeOrBuy: input.makeOrBuy,
     hsnCode: input.hsnCode,
     barcode: input.barcode,
+    pluCode: input.pluCode ?? null,
+    lifecycleStatus: 'ACTIVE',
     isActive: true,
     createdAt: now(),
     updatedAt: now(),
@@ -345,6 +348,7 @@ export function demoUpdateSku(
     makeOrBuy: string;
     hsnCode: string | null;
     barcode: string | null;
+    pluCode?: string | null;
   },
 ): DemoSaveResult<Sku> {
   const name = input.name.trim();
@@ -363,7 +367,7 @@ export function demoUpdateSku(
   }
   const found = skus.find((s) => s.id === id);
   if (!found) return { ok: false, error: 'That product no longer exists in the demo data.' };
-  const item: Sku = { ...found, name, categoryId: input.categoryId, brandId: input.brandId, baseUomId: input.baseUomId, makeOrBuy: input.makeOrBuy, hsnCode: input.hsnCode, barcode: input.barcode, updatedAt: now(), version: found.version + 1 };
+  const item: Sku = { ...found, name, categoryId: input.categoryId, brandId: input.brandId, baseUomId: input.baseUomId, makeOrBuy: input.makeOrBuy, hsnCode: input.hsnCode, barcode: input.barcode, pluCode: input.pluCode === undefined ? found.pluCode ?? null : input.pluCode, updatedAt: now(), version: found.version + 1 };
   skus = skus.map((s) => (s.id === id ? item : s));
   return { ok: true, item };
 }

@@ -259,6 +259,9 @@ export async function saveSkuAction(
   const makeOrBuy = nullToEmpty(form.get('makeOrBuy')).toUpperCase();
   const hsnCode = nullToEmpty(form.get('hsnCode'));
   const barcode = nullToEmpty(form.get('barcode'));
+  // PLU: field is always rendered prefilled on edit, so an empty value
+  // is an explicit clear — never a silent drop of the stored PLU.
+  const pluCode = nullToEmpty(form.get('pluCode'));
   if (id === '' && !skuCode) return fail('Give the product a code.');
   if (!name) return fail('Give the product a name.');
   if (!categoryId) return fail('Choose a category for the product.');
@@ -274,6 +277,7 @@ export async function saveSkuAction(
     makeOrBuy,
     hsnCode: hsnCode === '' ? null : hsnCode,
     barcode: barcode === '' ? null : barcode,
+    pluCode: pluCode === '' ? null : pluCode,
   };
   const denied = await requireCatalogWrite(mode);
   if (denied) return fail(denied);

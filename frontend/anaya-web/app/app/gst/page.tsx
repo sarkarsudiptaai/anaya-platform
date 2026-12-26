@@ -1,6 +1,7 @@
 // GST books — Slice 12 (S-E11.10). Live through the Gateway; each section
 // reports its own live/forbidden/unreachable state, no demo figures.
 import { Suspense } from 'react';
+import OperationsPanel from '@/components/operations/OperationsPanel';
 import { io } from 'next/cache';
 import PageHeader from '@/components/ui/PageHeader';
 import GstClient from '@/components/gst/GstClient';
@@ -67,6 +68,7 @@ async function GstContent({ searchParams }: { searchParams: Promise<{ period?: s
           invoiceRegister: sectionError(invoiceRegister),
         },
       }} />
+      <OperationsPanel area="gst" permissions={permissions} />
     </div>
   );
 }

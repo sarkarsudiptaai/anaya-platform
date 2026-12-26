@@ -186,9 +186,23 @@ export const RECEIVABLE_PO_STATUSES = ['SENT', 'PARTIALLY_RECEIVED'] as const;
 async function listPurchaseOrdersByStatuses(
   statuses: readonly string[],
 ): Promise<ApiResult<PurchaseOrder[]>> {
-  const lists = await Promise.all(statuses.map((status) =>
-    get<Paged<PurchaseOrder>>(
-      `/procurement/api/purchase-orders?status=${status}&page=1&pageSize=20`)));
+  // Slice B: page through each status (100/page, up to 10 pages) so
+  // lists are not silently capped at the first 20.
+  const lists: ApiResult<Paged<PurchaseOrder>>[] = [];
+  for (const status of statuses) {
+    const items: PurchaseOrder[] = [];
+    let total = 0; let failed: ApiResult<Paged<PurchaseOrder>> | null = null;
+    for (let page = 1; page <= 10; page += 1) {
+      const r = await get<Paged<PurchaseOrder>>(
+        `/procurement/api/purchase-orders?status=${status}&page=${page}&pageSize=100`);
+      if (!r.live || r.data === null) { failed = r; break; }
+      total = r.data.total;
+      items.push(...r.data.items);
+      if (items.length >= total || r.data.items.length < 100) break;
+    }
+    lists.push(failed ?? { live: true, status: 200, kind: 'live',
+      data: { items, total, page: 1, pageSize: items.length } });
+  }
   const failed = lists.find((l) => !l.live || l.data === null);
   if (failed) return { live: false, status: failed.status, kind: failed.kind, data: null };
   const items = lists.flatMap((l) => l.data?.items ?? []);
@@ -227,11 +241,17 @@ export function getPurchaseOrder(id: string): Promise<ApiResult<PurchaseOrder>> 
 
 /** GET /procurement/api/suppliers — one page, for id → name. */
 export async function getSuppliers(): Promise<ApiResult<Supplier[]>> {
-  const result = await get<Paged<Supplier>>(
-    '/procurement/api/suppliers?page=1&pageSize=100',
-  );
-  if (!result.live || result.data === null) return { live: false, status: result.status, kind: result.kind, data: null };
-  return { live: true, status: result.status, kind: 'live', data: result.data.items };
+  const items: Supplier[] = [];
+  for (let page = 1; page <= 10; page += 1) {
+    const result = await get<Paged<Supplier>>(
+      `/procurement/api/suppliers?page=${page}&pageSize=100`,
+    );
+    if (!result.live || result.data === null)
+      return { live: false, status: result.status, kind: result.kind, data: null };
+    items.push(...result.data.items);
+    if (items.length >= result.data.total || result.data.items.length < 100) break;
+  }
+  return { live: true, status: 200, kind: 'live', data: items };
 }
 
 /** GET /catalog/api/skus/{id} — Catalog 5002, for the SKU name on a line. */

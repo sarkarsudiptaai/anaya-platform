@@ -6,6 +6,7 @@
 'use client';
 
 import { useState, useTransition } from 'react';
+import { useFormDraft } from '@/lib/draft';
 import { useRouter } from 'next/navigation';
 
 import {
@@ -34,6 +35,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 export type OrdersData = {
   orders: OrderSummary[]; ordersTotal: number; orderPage: number;
+  orderQuery?: string; searchNote?: string | null;
   orderStatus: string; ordersError: SectionError;
   deliveries: DeliverySummary[]; deliveriesTotal: number;
   deliveryPage: number; deliveryStatus: string; deliveriesError: SectionError;
@@ -100,7 +102,7 @@ export default function OrdersClient({ data }: { data: OrdersData }) {
     { skuId: '', qty: '1', unitPrice: '', taxRate: '', hsn: '' });
 
   // Create form
-  const [create, setCreate] = useState({
+  const [create, setCreate, clearCreateDraft] = useFormDraft('orders-create', {
     orderNumber: '', channelId: '', customerId: '', storeId: '',
     orderDate: today(), skuId: '', qty: '1', unitPrice: '',
   });
@@ -128,6 +130,7 @@ export default function OrdersClient({ data }: { data: OrdersData }) {
 
   function navigate(patch: Record<string, string>) {
     const q = new URLSearchParams({
+      q: data.orderQuery ?? '',
       orderStatus: data.orderStatus, orderPage: String(data.orderPage),
       deliveryStatus: data.deliveryStatus,
       deliveryPage: String(data.deliveryPage),
@@ -258,6 +261,7 @@ export default function OrdersClient({ data }: { data: OrdersData }) {
                 } : undefined,
               }), (r) => {
                 if (r.ok) {
+                  clearCreateDraft();
                   setIdemKey(crypto.randomUUID());
                   setCreate({ ...create, orderNumber: '', skuId: '', unitPrice: '' });
                 }
@@ -278,14 +282,29 @@ export default function OrdersClient({ data }: { data: OrdersData }) {
         <SectionErrorNote error={data.ordersError} what="orders" permission="orders.read" />
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <label className="text-sm text-slate-300" htmlFor="order-status">Status</label>
+          <form className="flex items-center gap-2" onSubmit={(e) => {
+            e.preventDefault();
+            const v = new FormData(e.currentTarget).get('q');
+            navigate({ q: typeof v === 'string' ? v.trim() : '', orderPage: '1' });
+          }}>
+            <input name="q" type="search" defaultValue={data.orderQuery ?? ''}
+              aria-label="Search orders by number" placeholder="Order number…"
+              className={inputClass} />
+            <button type="submit" className={btn}>Search</button>
+            {data.orderQuery ? (
+              <button type="button" className={btn}
+                onClick={() => navigate({ q: '', orderPage: '1' })}>Clear</button>
+            ) : null}
+          </form>
           <select id="order-status" value={data.orderStatus} className={inputClass}
             onChange={(e) => navigate({ orderStatus: e.target.value, orderPage: '1' })}>
             <option value="">All statuses</option>
             {ORDER_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
         </div>
+        {data.searchNote ? <p role="status" className="mb-2 text-xs text-slate-400">{data.searchNote}</p> : null}
         {!data.ordersError && data.orders.length === 0 ? (
-          <p className="text-sm text-slate-400">No orders{data.orderStatus ? ` with status ${data.orderStatus}` : ''} yet.</p>
+          <p className="text-sm text-slate-400">No orders{data.orderQuery ? ` matching “${data.orderQuery}”` : data.orderStatus ? ` with status ${data.orderStatus}` : ''} yet.</p>
         ) : data.orders.length > 0 ? (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">

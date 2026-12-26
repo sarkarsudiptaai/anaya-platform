@@ -23,6 +23,7 @@ public interface IInventoryDbContext
     DbSet<ReasonCode> ReasonCodes { get; }
     DbSet<BatchBalance> BatchBalances { get; }
     DbSet<SkuStockPolicy> SkuStockPolicies { get; }
+    DbSet<SerialUnit> SerialUnits { get; }
     DbSet<OutboxEvent> OutboxEvents { get; }
     DbSet<InboxEvent> InboxEvents { get; }
 

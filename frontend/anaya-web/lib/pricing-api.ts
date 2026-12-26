@@ -119,3 +119,59 @@ export function setPrice(input: {
 }): Promise<MutationResult<PriceListItem>> {
   return mutate<PriceListItem>('/pricing/api/Prices/set', input);
 }
+
+// ---- Slice B: archive, promotions, discount rules, price-change
+// approval flow, effective price + history (PricingPermissions read/write).
+export type Promotion = {
+  id: string; code: string; name: string; promotionType: string | null;
+  startsAt: string | null; endsAt: string | null; status: string; version: number;
+};
+export type PromotionSku = { id: string; promotionId: string; skuId: string; discountType: string; value: number };
+export type DiscountRule = {
+  id: string; code: string; name: string; discountType: string; value: number;
+  maxDiscountAmount: number | null; validFrom: string | null; validTo: string | null; status: string; version: number;
+};
+export type PriceChangeRequest = {
+  id: string; skuId: string; oldPrice: number | null; newPrice: number;
+  reason: string | null; requestedBy: string | null; status: string;
+  approvedBy: string | null; marginCheckPassed: boolean | null; createdAt: string; version: number;
+};
+export type EffectivePrice = {
+  skuId: string; priceListId: string | null; priceListCode: string | null;
+  mrp: number | null; sellingPrice: number; discountAmount: number;
+  finalPrice: number; appliedPromotionCode: string | null; asOf: string;
+};
+export type PriceHistory = {
+  id: string; skuId: string; priceListId: string | null;
+  oldPrice: number | null; newPrice: number | null; reason: string | null; createdAt: string;
+};
+export const archivePriceList = (id: string) => mutate<PriceList>(`/pricing/api/PriceLists/${id}/archive`);
+export async function listPriceListItemsPaged(priceListId: string, page = 1, pageSize = 20) {
+  return get<Paged<PriceListItem>>(`/pricing/api/PriceLists/${priceListId}/items?page=${page}&pageSize=${pageSize}`);
+}
+export const listPromotions = (page = 1, pageSize = 50) =>
+  get<Paged<Promotion>>(`/pricing/api/Promotions?page=${page}&pageSize=${pageSize}`);
+export const createPromotion = (b: unknown) => mutate<Promotion>('/pricing/api/Promotions', b);
+export const promotionAction = (id: string, verb: 'activate' | 'end' | 'cancel') =>
+  mutate<Promotion>(`/pricing/api/Promotions/${id}/${verb}`);
+export const listPromotionSkus = (id: string) =>
+  get<Paged<PromotionSku>>(`/pricing/api/Promotions/${id}/skus?page=1&pageSize=100`);
+export const addPromotionSku = (id: string, b: { skuId: string; discountType: string; value: number }) =>
+  mutate<PromotionSku>(`/pricing/api/Promotions/${id}/skus`, b);
+export const listDiscountRules = (page = 1, pageSize = 50) =>
+  get<Paged<DiscountRule>>(`/pricing/api/DiscountRules?page=${page}&pageSize=${pageSize}`);
+export const createDiscountRule = (b: unknown) => mutate<DiscountRule>('/pricing/api/DiscountRules', b);
+export const activateDiscountRule = (id: string) => mutate<DiscountRule>(`/pricing/api/DiscountRules/${id}/activate`);
+export const requestPriceChange = (b: { skuId: string; newPrice: number; reason: string | null; marginCheckPassed: boolean | null }) =>
+  mutate<PriceChangeRequest>('/pricing/api/PriceChangeRequests', b);
+export const listPendingPriceChanges = (page = 1, pageSize = 50) =>
+  get<Paged<PriceChangeRequest>>(`/pricing/api/PriceChangeRequests/pending?page=${page}&pageSize=${pageSize}`);
+export const approvePriceChange = (id: string, marginCheckPassed: boolean | null) =>
+  mutate<PriceChangeRequest>(`/pricing/api/PriceChangeRequests/${id}/approve`, { marginCheckPassed });
+export const rejectPriceChange = (id: string) => mutate<PriceChangeRequest>(`/pricing/api/PriceChangeRequests/${id}/reject`);
+export const applyPriceChange = (id: string, priceListId: string) =>
+  mutate<PriceChangeRequest>(`/pricing/api/PriceChangeRequests/${id}/apply`, { priceListId });
+export const getEffectivePrice = (skuId: string, storeId?: string) =>
+  get<EffectivePrice>(`/pricing/api/Prices/effective?skuId=${encodeURIComponent(skuId)}${storeId ? `&storeId=${encodeURIComponent(storeId)}` : ''}`);
+export const listPriceHistory = (skuId: string, page = 1, pageSize = 20) =>
+  get<Paged<PriceHistory>>(`/pricing/api/Prices/history?skuId=${encodeURIComponent(skuId)}&page=${page}&pageSize=${pageSize}`);

@@ -60,8 +60,17 @@ public sealed class CreateStorageLocationCommandHandler
                 $"Storage location {request.Code} already exists in this warehouse."));
         }
 
+        if (request.ParentLocationId is { } parentId)
+        {
+            var parent = await _locations.GetByIdAsync(parentId, ct);
+            if (parent is null || parent.WarehouseId != request.WarehouseId)
+                return Result<StorageLocationResponse>.Failure(Errors.Validation(
+                    "Parent location must exist in the same warehouse."));
+        }
+
         var created = Domain.StorageLocation.Create(request.WarehouseId, request.Code,
-            request.Zone, request.Capacity);
+            request.Zone, request.Capacity,
+            request.ParentLocationId, request.Kind);
         if (created.IsFailure)
         {
             return Result<StorageLocationResponse>.Failure(created.Error!);

@@ -2,13 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 
 // Slice 14 (S-E11.20): nav is generated from the module registry
 // (lib/search-shared) — same source as global search, permission-gated.
-import { MODULE_REGISTRY, readRecents } from "@/lib/search-shared";
-import { readLocale, t } from "@/lib/i18n";
+import { MODULE_REGISTRY, readRecents, recordRecent, visibleRecents } from "@/lib/search-shared";
+import { readLocale, subscribeLocale, t, translateLabel, type Locale } from "@/lib/i18n";
 
 type NavItem = {
   label: string;
@@ -47,7 +47,7 @@ const NAV_GROUPS: NavGroup[] = (() => {
   return groups;
 })();
 
-function NavLink({ item, active }: { item: NavItem; active: boolean }) {
+function NavLink({ item, active, locale }: { item: NavItem; active: boolean; locale: Locale }) {
   const className = `flex items-center justify-between gap-1.5 rounded-r-md border-l-[3px] px-2.5 py-[7px] text-sm no-underline ${
     active
       ? "border-accent bg-panel-border text-ink-strong"
@@ -56,7 +56,7 @@ function NavLink({ item, active }: { item: NavItem; active: boolean }) {
   const inner = (
     <>
       <span className="flex items-center gap-1.5">
-        {item.label}
+        {translateLabel(locale, item.label)}
         {item.placeholder ? (
           <span className="text-[11px] font-normal text-faint">Soon</span>
         ) : null}
@@ -80,7 +80,8 @@ function NavLink({ item, active }: { item: NavItem; active: boolean }) {
     );
   }
   return (
-    <Link href={item.href} className={className} aria-current={active ? "page" : undefined}>
+    <Link href={item.href} className={className} aria-current={active ? "page" : undefined}
+      onClick={() => recordRecent(item.href)}>
       {inner}
     </Link>
   );
@@ -100,6 +101,7 @@ export default function LeftNav({
   signedIn?: boolean;
 }) {
   const pathname = usePathname();
+  const locale = useSyncExternalStore(subscribeLocale, readLocale, () => "en" as Locale);
   const [open, setOpen] = useState(false);
   const [recents] = useState<string[]>(() =>
     typeof window === "undefined" ? [] : readRecents());
@@ -120,7 +122,7 @@ export default function LeftNav({
         aria-controls="anaya-left-nav"
         className="flex w-full items-center justify-between border-b border-panel-border bg-nav px-4 py-3 text-sm font-semibold text-ink md:hidden"
       >
-        {t(readLocale(), "menu")}
+        {t(locale, "menu")}
         <span aria-hidden="true">{open ? "▴" : "▾"}</span>
       </button>
       <nav
@@ -141,27 +143,24 @@ export default function LeftNav({
             <div key={group.heading ?? "home"}>
               {group.heading ? (
                 <h4 className="mx-2 mb-1.5 mt-[18px] text-[11px] uppercase tracking-[1.5px] text-faint first:mt-0">
-                  {group.heading}
+                  {translateLabel(locale, group.heading)}
                 </h4>
               ) : null}
               {items.map((item) => (
-                <NavLink key={item.label} item={item} active={isActive(item)} />
+                <NavLink key={item.label} item={item} active={isActive(item)} locale={locale} />
               ))}
             </div>
           );
         })}
-        {recents.length > 0 && (
+        {visibleRecents(recents, permissions, signedIn).length > 0 && (
           <div>
             <h4 className="mx-2 mb-1.5 mt-[18px] text-[11px] uppercase tracking-[1.5px] text-faint">
-              Recent
+              {t(locale, "recent")}
             </h4>
-            {recents.map((href) => {
-              const entry = MODULE_REGISTRY.find((e) => e.href === href);
-              return entry ? (
-                <NavLink key={href} item={{ label: entry.label, href }}
-                  active={pathname === href} />
-              ) : null;
-            })}
+            {visibleRecents(recents, permissions, signedIn).map((entry) => (
+              <NavLink key={entry.href} item={{ label: entry.label, href: entry.href }}
+                active={pathname === entry.href} locale={locale} />
+            ))}
           </div>
         )}
         <div className="mx-2 mt-5 border-t border-panel-border pt-3 text-[13px] text-muted">
@@ -169,7 +168,7 @@ export default function LeftNav({
             className="mr-1.5 inline-block h-2 w-2 rounded-full bg-success"
             aria-hidden="true"
           />
-          {t(readLocale(), "allSystemsNormal")}
+          {t(locale, "allSystemsNormal")}
         </div>
       </nav>
     </div>

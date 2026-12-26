@@ -18,6 +18,7 @@ import {
   createRoleAction,
   createUserAction,
   deactivateUserAction,
+  reactivateUserAction,
   loadRolePermissionsAction,
   removeRoleAction,
   setRolePermissionsAction,
@@ -422,6 +423,16 @@ export default function TeamClient({
                                   Deactivate
                                 </button>
                               )
+                            ) : null}
+                            {user.status !== 'ACTIVE' ? (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => run(() => reactivateUserAction(user.id))}
+                                className={smallButtonClass}
+                              >
+                                Reactivate
+                              </button>
                             ) : null}
                           </div>
                         </td>

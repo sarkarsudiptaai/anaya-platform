@@ -12,6 +12,7 @@ import {
   createUser,
   deactivateUser,
   getRolePermissions,
+  reactivateUser,
   removeRole,
   setRolePermissions,
   updateUser,
@@ -96,6 +97,14 @@ export async function deactivateUserAction(
     return { ok: false, error: 'You cannot deactivate your own account.' };
   }
   return done(await deactivateUser(id), 'User deactivated.');
+}
+
+export async function reactivateUserAction(
+  id: string,
+): Promise<TeamActionResult> {
+  const denied = await require('identity.users.manage');
+  if (denied) return { ok: false, error: denied };
+  return done(await reactivateUser(id), 'User reactivated.');
 }
 
 export async function assignRoleAction(

@@ -78,7 +78,8 @@ public static class DependencyInjection
             double.TryParse(config["Pos:OfflinePackBlockAgeHours"], out var pb) ? pb : 168,
             decimal.TryParse(config["Pos:OfflineReturnCap"], out var rc) ? rc : 5000m,
             double.TryParse(config["Pos:OfflineLateAcceptHours"], out var la) ? la : 72,
-            double.TryParse(config["Pos:OfflineClockSkewMinutes"], out var cs) ? cs : 15));
+            double.TryParse(config["Pos:OfflineClockSkewMinutes"], out var cs) ? cs : 15,
+            config["Pos:MinimumClientVersion"]));
         services.AddSingleton(new DeviceSyncOptions(
             double.TryParse(config["Pos:EnrolmentHours"], out var eh) ? eh : 72,
             double.TryParse(config["Pos:SyncStaleHours"], out var sh) ? sh : 24,

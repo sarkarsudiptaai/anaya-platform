@@ -21,6 +21,16 @@ returns them; demo figures never mask a live failure.
 | 12 | Stock check | Stock → Check stock | Balance/ATP matches sales + returns |
 | 13 | Dashboard | Owner dashboard | Live sales/bills (₹0 on a fresh shop is live, not demo) |
 
+
+## New screens (Slices B/C, 2026-12-26)
+
+| Screen | Click path | What it does |
+|---|---|---|
+| Procurement & suppliers | Procurement (`/app/procurement`) | Supplier invoices + 3-way match, supplier returns, PO/GRN history, suppliers |
+| Operations panels | Stock → Depth / Warehouse; POS → Sell; Orders; Customers; Finance; GST; Planning; Reporting | Permission-gated live sections per module (cycle counts, reservations, batches/serials, bins, putaway/pick, held bills, X/Z + shifts, fulfilment, ageing/merge/segments/coupons, statement match/dunning, ITC/e-doc queues, plans/forecasts, dashboard builder/rollups/schedules). Forms keep a device-local draft after refresh; server stays authority |
+| Admin masters / Audit / Handheld / Onboarding | Admin, Audit, Handheld, Onboarding | Stores/registers/regions/organisation/approval limits, audit search/replay, handheld tasks, business-details persistence |
+| Swagger (API) | http://localhost:5000/swagger | Aggregated OpenAPI for all 17 services + Gateway, Development only; direct service `/swagger` for Try-it-out; see docs/SWAGGER.md |
+
 ## Rules that keep the flow honest
 
 - GRN line QC values are `PENDING/PASS/FAIL`; GRN status is
@@ -37,4 +47,5 @@ returns them; demo figures never mask a live failure.
 
 - Held/draft sale cart is till-local until held server-side; recall exists.
 - Prices screen shows the first/active list's items.
-- Weekly/monthly dashboard rollups not wired yet (K01 daily only).
+- Weekly/monthly rollups are in the Reporting operations panel.
+- Barcode/variant SKU picker loads first 100 SKUs; shift close needs the shift ID from the till session; legacy screen-body Hindi strings pending (shell/nav translated).

@@ -1,6 +1,7 @@
 // Reporting workbench: KPI coverage, named-KPI compute, schedules.
 // Per-section error states.
 import { Suspense } from 'react';
+import OperationsPanel from '@/components/operations/OperationsPanel';
 import { io } from 'next/cache';
 import PageHeader from '@/components/ui/PageHeader';
 import { kpiCoverage, listSchedules, snapshotFreshness } from '@/lib/engines-api';
@@ -36,6 +37,7 @@ async function Content() {
           freshness: sectionStateOf(freshness),
         },
       }} />
+      <OperationsPanel area="reporting" permissions={session?.permissions ?? []} />
     </div>
   );
 }

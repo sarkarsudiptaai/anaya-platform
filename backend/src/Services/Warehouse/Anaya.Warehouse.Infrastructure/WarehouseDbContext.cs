@@ -136,6 +136,9 @@ public sealed class WarehouseDbContext : DbContext, IWarehouseDbContext, IUnitOf
         e.Property(x => x.Code).HasColumnName("code");
         e.Property(x => x.Zone).HasColumnName("zone");
         e.Property(x => x.Capacity).HasColumnName("capacity").HasColumnType("numeric(18,4)");
+        e.Property(x => x.ParentLocationId).HasColumnName("parent_location_id");
+        e.Property(x => x.Kind).HasColumnName("kind").HasDefaultValue("BIN");
+        e.HasIndex(x => x.ParentLocationId);
         e.HasOne<Domain.Warehouse>()
             .WithMany()
             .HasForeignKey(x => x.WarehouseId)

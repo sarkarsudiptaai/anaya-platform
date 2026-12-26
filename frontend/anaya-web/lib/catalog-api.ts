@@ -316,6 +316,7 @@ export function createSku(input: {
   makeOrBuy: string;
   hsnCode: string | null;
   barcode: string | null;
+  pluCode?: string | null;
 }): Promise<MutationResult<Sku>> {
   return post<Sku>('/catalog/api/skus', input);
 }
@@ -331,6 +332,7 @@ export function updateSku(
     makeOrBuy: string;
     hsnCode: string | null;
     barcode: string | null;
+    pluCode?: string | null;
   },
 ): Promise<MutationResult<Sku>> {
   return put<Sku>(`/catalog/api/skus/${id}`, input);
@@ -357,3 +359,45 @@ export function reactivateSku(id: string): Promise<MutationResult<boolean>> {
     lifecycleStatus: 'ACTIVE',
   });
 }
+
+// ---- Slice B: HSN/tax-slab editors, barcode register, variants ----
+// Create: POST /catalog/api/hsn, /catalog/api/tax-slabs (catalog.write).
+// Edit: PUT /catalog/api/platform-catalog/hsn/{id} {description,gstRate},
+// PUT .../tax-slabs/{id} {cgstRate,sgstRate,igstRate,endDate}.
+export type SkuBarcode = {
+  id: string; skuId: string; barcode: string; kind: string;
+  qtyMultiplier: number; uomCode: string | null; isActive: boolean; version: number;
+};
+export type VariantGroup = { id: string; name: string; description: string | null; version: number };
+export type SkuVariant = {
+  id: string; variantGroupId: string; skuId: string;
+  attributeName: string; attributeValue: string | null; version: number;
+};
+export type VariantMatrixResult = {
+  parentSkuId: string; variantGroupId: string;
+  children: { skuId?: string; skuCode?: string; name?: string }[]; skippedExisting: number;
+};
+export const createHsnMaster = (b: { hsnCode: string; description: string | null; gstRate: number | null }) =>
+  post<HsnMaster>('/catalog/api/hsn', b);
+export const updateHsnMaster = (id: string, b: { description: string | null; gstRate: number | null }) =>
+  put<boolean>(`/catalog/api/platform-catalog/hsn/${id}`, b);
+export const createTaxSlab = (b: { code: string; cgstRate: number | null; sgstRate: number | null; igstRate: number | null; effectiveFrom: string | null; effectiveTo: string | null }) =>
+  post<TaxSlab>('/catalog/api/tax-slabs', b);
+export const updateTaxSlab = (id: string, b: { cgstRate: number | null; sgstRate: number | null; igstRate: number | null; endDate: string | null }) =>
+  put<boolean>(`/catalog/api/platform-catalog/tax-slabs/${id}`, b);
+export const listSkuBarcodes = (skuId: string, page = 1, pageSize = 50) =>
+  list<SkuBarcode>(`/catalog/api/skus/${skuId}/barcodes?${pageQuery(page, pageSize)}`);
+export const addSkuBarcode = (skuId: string, b: { barcode: string; kind: string; qtyMultiplier: number; uomCode: string | null }) =>
+  post<SkuBarcode>(`/catalog/api/skus/${skuId}/barcodes`, b);
+export const deactivateSkuBarcode = (barcodeId: string) =>
+  mutate<SkuBarcode>(`/catalog/api/skus/barcodes/${barcodeId}/deactivate`, { method: 'POST' }, 'save');
+export const listVariantGroups = (page = 1, pageSize = 100) =>
+  list<VariantGroup>(`/catalog/api/variant-groups?${pageQuery(page, pageSize)}`);
+export const createVariantGroup = (b: { name: string; description: string | null }) =>
+  post<VariantGroup>('/catalog/api/variant-groups', b);
+export const listVariants = (groupId: string, page = 1, pageSize = 100) =>
+  list<SkuVariant>(`/catalog/api/variant-groups/${groupId}/variants?${pageQuery(page, pageSize)}`);
+export const createVariant = (groupId: string, b: { skuId: string; attributeName: string; attributeValue: string | null }) =>
+  post<SkuVariant>(`/catalog/api/variant-groups/${groupId}/variants`, b);
+export const generateVariantMatrix = (parentSkuId: string, axes: { name: string; values: string[] }[]) =>
+  post<VariantMatrixResult>('/catalog/api/platform-catalog/variant-matrix', { parentSkuId, axes });

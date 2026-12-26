@@ -45,6 +45,10 @@ public static class ImportExportPipeline
                 new FieldRule("skuCode", true, "text"),
                 new FieldRule("price", true, "money"),
                 new FieldRule("effectiveFrom", false, "date"),
+                // Slice C: ids/codes the Pricing applier resolves against.
+                new FieldRule("skuId", false, "text"),
+                new FieldRule("priceListCode", false, "text"),
+                new FieldRule("mrp", false, "money"),
             },
             ["CUSTOMER"] = new[]
             {
@@ -57,6 +61,7 @@ public static class ImportExportPipeline
                 new FieldRule("code", true, "text"),
                 new FieldRule("name", true, "text"),
                 new FieldRule("gstin", false, "text"),
+                new FieldRule("paymentTerms", false, "text"),
             },
             ["OPENING_STOCK"] = new[]
             {

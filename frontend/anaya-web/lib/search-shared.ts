@@ -19,6 +19,7 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
   { label: 'Close the day', href: '/app/pos/close-day', group: 'Till', permission: 'pos.day.close', keywords: 'z report cash close variance' },
   { label: 'Customers & loyalty', href: '/app/customers', group: 'Customers', permission: 'customer.read', keywords: 'customer phone loyalty points udhaar coupon' },
   { label: 'Orders, POD & settlement', href: '/app/orders', group: 'Orders & delivery', permission: 'orders.read', keywords: 'order delivery pod cod dispatch rider' },
+  { label: 'Procurement & suppliers', href: '/app/procurement', group: 'Stock', permission: 'procurement.read', keywords: 'supplier invoice 3-way match purchase order grn supplier return' },
   { label: 'Receive stock', href: '/app/stock/receive', group: 'Stock', permission: 'procurement.read', keywords: 'grn purchase receive supplier qc' },
   { label: 'Check stock', href: '/app/stock/check', group: 'Stock', permission: 'inventory.read', keywords: 'stock atp balance ledger sku barcode' },
   { label: 'Stock depth', href: '/app/stock/depth', group: 'Stock', permission: 'inventory.read', keywords: 'batch fefo recall replenishment allocation valuation' },
@@ -110,4 +111,19 @@ export function recordRecent(href: string): void {
     const next = [href, ...readRecents().filter((h) => h !== href)].slice(0, 5);
     window.localStorage.setItem('anaya-recents', JSON.stringify(next));
   } catch { /* UI pref only */ }
+}
+
+/** Slice B: recents the signed-in user may actually open. A recent
+ * recorded under a wider role must not leak a screen name/href after
+ * permissions shrink. Demo (not signed in) keeps the full map, matching
+ * nav behaviour. */
+export function visibleRecents(
+  recents: string[], permissions: string[], signedIn: boolean,
+): ModuleEntry[] {
+  const out: ModuleEntry[] = [];
+  for (const href of recents) {
+    const entry = MODULE_REGISTRY.find((e) => e.href === href);
+    if (entry && canSeeModule(permissions, entry, signedIn)) out.push(entry);
+  }
+  return out;
 }
