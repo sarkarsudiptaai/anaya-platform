@@ -164,7 +164,7 @@ export default function CustomersClient({
               placeholder="Name (optional)" className={inputClass} />
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-              Marketing consent
+              Marketing consent (offers only — billing/loyalty need no marketing consent; withdraw anytime here)
             </label>
             <button type="button" className={btn}
               onClick={() => run(() => quickCreateAction({ phone, fullName: name, marketingConsent: consent }), 'Customer created.')}>
