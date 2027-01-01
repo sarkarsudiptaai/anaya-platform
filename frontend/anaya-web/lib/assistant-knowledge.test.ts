@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  answerQuery, contextForPath, KNOWLEDGE, SETUP_STEPS,
+  answerQuery, conciseSteps, contextForPath, KNOWLEDGE, SETUP_STEPS,
 } from './assistant-knowledge';
 
 describe('guided setup steps', () => {
@@ -43,5 +43,12 @@ describe('assistant answering', () => {
       expect(e.steps.length).toBeGreaterThan(1);
       expect(e.href.startsWith('/app/')).toBe(true);
     }
+  });
+});
+
+describe('concise assistant display', () => {
+  it('caps at 3 steps and removes repeats', () => {
+    expect(conciseSteps(['a', 'b', 'a', 'c', 'd'])).toEqual(['a', 'b', 'c']);
+    for (const e of KNOWLEDGE) expect(conciseSteps(e.steps).length).toBeLessThanOrEqual(3);
   });
 });

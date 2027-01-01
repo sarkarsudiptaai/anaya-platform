@@ -125,3 +125,8 @@ export function contextForPath(pathname: string): KnowledgeEntry | null {
   }
   return KNOWLEDGE.find((e) => e.id === 'setup') ?? null;
 }
+
+/** Concise display: at most 3 short steps, never repeated blocks. */
+export function conciseSteps(steps: string[]): string[] {
+  return [...new Set(steps)].slice(0, 3);
+}

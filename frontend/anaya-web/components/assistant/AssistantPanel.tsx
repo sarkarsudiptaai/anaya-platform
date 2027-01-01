@@ -8,16 +8,14 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 import {
-  answerQuery, contextForPath, type KnowledgeEntry,
+  answerQuery, conciseSteps, contextForPath, type KnowledgeEntry,
 } from '@/lib/assistant-knowledge';
 import { getAssistantSummaryAction } from './actions';
 
 type Turn = { q: string; entry: KnowledgeEntry | null; text: string };
 
 const SUGGESTIONS = [
-  'How do I receive stock?', 'How do I sell at POS?',
-  'How do I handle a return?', 'How do I close the day?',
-  'How do I set a price?', 'Initial setup steps',
+  'How do I receive stock?', 'How do I sell at POS?', 'Initial setup steps',
 ];
 
 export default function AssistantPanel({
@@ -46,15 +44,15 @@ export default function AssistantPanel({
     const text = q.trim();
     if (!text) return;
     const a = answerQuery(text, permissions, signedIn);
-    setTurns((t) => [...t, { q: text, entry: a.entry, text: a.text }]);
+    setTurns([{ q: text, entry: a.entry, text: a.text }]);
     setQuery('');
   }
 
   if (!open) {
     return (
       <button type="button" onClick={() => void openPanel()}
-        className="fixed bottom-4 right-4 z-40 rounded-full bg-blue-600 px-4 py-3 text-sm font-semibold text-white shadow-lg hover:bg-blue-500">
-        Ask Anaya assistant
+        className="fixed bottom-4 right-4 z-40 rounded-full bg-blue-600 px-3 py-2 text-xs font-semibold text-white shadow-lg hover:bg-blue-500">
+        {pathname.startsWith('/app/onboarding') ? 'Help' : 'Ask Anaya'}
       </button>
     );
   }
@@ -65,7 +63,7 @@ export default function AssistantPanel({
       <header className="flex items-center justify-between border-b border-panel-border px-4 py-3">
         <div>
           <h2 className="text-sm font-semibold text-ink-strong">Anaya assistant</h2>
-          <p className="text-xs text-muted">Step-by-step guidance · guides only, never changes your data</p>
+          <p className="text-xs text-muted">Short steps only. I never change your data.</p>
         </div>
         <button type="button" onClick={() => setOpen(false)} aria-label="Close assistant"
           className="rounded-lg border border-panel-border px-2 py-1 text-sm text-ink">✕</button>
@@ -75,15 +73,15 @@ export default function AssistantPanel({
           <div className="mb-3 rounded-lg border border-panel-border bg-shell p-3">
             <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">Your shop now (live)</p>
             <ul className="space-y-1 text-ink">
-              {summary.map((l) => <li key={l}>{l}</li>)}
+              {summary.slice(0, 3).map((l) => <li key={l}>{l}</li>)}
             </ul>
           </div>
         ) : null}
-        {context ? (
+        {context && turns.length === 0 ? (
           <div className="mb-3">
             <p className="font-medium text-ink-strong">On this screen: {context.question}</p>
             <ol className="mt-2 list-decimal space-y-1 pl-5 text-ink">
-              {context.steps.map((s) => <li key={s}>{s}</li>)}
+              {conciseSteps(context.steps).map((s) => <li key={s}>{s}</li>)}
             </ol>
             {context.caution ? <p className="mt-2 text-amber-300">{context.caution}</p> : null}
           </div>
@@ -94,7 +92,7 @@ export default function AssistantPanel({
             {turn.entry ? (
               <>
                 <ol className="mt-2 list-decimal space-y-1 pl-5 text-ink">
-                  {turn.entry.steps.map((s) => <li key={s}>{s}</li>)}
+                  {conciseSteps(turn.entry.steps).map((s) => <li key={s}>{s}</li>)}
                 </ol>
                 {turn.entry.caution ? <p className="mt-2 text-amber-300">{turn.entry.caution}</p> : null}
                 <Link href={turn.entry.href}

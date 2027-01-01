@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using System.Threading.RateLimiting;
@@ -92,9 +93,9 @@ builder.Services.AddSwaggerGen(options =>
     {
         Title = "Anaya Gateway API",
         Version = "v1",
-        Description = "Aggregated view: pick a service from the definition dropdown. " +
-            "Try-it-out with a bearer token is best on the direct service /swagger " +
-            "(see /swagger-links), because document paths are service-relative.",
+        Description = "One Gateway route: pick a service from the definition dropdown. " +
+            "Authorize once with the Identity JWT; Try-it-out calls go through " +
+            "this Gateway prefix (servers are rewritten per service).",
     });
     options.AddSecurityDefinition("Bearer", new Microsoft.OpenApi.Models.OpenApiSecurityScheme
     {
@@ -141,8 +142,42 @@ if (app.Environment.IsDevelopment())
     {
         options.SwaggerEndpoint("/swagger/v1/swagger.json", "Gateway");
         foreach (var (prefix, name, _) in SwaggerServices.All)
-            options.SwaggerEndpoint($"/{prefix}/swagger/v1/swagger.json", name);
+            options.SwaggerEndpoint($"/swagger-docs/{prefix}/v1/swagger.json", name);
+        options.EnablePersistAuthorization();
     });
+    // Single-route OpenAPI: fetch each service document through its
+    // cluster and rewrite servers to the Gateway prefix, so Try-it-out
+    // from the one /swagger UI calls /<prefix>/api/... (authenticated
+    // YARP route) instead of service-relative /api/... on the Gateway.
+    // The plain /<prefix>/swagger/v1/swagger.json YARP routes remain.
+    app.MapGet("/swagger-docs/{prefix}/v1/swagger.json",
+        async (string prefix, IConfiguration config, CancellationToken ct) =>
+    {
+        var svc = SwaggerServices.All.FirstOrDefault(x => x.Prefix == prefix);
+        if (svc.Prefix is null) return Results.NotFound();
+        var address = config.GetSection($"ReverseProxy:Clusters:{prefix}:Destinations")
+            .GetChildren().Select(d => d["Address"]).FirstOrDefault(a => !string.IsNullOrWhiteSpace(a));
+        if (address is null) return Results.Problem("No cluster destination configured.", statusCode: 502);
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+            var json = await http.GetStringAsync(
+                $"{address.TrimEnd('/')}/swagger/v1/swagger.json", ct);
+            var doc = JsonNode.Parse(json)!.AsObject();
+            doc["servers"] = new JsonArray(new JsonObject
+            {
+                ["url"] = $"/{prefix}",
+                ["description"] = "Via Anaya Gateway",
+            });
+            return Results.Content(doc.ToJsonString(), "application/json");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            return Results.Problem(
+                $"{svc.Name} ({svc.Port}) unreachable — start all APIs in VS, then refresh.",
+                statusCode: 502);
+        }
+    }).AllowAnonymous();
     // Direct links page: Try-it-out works fully on each service's own
     // /swagger (paths + bearer). Host is config-overridable for docker.
     app.MapGet("/swagger-links", (IConfiguration config) =>

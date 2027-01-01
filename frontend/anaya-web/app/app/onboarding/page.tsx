@@ -5,7 +5,7 @@
 import { Suspense } from 'react';
 import { io } from 'next/cache';
 import GuidedSetup, { type StepCheck } from '@/components/onboarding/GuidedSetup';
-import OnboardingClient from '@/components/onboarding/OnboardingClient';
+import OnboardingClient, { BusinessDetailsForm } from '@/components/onboarding/OnboardingClient';
 import { getSessionUser } from '@/lib/auth';
 import { getOnboardingState } from '@/lib/platform-api';
 import { listCategories, listUoms } from '@/lib/catalog-api';
@@ -41,7 +41,7 @@ async function liveChecks(businessSaved: boolean): Promise<Record<string, StepCh
   const sold = sales.live && sales.data
     ? sales.data.filter((s) => s.status === 'COMPLETED').length : 0;
   return {
-    business: check(true, businessSaved, 'Business details saved.', 'Not saved yet — fill the form below.'),
+    business: check(true, businessSaved, 'Business details saved.', 'Not saved yet — fill the form here.'),
     uom: check(uoms.live, Boolean(uoms.data?.items.length), 'Unit exists.', 'No unit yet.'),
     category: check(cats.live, Boolean(cats.data?.items.length), 'Category exists.', 'No category yet.'),
     product: check(skus.live, Boolean(skus.data?.items.length), 'Product exists.', 'No product yet.'),
@@ -65,18 +65,22 @@ async function Content() {
   return (
     <div>
       <h1 className="text-2xl font-semibold text-ink-strong">Set up your shop</h1>
-      <p className="mt-1 text-sm text-muted">
-        One step at a time, with examples. Do the step on its screen, come
-        back, mark done — or let the live check confirm it.
-      </p>
+      <p className="mt-1 text-sm text-muted">One step at a time. Fill, save, next.</p>
       <div className="mt-4">
         <GuidedSetup
           initialChecklist={state.checklist}
           checks={checks}
           signedIn={Boolean(session)}
+          businessForm={(
+            <BusinessDetailsForm
+              initial={state.business}
+              serverLive={state.live}
+              signedIn={Boolean(session)}
+            />
+          )}
         />
       </div>
-      <div className="mt-8">
+      <div className="mt-4">
         <OnboardingClient
           initialBusiness={state.business}
           initialChecklist={state.checklist}

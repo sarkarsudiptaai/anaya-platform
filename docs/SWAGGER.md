@@ -1,4 +1,4 @@
-# Anaya Swagger / OpenAPI (Slice A, 2026-12-26)
+# Anaya Swagger / OpenAPI (Slice A, 2026-12-26; single Gateway route fixed 2027-01-01)
 
 Swagger UI is **Development-gated** (house pattern): run services with
 `ASPNETCORE_ENVIRONMENT=Development` (the local start scripts do). Outside
@@ -30,7 +30,10 @@ routes.
 | Integration | http://localhost:5017/swagger |
 
 Raw OpenAPI JSON: append `/v1/swagger.json` to any `/swagger` URL above,
-or via the Gateway at `http://localhost:5000/<prefix>/swagger/v1/swagger.json`
+via the Gateway aggregated route at
+`http://localhost:5000/swagger-docs/<prefix>/v1/swagger.json` (servers
+rewritten to `/<prefix>`, so Try-it-out works from the one Gateway UI),
+or the plain proxy at `http://localhost:5000/<prefix>/swagger/v1/swagger.json`
 (prefixes: identity, catalog, pricing, procurement, production, inventory,
 warehouse, pos, orders, returns, customer, finance, gst, planning,
 exceptions, reporting, integration). Set `Swagger:ServiceHost` on the
@@ -45,12 +48,15 @@ token). Storefront customer routes take the customer JWT instead
 (phone-OTP login in Customer). Permissions are enforced per endpoint —
 a valid token without the permission returns 403.
 
-## Try-it-out caveat
+## Try-it-out (one Gateway route)
 
-Use the **direct service** `/swagger` for Try-it-out. The Gateway
-aggregated UI is for browsing definitions: OpenAPI paths inside each
-definition are service-relative (e.g. `/api/skus`), so executing from the
-aggregated UI would miss the Gateway prefix (`/catalog/...`).
+Open **http://localhost:5000/swagger** only. Pick the service in the
+definition dropdown (all 17 + Gateway), click **Authorize**, paste the
+Identity JWT once (persisted in the UI), then Try-it-out — calls go
+through the Gateway prefix (e.g. `/catalog/api/skus`) and the
+authenticated YARP route. If a definition shows 502, that service API is
+not running — start all APIs (VS multiple startup), refresh. Direct
+service `/swagger` URLs above remain as fallback.
 
 ## Gateway rate limiting (G8)
 

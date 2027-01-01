@@ -15,7 +15,7 @@ const label = 'mb-1 block text-sm font-medium text-slate-300';
 export const ONBOARDING_STEPS = [
   { id: 'tenant', label: 'Create your shop (tenant)', href: '/signup', note: 'Real Identity tenant on trial.' },
   { id: 'signin', label: 'Sign in (email verified by identity provider)', href: '/login', note: 'Keycloak verifies the admin email; no demo code.' },
-  { id: 'business', label: 'Business details (legal name, GSTIN, PAN, address)', href: '/app/onboarding', note: 'Saved on the server below — used on bills and tax papers.' },
+  { id: 'business', label: 'Business details (legal name, GSTIN, PAN, address)', href: '/app/onboarding', note: 'Saved in the step form above — used on bills and tax papers.' },
   { id: 'config', label: 'Business config: flags, numbering, templates', href: '/app/admin', note: 'Industry template seeds defaults.' },
   { id: 'structure', label: 'Organisation, regions, stores, registers', href: '/app/admin', note: 'Shop structure masters in Administration.' },
   { id: 'catalog', label: 'Add goods (catalog or import)', href: '/app/catalog', note: 'Or bulk-import SKUs in Integration.' },
@@ -97,7 +97,7 @@ export function BusinessDetailsForm({
 }
 
 export default function OnboardingClient({
-  initialBusiness, initialChecklist, serverLive, signedIn,
+  initialChecklist, serverLive,
 }: {
   initialBusiness: BusinessDetails | null; initialChecklist: string[];
   serverLive: boolean; signedIn: boolean;
@@ -118,17 +118,19 @@ export default function OnboardingClient({
   }
 
   return (
-    <div>
+    <details className="rounded-xl border border-panel-border bg-panel p-4">
+      <summary className="cursor-pointer font-medium text-ink-strong">
+        Full checklist — {done.length} of {ONBOARDING_STEPS.length} done
+      </summary>
       <p className="mt-2 text-sm text-muted" role="status">
-        {done.length} of {ONBOARDING_STEPS.length} steps done —{' '}
-        {serverLive ? 'progress is saved on the server, resume on any device.'
-          : 'server progress could not be loaded; showing device progress.'}
+        {serverLive ? 'Progress is saved on the server, resume on any device.'
+          : 'Server progress could not be loaded; showing device progress.'}
       </p>
       {error ? <p role="alert" className="mt-3 rounded-lg border border-amber-900 bg-amber-950/60 px-4 py-3 text-sm text-amber-200">{error}</p> : null}
       {note ? <p role="status" className="mt-3 text-sm text-emerald-300">{note}</p> : null}
       <ol className="mt-4 space-y-2">
         {ONBOARDING_STEPS.map((step) => (
-          <li key={step.id} className="flex flex-wrap items-center gap-3 rounded-lg border border-panel-border bg-panel p-3">
+          <li key={step.id} className="flex flex-wrap items-center gap-3 rounded-lg border border-panel-border bg-shell p-3">
             <input type="checkbox" checked={done.includes(step.id)}
               onChange={() => void toggle(step.id)}
               aria-label={`Mark done: ${step.label}`} className="h-5 w-5" />
@@ -140,10 +142,6 @@ export default function OnboardingClient({
           </li>
         ))}
       </ol>
-      <section className="mt-8 rounded-xl border border-panel-border bg-panel p-4" aria-label="Business details">
-        <h2 className="mb-3 text-lg font-semibold text-ink-strong">Business details</h2>
-        <BusinessDetailsForm initial={initialBusiness} serverLive={serverLive} signedIn={signedIn} />
-      </section>
-    </div>
+    </details>
   );
 }
