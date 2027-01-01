@@ -35,6 +35,7 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
   { label: 'Production', href: '/app/production', group: 'Data & Insight', permission: 'production.read', keywords: 'production bom work order mrp subcontract costing' },
   { label: 'Administration & config', href: '/app/admin', group: 'Platform', permission: 'platform.config.read', keywords: 'admin config flags numbering workflow approval template' },
   { label: 'Privacy & DPDP readiness', href: '/app/admin/privacy', group: 'Platform', permission: 'platform.config.read', keywords: 'dpdp privacy consent notice grievance erasure breach retention processor data protection' },
+  { label: 'Clients setup', href: '/app/admin/clients', group: 'Platform', permission: 'platform.config.read', keywords: 'clients storefront wpf android handheld enrol device setup version gateway' },
   { label: 'Team & roles', href: '/app/admin/team', group: 'Platform', permission: 'identity.users.manage', keywords: 'team users roles permissions staff invite people access' },
   { label: 'Integration & webhooks', href: '/app/integration', group: 'Platform', permission: 'integration.read', keywords: 'integration webhook adapter import export dlq marketplace payment logistics bank sso' },
   { label: 'Tills & devices', href: '/app/devices', group: 'Platform', permission: 'pos.device.read', keywords: 'device till enrol fleet sync' },
