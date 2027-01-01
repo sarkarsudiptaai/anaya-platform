@@ -2,46 +2,27 @@
 
 | Repo | Contains | Run |
 |---|---|---|
-| `sarkarsudiptaai/anaya-platform` | Backend: Gateway + 17 microservices, SQL, **admin web** (`frontend/anaya-web`, port 3000) | VS 2026 multiple startup (backend); VS Code terminal `npm run dev` in `frontend\anaya-web` |
-| `sarkarsudiptaai/ananya-clients` | Client apps: storefront (Next.js, port 3001), WPF POS till, Android MAUI handheld, shared C# cores | VS Code terminal `npm run dev` in `storefront`; VS 2026 `Anaya.Clients.Windows.sln` (WPF) / `Anaya.Clients.Android.sln` (Android) |
+| `sarkarsudiptaai/anaya-platform` | **Backend only**: Gateway + 17 microservices, SQL, docs | VS 2026 multiple startup (all `*.Api` + Gateway) |
+| `sarkarsudiptaai/ananya-web-admin` | Admin web (Next.js, port 3000) | VS Code terminal `npm install; npm run dev` |
+| `sarkarsudiptaai/ananya-clients` | Storefront (3001), WPF POS, Android MAUI, C# cores | VS Code `storefront` npm; VS 2026 Windows/Android sln |
 
-Clients consume Gateway APIs only (`http://localhost:5000`). Client setup is
-admin-web-driven: Administration → Clients setup (storefront store/enable/test,
-WPF/Android versions + device enrolment). No manual `.env.local` tenant/store
-editing; storefront discovers config from Admin.
+Clients/admin consume Gateway APIs only (`http://localhost:5000`).
+Client setup admin-web-driven: Administration -> Clients setup.
+Swagger one Gateway route: http://localhost:5000/swagger
 
 ## Local run, individual steps
 
-1. PostgreSQL service up (5432).
-2. `Start-Service RabbitMQ, MongoDB`
-3. Redis exe from WinGet packages folder.
-4. Keycloak `kc.bat start-dev --http-port=8080`.
-5. Backend manually from VS 2026 (all `*.Api` + Gateway, multiple startup).
-6. Admin web from VS Code terminal: `cd frontend\anaya-web; npm run dev` → http://localhost:3000
-7. Storefront from VS Code terminal: `cd storefront; npm install; npm run dev` → http://localhost:3001
-8. WPF POS: VS 2026 open `Anaya.Clients.Windows.sln`, build/run `Anaya.Pos.Wpf`.
-9. Android: VS 2026 open `Anaya.Clients.Android.sln` (MAUI workload).
+1. PostgreSQL (5432). 2. `Start-Service RabbitMQ, MongoDB`.
+3. Redis exe. 4. Keycloak `kc.bat start-dev --http-port=8080`.
+5. Backend VS 2026 F5. 6. Admin web VS Code `npm run dev` :3000.
+7. Storefront VS Code `npm run dev` :3001. 8. WPF VS 2026. 9. Android VS 2026.
 
-Swagger, one Gateway route: http://localhost:5000/swagger
+## Frontend extraction status
 
-## Frontend extraction assessment
-
-Question: move admin web out of platform repo into its own repo?
-
-What it would break / cost:
-- Auth: Keycloak redirect `http://localhost:3000/auth/callback`, httpOnly
-  cookies, Identity JWT exchange — all move with the app, but redirect URIs,
-  cookie domain and CORS must be re-registered per environment.
-- Gateway coupling: admin web calls Gateway server-side (`GATEWAY_URL`);
-  contract changes would need cross-repo version coordination instead of one
-  atomic commit (today backend+admin fixes land together, e.g. Clients setup).
-- Build/CI: separate npm install, env, deployment pipeline; version skew risk
-  between admin UI and backend permissions/catalog.
-- History: push route cannot move history; new repo starts as snapshot.
-
-Recommendation: **keep admin web in anaya-platform** (platform = backend +
-admin, as Babi framed it). Client-facing apps already live in
-ananya-clients, which was the unmanageable manual part. Revisit extraction
-only if admin gets a separate team/release cadence; migration then is:
-snapshot `frontend/anaya-web` to new repo, re-register Keycloak redirects,
-pin Gateway contract version, dual-run, then remove from platform.
+Admin web extracted to `ananya-web-admin` 2027-01-01 (snapshot).
+`frontend/anaya-web` in this repo is **deprecated pointer only** until
+Babi clones web-admin and proves run; then it will be removed.
+Auth notes: Keycloak redirect `http://localhost:3000/auth/callback`
+unchanged (same port), httpOnly cookies move with app, `GATEWAY_URL`
+env per environment. Contract changes now need cross-repo coordination:
+backend first, then admin/clients.
