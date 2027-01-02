@@ -23,6 +23,17 @@ public sealed class Tenant : IHasCreatedAt
     /// </summary>
     public string Status { get; private set; } = Trial;
 
+    // Owner-console plan/billing fields (2027-01-02 GTM slice; SQL append
+    // 17_identity_owner_console.sql). Manual billing only — no payment vendor.
+    public const string BillingTrial = "TRIAL";
+    public const string BillingActive = "ACTIVE";
+    public const string BillingPastDue = "PAST_DUE";
+    public const string BillingCancelled = "CANCELLED";
+
+    public string PlanCode { get; private set; } = "TRIAL";
+    public DateTimeOffset? TrialEndsAt { get; private set; }
+    public string BillingStatus { get; private set; } = BillingTrial;
+
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? CreatedBy { get; set; }
@@ -78,6 +89,23 @@ public sealed class Tenant : IHasCreatedAt
     public void Activate()
     {
         Status = Active;
+    }
+
+    /// <summary>Platform-owner plan assignment (owner console). Plan codes are
+    /// free-form uppercase labels (TRIAL/STARTER/GROWTH/PRO...) until pricing
+    /// is frozen; billing status is a closed set.</summary>
+    public Result SetPlan(string planCode, DateTimeOffset? trialEndsAt, string billingStatus)
+    {
+        if (string.IsNullOrWhiteSpace(planCode))
+            return Result.Failure(Errors.Validation("Plan code is required."));
+        var billing = billingStatus.Trim().ToUpperInvariant();
+        if (billing is not (BillingTrial or BillingActive or BillingPastDue or BillingCancelled))
+            return Result.Failure(Errors.Validation(
+                "Billing status must be TRIAL, ACTIVE, PAST_DUE or CANCELLED."));
+        PlanCode = planCode.Trim().ToUpperInvariant();
+        TrialEndsAt = trialEndsAt;
+        BillingStatus = billing;
+        return Result.Success();
     }
 
     private static string? BlankToNull(string? value) =>

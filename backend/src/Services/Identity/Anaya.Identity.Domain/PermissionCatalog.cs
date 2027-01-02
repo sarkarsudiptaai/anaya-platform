@@ -160,6 +160,17 @@ public static class PermissionCatalog
     public const string PlatformConfigManage = "platform.config.manage";
     public const string PlatformApprovalAct = "platform.approval.act";
 
+    /// <summary>
+    /// Platform-owner permission (owner console across ALL tenants).
+    /// Deliberately NOT in <see cref="All"/>: the catalog is seeded into every
+    /// tenant and OWNER receives all of it, so listing this code there would
+    /// let any tenant owner suspend/bill every other tenant. Grant it only in
+    /// the dedicated platform-operator tenant (manual SQL in
+    /// docs/OWNER_CONSOLE.md) or via an IdP claim mapping; tenant signup and
+    /// sync-permissions never create it.
+    /// </summary>
+    public const string PlatformOwner = "platform.owner";
+
     // Integration.
     public const string IntegrationRead = "integration.read";
     public const string IntegrationWrite = "integration.write";

@@ -4,6 +4,9 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
+using System.Diagnostics;
+using System.Net.Sockets;
+using Anaya.Shared.Security;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -116,6 +119,7 @@ builder.Services.AddSwaggerGen(options =>
 builder.Services.AddHealthChecks();
 
 var app = builder.Build();
+app.UseCorrelationId();
 
 // Global exception handler: any unhandled exception becomes a 500 ProblemDetails.
 app.UseExceptionHandler(errorApp => errorApp.Run(async context =>
@@ -132,6 +136,76 @@ app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 // downstream — a downstream service being down does not make the gateway
 // unhealthy; each proxied call fails on its own (502) instead.
 app.MapGet("/health/ready", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
+
+// Aggregated health (2027-01-02 observability slice): TCP reachability of
+// Postgres/Redis/RabbitMQ/Mongo + HTTP /health of every downstream service
+// (via ReverseProxy cluster addresses). Honest per-check status — a check
+// that cannot run says NOT_CONFIGURED, a failed probe says DOWN with the
+// error; nothing is reported ok without a real probe. Anonymous callers
+// get only the overall status; authenticated callers get the detail.
+// Config: Health:PostgresHost/Port, Health:RedisHost/Port,
+// Health:RabbitHost/Port, Health:MongoHost/Port, Health:TimeoutMs
+// (env: Health__PostgresHost etc.). Defaults are localhost standard ports.
+app.MapGet("/health/aggregate", async (HttpContext http, IConfiguration config, CancellationToken ct) =>
+{
+    var timeoutMs = config.GetValue("Health:TimeoutMs", 2000);
+    async Task<object> Tcp(string name, string hostKey, int defaultPort)
+    {
+        var host = config[$"Health:{hostKey}Host"];
+        var port = config.GetValue($"Health:{hostKey}Port", defaultPort);
+        if (string.IsNullOrWhiteSpace(host)) host = "localhost";
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            using var client = new TcpClient();
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(timeoutMs);
+            await client.ConnectAsync(host, port, cts.Token);
+            return new { name, status = "UP", latencyMs = sw.ElapsedMilliseconds, detail = $"{host}:{port}" };
+        }
+        catch (Exception ex)
+        {
+            return new { name, status = "DOWN", latencyMs = sw.ElapsedMilliseconds, detail = $"{host}:{port} {ex.GetType().Name}" };
+        }
+    }
+    var checks = new List<object>
+    {
+        await Tcp("postgres", "Postgres", 5432),
+        await Tcp("redis", "Redis", 6379),
+        await Tcp("rabbitmq", "Rabbit", 5672),
+        await Tcp("mongodb", "Mongo", 27017),
+    };
+    using var httpClient = new HttpClient { Timeout = TimeSpan.FromMilliseconds(timeoutMs) };
+    foreach (var (prefix, name, _) in SwaggerServices.All)
+    {
+        var address = config.GetSection($"ReverseProxy:Clusters:{prefix}:Destinations")
+            .GetChildren().Select(d => d["Address"]).FirstOrDefault(a => !string.IsNullOrWhiteSpace(a));
+        if (address is null)
+        {
+            checks.Add(new { name = $"service:{prefix}", status = "NOT_CONFIGURED", latencyMs = 0L, detail = "no cluster destination" });
+            continue;
+        }
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            using var resp = await httpClient.GetAsync($"{address.TrimEnd('/')}/health", ct);
+            checks.Add(new { name = $"service:{prefix}", status = resp.IsSuccessStatusCode ? "UP" : "DOWN",
+                latencyMs = sw.ElapsedMilliseconds, detail = $"HTTP {(int)resp.StatusCode}" });
+        }
+        catch (Exception ex)
+        {
+            checks.Add(new { name = $"service:{prefix}", status = "DOWN",
+                latencyMs = sw.ElapsedMilliseconds, detail = ex.GetType().Name });
+        }
+    }
+    var statuses = checks.Select(c => (string)c.GetType().GetProperty("status")!.GetValue(c)!).ToList();
+    var overall = statuses.All(x => x == "UP") ? "UP"
+        : statuses.Any(x => x == "UP") ? "DEGRADED" : "DOWN";
+    var correlationId = http.Items[CorrelationIdMiddleware.ItemKey]?.ToString();
+    if (http.User.Identity?.IsAuthenticated != true)
+        return Results.Ok(new { status = overall, correlationId });
+    return Results.Ok(new { status = overall, correlationId, checks });
+}).AllowAnonymous();
 
 if (app.Environment.IsDevelopment())
 {

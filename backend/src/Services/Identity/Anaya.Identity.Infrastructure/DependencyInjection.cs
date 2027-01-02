@@ -31,6 +31,9 @@ public static class DependencyInjection
         // Typed HttpClient for the OIDC provider (IHttpClientFactory).
         services.AddHttpClient<IExternalAuthProvider, OidcAuthProvider>();
         services.AddScoped<IOutboxWriter, OutboxWriter>();
+        // Invite delivery: NOT_CONFIGURED placeholder until an email /
+        // Keycloak-admin provider is frozen (no vendor invented).
+        services.AddScoped<IInviteDeliveryAdapter, NotConfiguredInviteDeliveryAdapter>();
         return services;
     }
 }

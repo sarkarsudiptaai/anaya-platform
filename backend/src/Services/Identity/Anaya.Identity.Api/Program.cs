@@ -105,6 +105,7 @@ builder.Services.AddHostedService<OutboxRelayWorker>();
 builder.Services.AddHealthChecks().AddDbContextCheck<IdentityDbContext>("identity-db");
 
 var app = builder.Build();
+app.UseCorrelationId();
 
 // Global exception handler: any unhandled exception becomes a 500 ProblemDetails.
 app.UseExceptionHandler(errorApp => errorApp.Run(async context =>

@@ -42,6 +42,10 @@ public interface IIdentityDbContext
     DbSet<TenantTemplateApplication> TenantTemplateApplications { get; }
     DbSet<PlatformConfigAudit> PlatformConfigAudits { get; }
     DbSet<UserDataScope> UserDataScopes { get; }
+    // Owner console + invites (2027-01-02 GTM slice). Billing invoices are
+    // NOT tenant-filtered (billed tenant != caller tenant); invites are.
+    DbSet<TenantBillingInvoice> TenantBillingInvoices { get; }
+    DbSet<UserInvite> UserInvites { get; }
     DbSet<OutboxEvent> OutboxEvents { get; }
     DbSet<InboxEvent> InboxEvents { get; }
 

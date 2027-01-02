@@ -1,0 +1,35 @@
+# Anaya backend CI — PREPARED, not yet active (2027-01-02 GTM slice).
+# The GitHub App used by Rio cannot push .github/workflows/*, so this file
+# lives outside .github/workflows until Babi adds it (see README.md here).
+# When copied to .github/workflows/ci.yml in anaya-platform it runs:
+# restore -> Release build (warnings as errors stay OFF until baseline is
+# clean on GitHub) -> unit tests that do not need PostgreSQL.
+# DB-backed suites (RequiresPostgres) skip themselves without a database.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Restore
+        run: dotnet restore Anaya.sln
+      - name: Build (Release)
+        run: dotnet build Anaya.sln -c Release --no-restore
+      - name: Test
+        # Full solution test; suites needing PostgreSQL self-skip via
+        # RequiresPostgres when no test database is configured.
+        run: dotnet test Anaya.sln -c Release --no-build
+      - name: Migration runner dry-run (manifest + files present)
+        run: bash tools/migrate/migrate.sh --dry-run

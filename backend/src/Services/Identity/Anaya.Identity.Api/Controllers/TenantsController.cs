@@ -101,6 +101,7 @@ public sealed class TenantsController : ApiControllerBase
     public ActionResult<object> ProvisioningStatus() => Ok(new
     {
         inviteDelivery = "NOT_CONFIGURED",
+        inviteManualTokenFlow = "POST /identity/api/invites returns a one-time token to share manually; POST /identity/api/invites/accept links the email",
         loginLinking = "email-match-on-first-oauth-login",
         seededDefaults = new[]
         {
@@ -110,7 +111,7 @@ public sealed class TenantsController : ApiControllerBase
             "tax-slab:GST-18", "tax-slab:GST-28",
         },
         catalogDefaults = "seeded-async-on-tenant-created; backfill POST /catalog/api/tenant-defaults/seed",
-        schemaVersion = "2027.01.02",
+        schemaVersion = "2027.01.02-owner-console",
     });
 
     [HttpPut("{id:guid}")]

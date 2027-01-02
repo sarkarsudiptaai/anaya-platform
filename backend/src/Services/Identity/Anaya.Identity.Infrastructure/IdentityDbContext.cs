@@ -52,6 +52,8 @@ public sealed class IdentityDbContext : DbContext, IIdentityDbContext, IUnitOfWo
     public DbSet<TenantTemplateApplication> TenantTemplateApplications => Set<TenantTemplateApplication>();
     public DbSet<PlatformConfigAudit> PlatformConfigAudits => Set<PlatformConfigAudit>();
     public DbSet<UserDataScope> UserDataScopes => Set<UserDataScope>();
+    public DbSet<TenantBillingInvoice> TenantBillingInvoices => Set<TenantBillingInvoice>();
+    public DbSet<UserInvite> UserInvites => Set<UserInvite>();
     public DbSet<OutboxEvent> OutboxEvents => Set<OutboxEvent>();
     public DbSet<InboxEvent> InboxEvents => Set<InboxEvent>();
 
@@ -72,6 +74,8 @@ public sealed class IdentityDbContext : DbContext, IIdentityDbContext, IUnitOfWo
         ConfigureUserIdentity(modelBuilder.Entity<UserIdentity>());
         ConfigureRefreshToken(modelBuilder.Entity<RefreshToken>());
         ConfigurePlatform(modelBuilder);
+        ConfigureBillingInvoice(modelBuilder.Entity<TenantBillingInvoice>());
+        ConfigureUserInvite(modelBuilder.Entity<UserInvite>());
         ConfigureOutbox(modelBuilder.Entity<OutboxEvent>());
         ConfigureInbox(modelBuilder.Entity<InboxEvent>());
     }
@@ -175,6 +179,9 @@ public sealed class IdentityDbContext : DbContext, IIdentityDbContext, IUnitOfWo
         e.Property(x => x.Name).HasColumnName("name");
         e.Property(x => x.Subdomain).HasColumnName("subdomain");
         e.Property(x => x.Status).HasColumnName("status");
+        e.Property(x => x.PlanCode).HasColumnName("plan_code");
+        e.Property(x => x.TrialEndsAt).HasColumnName("trial_ends_at");
+        e.Property(x => x.BillingStatus).HasColumnName("billing_status");
         e.Property(x => x.CreatedAt).HasColumnName("created_at");
         e.Property(x => x.UpdatedAt).HasColumnName("updated_at");
         e.Property(x => x.CreatedBy).HasColumnName("created_by");
@@ -540,6 +547,56 @@ public sealed class IdentityDbContext : DbContext, IIdentityDbContext, IUnitOfWo
         scope.Property(x => x.ScopeType).HasColumnName("scope_type");
         scope.Property(x => x.ScopeId).HasColumnName("scope_id");
         scope.HasIndex(x => new { x.TenantId, x.UserId, x.ScopeType, x.ScopeId }).IsUnique();
+    }
+
+    // Owner-console billing: TenantId is the BILLED tenant, so NO query
+    // filter (like Tenant) — reads cross tenants behind platform.owner.
+    private void ConfigureBillingInvoice(EntityTypeBuilder<TenantBillingInvoice> e)
+    {
+        e.ToTable("tenant_billing_invoices", "identity", tb =>
+            tb.HasCheckConstraint("CK_TenantBillingInvoices_Status",
+                "status IN ('DRAFT', 'ISSUED', 'PAID', 'VOID')"));
+        e.HasKey(x => x.Id);
+        e.Property(x => x.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
+        e.Property(x => x.TenantId).HasColumnName("tenant_id");
+        e.Property(x => x.InvoiceNumber).HasColumnName("invoice_number");
+        e.Property(x => x.PlanCode).HasColumnName("plan_code");
+        e.Property(x => x.PeriodStart).HasColumnName("period_start");
+        e.Property(x => x.PeriodEnd).HasColumnName("period_end");
+        e.Property(x => x.Amount).HasColumnName("amount").HasColumnType("numeric(14,2)");
+        e.Property(x => x.Currency).HasColumnName("currency");
+        e.Property(x => x.Status).HasColumnName("status");
+        e.Property(x => x.IssuedAt).HasColumnName("issued_at");
+        e.Property(x => x.PaidAt).HasColumnName("paid_at");
+        e.Property(x => x.PaymentReference).HasColumnName("payment_reference");
+        e.Property(x => x.Notes).HasColumnName("notes");
+        e.Property(x => x.CreatedAt).HasColumnName("created_at");
+        e.Property(x => x.UpdatedAt).HasColumnName("updated_at");
+        e.Property(x => x.CreatedBy).HasColumnName("created_by");
+        e.Property(x => x.UpdatedBy).HasColumnName("updated_by");
+        e.Property(x => x.Version).HasColumnName("version");
+        e.HasIndex(x => x.InvoiceNumber).IsUnique();
+        e.HasIndex(x => new { x.TenantId, x.Status });
+    }
+
+    // Invites are tenant-scoped for admin reads; anonymous accept bypasses
+    // the filter by token hash (see AcceptInviteCommandHandler).
+    private void ConfigureUserInvite(EntityTypeBuilder<UserInvite> e)
+    {
+        ConfigureAuditable(e, "user_invites", tb =>
+            tb.HasCheckConstraint("CK_UserInvites_Status",
+                "status IN ('PENDING', 'ACCEPTED', 'REVOKED', 'EXPIRED')"));
+        e.Property(x => x.Email).HasColumnName("email");
+        e.Property(x => x.FullName).HasColumnName("full_name");
+        e.Property(x => x.RoleIdsCsv).HasColumnName("role_ids_csv");
+        e.Property(x => x.TokenHash).HasColumnName("token_hash");
+        e.Property(x => x.Status).HasColumnName("status");
+        e.Property(x => x.ExpiresAt).HasColumnName("expires_at");
+        e.Property(x => x.AcceptedAt).HasColumnName("accepted_at");
+        e.Property(x => x.AcceptedUserId).HasColumnName("accepted_user_id");
+        e.Property(x => x.DeliveryStatus).HasColumnName("delivery_status");
+        e.HasIndex(x => x.TokenHash).IsUnique();
+        e.HasIndex(x => new { x.TenantId, x.Email, x.Status });
     }
 
     private void ConfigureOutbox(EntityTypeBuilder<OutboxEvent> e)
