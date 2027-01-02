@@ -6,18 +6,26 @@
 # Usage (from backend folder):
 #   $env:PGPASSWORD = "..."   # never hard-code; or use .pgpass
 #   .\tools\migrate\migrate.ps1 [-DryRun] [-Only anaya_identity]
-# Env: PGHOST (localhost) PGPORT (5432) PGUSER (anaya) PGPASSWORD,
+# Env: PGHOST (127.0.0.1 — NOT localhost: on Windows localhost can resolve
+#      to IPv6 ::1 first and psql then hangs/prompts where 127.0.0.1 works)
+#      PGPORT (5432) PGUSER (anaya) PGPASSWORD (required: psql runs with
+#      -w, it never prompts — a missing/wrong password fails fast),
 #      ANAYA_SQL_DIR (default ..\..\sql relative to this script),
 #      PSQL (path to psql.exe if not on PATH — Babi's machine: psql is not
-#      on PATH, set e.g. $env:PSQL = "C:\Program Files\PostgreSQL\16\bin\psql.exe")
+#      on PATH, set e.g. $env:PSQL = "C:\Program Files\PostgreSQL\19\bin\psql.exe")
 param([switch]$DryRun, [string]$Only = "")
 $ErrorActionPreference = "Stop"
 
 $SqlDir = if ($env:ANAYA_SQL_DIR) { $env:ANAYA_SQL_DIR } else { Join-Path $PSScriptRoot "..\..\sql" }
-$env:PGHOST = if ($env:PGHOST) { $env:PGHOST } else { "localhost" }
+$env:PGHOST = if ($env:PGHOST) { $env:PGHOST } else { "127.0.0.1" }
 $env:PGPORT = if ($env:PGPORT) { $env:PGPORT } else { "5432" }
 $env:PGUSER = if ($env:PGUSER) { $env:PGUSER } else { "anaya" }
+# Fail fast instead of hanging on an unreachable host.
+$env:PGCONNECT_TIMEOUT = if ($env:PGCONNECT_TIMEOUT) { $env:PGCONNECT_TIMEOUT } else { "5" }
 $Psql = if ($env:PSQL) { $env:PSQL } else { "psql" }
+if (-not $DryRun -and -not $env:PGPASSWORD) {
+  throw "PGPASSWORD is not set. Run: `$env:PGPASSWORD = '<db password>' then re-run. (psql runs with -w and will not prompt.)"
+}
 
 # Manifest: keep in sync with migrate.sh.
 $Manifest = [ordered]@{
@@ -39,10 +47,21 @@ $Manifest = [ordered]@{
   anaya_integration = @("00_schema_version.sql","16_integration.sql")
 }
 
-function Invoke-Psql([string]$Db, [string[]]$Args) {
-  $out = & $Psql -v ON_ERROR_STOP=1 -d $Db -t -A @Args
-  if ($LASTEXITCODE -ne 0) { throw "psql failed ($Db): $Args" }
+# NOTE: the parameter must NOT be named $Args — PowerShell's automatic
+# $args variable shadows it, the -c/-f arguments silently vanish, and psql
+# starts interactively waiting on stdin (the 2027-01-02 hang at
+# "== anaya_identity"). -w = never prompt for a password; stdin is closed
+# ($null |) so psql can never block reading the console.
+function Invoke-Psql([string]$Db, [string[]]$PsqlArgs) {
+  $out = $null | & $Psql -X -w -v ON_ERROR_STOP=1 -h $env:PGHOST -p $env:PGPORT -U $env:PGUSER -d $Db -t -A @PsqlArgs
+  if ($LASTEXITCODE -ne 0) { throw "psql failed ($Db): $($PsqlArgs -join ' ') — check PGPASSWORD/PGHOST ($($env:PGHOST):$($env:PGPORT)) and that PostgreSQL is running" }
   return ($out | Out-String).Trim()
+}
+
+if (-not $DryRun) {
+  Write-Host "connecting to PostgreSQL at $($env:PGHOST):$($env:PGPORT) as $($env:PGUSER) ..."
+  Invoke-Psql "postgres" @("-c", "SELECT 1") | Out-Null
+  Write-Host "connected."
 }
 
 foreach ($db in $Manifest.Keys) {
@@ -75,7 +94,7 @@ foreach ($db in $Manifest.Keys) {
     }
     if ($DryRun) { Write-Host "  would apply $file sha256=$sum"; continue }
     Write-Host "  apply $file"
-    & $Psql -v ON_ERROR_STOP=1 -d $db --single-transaction -f $path `
+    $null | & $Psql -X -w -v ON_ERROR_STOP=1 -h $env:PGHOST -p $env:PGPORT -U $env:PGUSER -d $db --single-transaction -f $path `
       -c "INSERT INTO public.schema_version (file_name, checksum) VALUES ('$file','$sum') ON CONFLICT (file_name) DO UPDATE SET checksum=EXCLUDED.checksum, applied_at=now()" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "apply failed: $db $file" }
   }

@@ -14,13 +14,16 @@ bash tools/migrate/migrate.sh --only anaya_identity
 ```
 ```powershell
 $env:PGPASSWORD = "..."
-$env:PSQL = "C:\Program Files\PostgreSQL\16\bin\psql.exe"  # not on PATH locally
+$env:PSQL = "C:\Program Files\PostgreSQL\19\bin\psql.exe"  # not on PATH locally
 .\tools\migrate\migrate.ps1 -DryRun
 .\tools\migrate\migrate.ps1
 ```
 
-Env: `PGHOST` (localhost), `PGPORT` (5432), `PGUSER` (anaya),
-`PGPASSWORD`, `ANAYA_SQL_DIR` (default `../../sql` from the script).
+Env: `PGHOST` (default `127.0.0.1` — not `localhost`, which can resolve
+to IPv6 `::1` first on Windows and hang), `PGPORT` (5432), `PGUSER`
+(anaya), `PGPASSWORD` (required; psql runs with `-w` and never prompts,
+so a missing/wrong password fails fast instead of hanging),
+`ANAYA_SQL_DIR` (default `../../sql` from the script).
 
 ## Rules for new schema changes
 

@@ -7,7 +7,7 @@
 # Usage:
 #   PGPASSWORD=... ./migrate.sh [--dry-run] [--only anaya_identity]
 # Env (no secrets in this script):
-#   PGHOST (localhost) PGPORT (5432) PGUSER (anaya) PGPASSWORD (required
+#   PGHOST (127.0.0.1, not localhost — avoids IPv6 ::1 first) PGPORT (5432) PGUSER (anaya) PGPASSWORD (required
 #   unless trust auth) ANAYA_SQL_DIR (default ../../sql relative to script)
 # Requires: psql, sha256sum (or shasum -a 256).
 #
@@ -26,7 +26,8 @@ done
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SQL_DIR="${ANAYA_SQL_DIR:-$SCRIPT_DIR/../../sql}"
-export PGHOST="${PGHOST:-localhost}" PGPORT="${PGPORT:-5432}" PGUSER="${PGUSER:-anaya}"
+export PGHOST="${PGHOST:-127.0.0.1}" PGPORT="${PGPORT:-5432}" PGUSER="${PGUSER:-anaya}"
+export PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-5}"
 
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1;
         else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
@@ -51,7 +52,9 @@ anaya_exceptions=00_schema_version.sql,15_exceptions.sql
 anaya_integration=00_schema_version.sql,16_integration.sql
 "
 
-psql_db() { psql -v ON_ERROR_STOP=1 -d "$1" -t -A "${@:2}"; }
+# -w: never prompt for a password (fail fast); stdin closed so psql can
+# never block reading the terminal.
+psql_db() { psql -X -w -v ON_ERROR_STOP=1 -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$1" -t -A "${@:2}" </dev/null; }
 
 for line in $MANIFEST; do
   db="${line%%=*}"; files="${line#*=}"
@@ -88,9 +91,9 @@ for line in $MANIFEST; do
     if [ "$DRY_RUN" = 1 ]; then echo "  would apply $file sha256=$sum"; continue; fi
     echo "  apply $file"
     # File + version record in one transaction where the DDL allows it.
-    psql -v ON_ERROR_STOP=1 -d "$db" --single-transaction -f "$path" \
+    psql -X -w -v ON_ERROR_STOP=1 -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$db" --single-transaction -f "$path" \
       -c "INSERT INTO public.schema_version (file_name, checksum) VALUES ('$file','$sum')
-          ON CONFLICT (file_name) DO UPDATE SET checksum=EXCLUDED.checksum, applied_at=now()" >/dev/null
+          ON CONFLICT (file_name) DO UPDATE SET checksum=EXCLUDED.checksum, applied_at=now()" </dev/null >/dev/null
   done
 done
 echo "migrate: done (dry-run=$DRY_RUN)"
