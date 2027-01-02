@@ -13,7 +13,7 @@ namespace Anaya.Identity.Application.Commands.Tenants;
 /// <summary>
 /// Signup: creates a tenant in one transaction — Tenant + Organisation + the 38
 /// seeded permissions + the four standard roles with their v1 mappings + the
-/// first admin user (email only, no credential) + the OWNER role. Outbox
+/// first admin user (email only, no credential) + OWNER role + first store (MAIN) + till (TILL-1). Outbox
 /// <c>IdentityTenantCreated</c>. New tenants start as TRIAL (the command carries
 /// no status field). The admin's OAuth subject links to the admin user on first
 /// login, by email match.
@@ -52,6 +52,9 @@ public sealed class CreateTenantCommandHandler : IRequestHandler<CreateTenantCom
     private readonly IRepository<RolePermission> _rolePermissions;
     private readonly IUserRepository _users;
     private readonly IRepository<UserRole> _userRoles;
+    private readonly IRepository<Store> _stores;
+    private readonly IRepository<Register> _registers;
+    private readonly IRepository<UserStore> _userStores;
     private readonly IUnitOfWork _uow;
     private readonly IOutboxWriter _outbox;
 
@@ -63,6 +66,9 @@ public sealed class CreateTenantCommandHandler : IRequestHandler<CreateTenantCom
         IRepository<RolePermission> rolePermissions,
         IUserRepository users,
         IRepository<UserRole> userRoles,
+        IRepository<Store> stores,
+        IRepository<Register> registers,
+        IRepository<UserStore> userStores,
         IUnitOfWork uow,
         IOutboxWriter outbox)
     {
@@ -73,6 +79,9 @@ public sealed class CreateTenantCommandHandler : IRequestHandler<CreateTenantCom
         _rolePermissions = rolePermissions;
         _users = users;
         _userRoles = userRoles;
+        _stores = stores;
+        _registers = registers;
+        _userStores = userStores;
         _uow = uow;
         _outbox = outbox;
     }
@@ -161,6 +170,14 @@ public sealed class CreateTenantCommandHandler : IRequestHandler<CreateTenantCom
 
         _userRoles.Add(UserRole.Create(tenant.Id, user.Id, ownerRole!.Id).Value!);
 
+        // Provisioning defaults (2027-01-02): first store + till so POS works
+        // from Admin-created data, never config/stores.json. Rename in Admin.
+        var store = Store.Create(tenant.Id, null, "MAIN", cmd.Name.Trim(), Store.StoreType).Value!;
+        _stores.Add(store);
+        var register = Register.Create(tenant.Id, store.Id, "TILL-1", "Till 1", 0m).Value!;
+        _registers.Add(register);
+        _userStores.Add(UserStore.Create(tenant.Id, user.Id, store.Id).Value!);
+
         // Same SaveChanges as the rows: the event and the tenant commit or roll back together.
         await _outbox.AddAsync("Tenant", tenant.Id, nameof(IdentityTenantCreated),
             new IdentityTenantCreated(tenant.Id, tenant.Code, tenant.Name, DateTimeOffset.UtcNow), ct);
@@ -174,6 +191,18 @@ public sealed class CreateTenantCommandHandler : IRequestHandler<CreateTenantCom
             return Result<TenantDto>.Failure(Errors.Conflict($"Tenant code '{cmd.Code}' already exists."));
         }
 
-        return Result<TenantDto>.Success(TenantDto.From(tenant));
+        return Result<TenantDto>.Success(TenantDto.From(tenant) with
+        {
+            InviteDelivery = "NOT_CONFIGURED",
+            LoginLinking = "email-match-on-first-oauth-login",
+            SeededDefaults = new[]
+            {
+                "store:MAIN", "register:TILL-1", "roles", "permissions",
+                // Async via IdentityTenantCreated → Catalog consumer (PROV-2).
+                "uom:PCS", "uom:KG", "uom:LTR",
+                "tax-slab:GST-0", "tax-slab:GST-5", "tax-slab:GST-12",
+                "tax-slab:GST-18", "tax-slab:GST-28",
+            },
+        });
     }
 }

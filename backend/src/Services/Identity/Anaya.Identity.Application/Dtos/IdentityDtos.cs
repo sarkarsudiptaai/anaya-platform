@@ -3,7 +3,12 @@ using Anaya.Identity.Domain;
 namespace Anaya.Identity.Application.Dtos;
 
 public sealed record TenantDto(Guid Id, string Code, string Name, string? Subdomain, string Status,
-    DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, int Version)
+    DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, int Version,
+    // Signup-only provisioning honesty (PROV-2): set on the create response,
+    // null on plain reads. Invite delivery has no provider yet — the admin
+    // links by email on first OAuth login; never claim an invite was sent.
+    string? InviteDelivery = null, string? LoginLinking = null,
+    IReadOnlyList<string>? SeededDefaults = null)
 {
     public static TenantDto From(Tenant t) =>
         new(t.Id, t.Code, t.Name, t.Subdomain, t.Status, t.CreatedAt, t.UpdatedAt, t.Version);

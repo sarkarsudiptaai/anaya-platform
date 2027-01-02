@@ -43,7 +43,7 @@ psql -d anaya_identity -f ../../anaya-backend-framework/sql/01_identity.sql
 psql -d anaya_identity -f ../../anaya-backend-framework/sql/01b_identity_auth.sql
 
 # 3. Point the tests at it (dev-only password — never a real one):
-export IDENTITY_TEST_CONNECTION="Host=localhost;Database=anaya_identity;Username=anaya;Password=anaya_dev_only"
+export IDENTITY_TEST_CONNECTION="Host=localhost;Database=anaya_identity;Username=anaya;Password=<from-env>"
 
 # 4. Run:
 dotnet test

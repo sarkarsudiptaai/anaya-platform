@@ -13,7 +13,6 @@ namespace Anaya.Identity.Api.Controllers;
 /// identity.registers.* permission code in the v1 catalog, so these endpoints
 /// use identity.stores.manage — registers live inside stores.
 /// </summary>
-[RequirePermission("identity.stores.manage")]
 public sealed class RegistersController : ApiControllerBase
 {
     private readonly ISender _sender;
@@ -28,6 +27,7 @@ public sealed class RegistersController : ApiControllerBase
     public sealed record UpdateRegisterRequest(string Name, decimal OpeningCash);
 
     [HttpPost]
+    [RequirePermission("identity.stores.manage")]
     public async Task<ActionResult<RegisterDto>> Create([FromBody] CreateRegisterRequest request, CancellationToken ct)
     {
         var result = await _sender.Send(new CreateRegisterCommand(request.StoreId, request.Code, request.Name, request.OpeningCash), ct);
@@ -54,6 +54,7 @@ public sealed class RegistersController : ApiControllerBase
         return ToActionResult(result);
     }
 
+    [RequirePermission("identity.stores.manage")]
     [HttpPut("{id:guid}")]
     public async Task<ActionResult<RegisterDto>> Update(Guid id, [FromBody] UpdateRegisterRequest request, CancellationToken ct)
     {

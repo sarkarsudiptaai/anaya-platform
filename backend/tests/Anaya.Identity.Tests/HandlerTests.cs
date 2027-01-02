@@ -279,7 +279,11 @@ public sealed class HandlerTests
 
         var handler = new CreateTenantCommandHandler(
             tenants, organisations, permissions, roles, rolePermissions,
-            users, userRoles, unitOfWork, outbox);
+            users, userRoles,
+            new InMemoryRepository<Store>(db.Stores),
+            new InMemoryRepository<Register>(db.Registers),
+            new InMemoryRepository<UserStore>(db.UserStores),
+            unitOfWork, outbox);
 
         var result = await handler.Handle(new CreateTenantCommand(
             Code: "ANAYA",
@@ -546,6 +550,8 @@ internal sealed class FakeDatabase
     public List<UserRole> UserRoles { get; } = new();
     public List<UserIdentity> UserIdentities { get; } = new();
     public List<RefreshToken> RefreshTokens { get; } = new();
+    public List<Store> Stores { get; } = new();
+    public List<Register> Registers { get; } = new();
 }
 
 /// <summary>

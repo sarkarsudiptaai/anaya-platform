@@ -51,6 +51,7 @@ public static class DependencyInjection
         services.AddScoped<ITaxSlabRepository, TaxSlabRepository>();
         services.AddScoped<IHsnMasterRepository, HsnMasterRepository>();
         services.AddScoped<IOutboxWriter, OutboxWriter>();
+        services.AddScoped<TenantDefaultsSeeder>();
         return services;
     }
 

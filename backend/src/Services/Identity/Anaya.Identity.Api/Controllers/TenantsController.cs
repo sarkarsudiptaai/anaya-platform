@@ -68,6 +68,51 @@ public sealed class TenantsController : ApiControllerBase
         return ToActionResult(result);
     }
 
+    [HttpPost("me/activate")]
+    [RequirePermission("identity.tenants.manage")]
+    public async Task<ActionResult<TenantDto>> Activate(CancellationToken ct)
+    {
+        var result = await _sender.Send(new SetTenantStatusCommand(true), ct);
+        return ToActionResult(result);
+    }
+
+    [HttpPost("me/suspend")]
+    [RequirePermission("identity.tenants.manage")]
+    public async Task<ActionResult<TenantDto>> Suspend(CancellationToken ct)
+    {
+        var result = await _sender.Send(new SetTenantStatusCommand(false), ct);
+        return ToActionResult(result);
+    }
+
+    /// <summary>Idempotent permission-catalog sync for existing tenants.</summary>
+    [HttpPost("me/sync-permissions")]
+    [RequirePermission("identity.tenants.manage")]
+    public async Task<ActionResult<SyncPermissionsResult>> SyncPermissions(CancellationToken ct)
+    {
+        var result = await _sender.Send(new SyncPermissionsCommand(), ct);
+        return ToActionResult(result);
+    }
+
+    /// <summary>Provisioning status: invite delivery is vendor-placeholder
+    /// (NOT_CONFIGURED) until Keycloak-admin/email provider is frozen; the
+    /// admin links by email on first OAuth login meanwhile.</summary>
+    [HttpGet("me/provisioning-status")]
+    [RequirePermission("identity.tenants.manage")]
+    public ActionResult<object> ProvisioningStatus() => Ok(new
+    {
+        inviteDelivery = "NOT_CONFIGURED",
+        loginLinking = "email-match-on-first-oauth-login",
+        seededDefaults = new[]
+        {
+            "store:MAIN", "register:TILL-1", "roles", "permissions",
+            "uom:PCS", "uom:KG", "uom:LTR",
+            "tax-slab:GST-0", "tax-slab:GST-5", "tax-slab:GST-12",
+            "tax-slab:GST-18", "tax-slab:GST-28",
+        },
+        catalogDefaults = "seeded-async-on-tenant-created; backfill POST /catalog/api/tenant-defaults/seed",
+        schemaVersion = "2027.01.02",
+    });
+
     [HttpPut("{id:guid}")]
     [RequirePermission("identity.tenants.manage")]
     public async Task<ActionResult<TenantDto>> Update(Guid id, [FromBody] UpdateTenantRequest request, CancellationToken ct)

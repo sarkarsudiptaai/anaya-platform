@@ -339,7 +339,7 @@ plus the explicit Tenant branch above.
   `public partial class Program {}` for tests). Port 5001
   (`Properties/launchSettings.json`, Dockerfile `EXPOSE 5001`, compose).
   `appsettings.json`: `ConnectionStrings:Identity`
-  (`Host=localhost;Port=5432;Database=anaya_identity;Username=postgres;Password=postgres`),
+  (`Host=localhost;Port=5432;Database=anaya_identity;Username=postgres;Password=<from-env>),
   `Jwt:{...}`, `OAuth:{Provider,Authority,ClientId,ClientSecret}`, `Tenancy:DefaultTenantId`, `Redis:ConnectionString`, `RabbitMQ:{Host,Username,Password}`.
 
 ## 10. Tests (mirror Catalog's test project)

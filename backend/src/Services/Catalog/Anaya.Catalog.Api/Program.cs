@@ -95,6 +95,7 @@ builder.Services.AddSwaggerGen(options =>
 
 builder.Services.AddScoped<CatalogImportApplyHandler>();
 builder.Services.AddHostedService<ImportApplyConsumerWorker>();
+builder.Services.AddHostedService<IdentityTenantCreatedConsumerWorker>();
 builder.Services.AddHostedService<OutboxRelayWorker>();
 builder.Services.AddHealthChecks().AddDbContextCheck<CatalogDbContext>("catalog-db");
 
