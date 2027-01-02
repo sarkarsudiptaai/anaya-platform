@@ -15,7 +15,7 @@ SET search_path TO catalog;
 -- ------------------------------------------------------------
 -- categories
 -- ------------------------------------------------------------
-CREATE TABLE categories (
+CREATE TABLE IF NOT EXISTS categories (
     id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id   uuid NOT NULL,
     code        text NOT NULL,
@@ -29,13 +29,13 @@ CREATE TABLE categories (
     UNIQUE (tenant_id, code)
 );
 COMMENT ON TABLE categories IS 'Product groupings, arranged in a tree of parent and child groups.';
-CREATE INDEX idx_categories_tenant_id ON categories (tenant_id);
-CREATE INDEX idx_categories_parent_id ON categories (parent_id);
+CREATE INDEX IF NOT EXISTS idx_categories_tenant_id ON categories (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_categories_parent_id ON categories (parent_id);
 
 -- ------------------------------------------------------------
 -- brands
 -- ------------------------------------------------------------
-CREATE TABLE brands (
+CREATE TABLE IF NOT EXISTS brands (
     id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id   uuid NOT NULL,
     name        text NOT NULL,
@@ -47,12 +47,12 @@ CREATE TABLE brands (
     UNIQUE (tenant_id, name)
 );
 COMMENT ON TABLE brands IS 'Product brands sold by the business.';
-CREATE INDEX idx_brands_tenant_id ON brands (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_brands_tenant_id ON brands (tenant_id);
 
 -- ------------------------------------------------------------
 -- uoms
 -- ------------------------------------------------------------
-CREATE TABLE uoms (
+CREATE TABLE IF NOT EXISTS uoms (
     id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id           uuid NOT NULL,
     code                text NOT NULL,
@@ -69,13 +69,13 @@ CREATE TABLE uoms (
 );
 -- TO CONFIRM: UoM per SKU values (RQ-08)
 COMMENT ON TABLE uoms IS 'Units of measure, with conversion to a base unit where one applies.';
-CREATE INDEX idx_uoms_tenant_id ON uoms (tenant_id);
-CREATE INDEX idx_uoms_base_uom_id ON uoms (base_uom_id);
+CREATE INDEX IF NOT EXISTS idx_uoms_tenant_id ON uoms (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_uoms_base_uom_id ON uoms (base_uom_id);
 
 -- ------------------------------------------------------------
 -- skus
 -- ------------------------------------------------------------
-CREATE TABLE skus (
+CREATE TABLE IF NOT EXISTS skus (
     id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id   uuid NOT NULL,
     sku_code    text NOT NULL,
@@ -96,15 +96,15 @@ CREATE TABLE skus (
 );
 -- TO CONFIRM: HSN per SKU
 COMMENT ON TABLE skus IS 'One sellable or makeable product, bought finished or made in house.';
-CREATE INDEX idx_skus_tenant_id ON skus (tenant_id);
-CREATE INDEX idx_skus_category_id ON skus (category_id);
-CREATE INDEX idx_skus_brand_id ON skus (brand_id);
-CREATE INDEX idx_skus_base_uom_id ON skus (base_uom_id);
+CREATE INDEX IF NOT EXISTS idx_skus_tenant_id ON skus (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_skus_category_id ON skus (category_id);
+CREATE INDEX IF NOT EXISTS idx_skus_brand_id ON skus (brand_id);
+CREATE INDEX IF NOT EXISTS idx_skus_base_uom_id ON skus (base_uom_id);
 
 -- ------------------------------------------------------------
 -- sku_uom_conversions (junction)
 -- ------------------------------------------------------------
-CREATE TABLE sku_uom_conversions (
+CREATE TABLE IF NOT EXISTS sku_uom_conversions (
     id          uuid NOT NULL DEFAULT gen_random_uuid(),
     tenant_id   uuid NOT NULL,
     sku_id      uuid NOT NULL REFERENCES skus (id),
@@ -115,13 +115,13 @@ CREATE TABLE sku_uom_conversions (
     PRIMARY KEY (sku_id, from_uom_id, to_uom_id)
 );
 COMMENT ON TABLE sku_uom_conversions IS 'How one unit of a product converts to another unit for that product.';
-CREATE INDEX idx_sku_uom_conversions_tenant_id ON sku_uom_conversions (tenant_id);
-CREATE INDEX idx_sku_uom_conversions_sku_id ON sku_uom_conversions (sku_id);
+CREATE INDEX IF NOT EXISTS idx_sku_uom_conversions_tenant_id ON sku_uom_conversions (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_sku_uom_conversions_sku_id ON sku_uom_conversions (sku_id);
 
 -- ------------------------------------------------------------
 -- variant_groups
 -- ------------------------------------------------------------
-CREATE TABLE variant_groups (
+CREATE TABLE IF NOT EXISTS variant_groups (
     id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id   uuid NOT NULL,
     name        text NOT NULL,
@@ -134,12 +134,12 @@ CREATE TABLE variant_groups (
 );
 -- RQ-06: structure only, no variant SKUs in pilot range.
 COMMENT ON TABLE variant_groups IS 'A group of product variants, such as sizes or flavours of one product.';
-CREATE INDEX idx_variant_groups_tenant_id ON variant_groups (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_variant_groups_tenant_id ON variant_groups (tenant_id);
 
 -- ------------------------------------------------------------
 -- sku_variants
 -- ------------------------------------------------------------
-CREATE TABLE sku_variants (
+CREATE TABLE IF NOT EXISTS sku_variants (
     id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id         uuid NOT NULL,
     variant_group_id  uuid NOT NULL REFERENCES variant_groups (id),
@@ -154,14 +154,14 @@ CREATE TABLE sku_variants (
     UNIQUE (variant_group_id, sku_id, attribute_name)
 );
 COMMENT ON TABLE sku_variants IS 'One variant of a product, with the attribute that makes it different.';
-CREATE INDEX idx_sku_variants_tenant_id ON sku_variants (tenant_id);
-CREATE INDEX idx_sku_variants_variant_group_id ON sku_variants (variant_group_id);
-CREATE INDEX idx_sku_variants_sku_id ON sku_variants (sku_id);
+CREATE INDEX IF NOT EXISTS idx_sku_variants_tenant_id ON sku_variants (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_sku_variants_variant_group_id ON sku_variants (variant_group_id);
+CREATE INDEX IF NOT EXISTS idx_sku_variants_sku_id ON sku_variants (sku_id);
 
 -- ------------------------------------------------------------
 -- tax_slabs
 -- ------------------------------------------------------------
-CREATE TABLE tax_slabs (
+CREATE TABLE IF NOT EXISTS tax_slabs (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     code            text NOT NULL,
@@ -178,12 +178,12 @@ CREATE TABLE tax_slabs (
     UNIQUE (tenant_id, code, effective_from)
 );
 COMMENT ON TABLE tax_slabs IS 'A tax rate set with the dates it applies from and to.';
-CREATE INDEX idx_tax_slabs_tenant_id ON tax_slabs (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_tax_slabs_tenant_id ON tax_slabs (tenant_id);
 
 -- ------------------------------------------------------------
 -- hsn_masters
 -- ------------------------------------------------------------
-CREATE TABLE hsn_masters (
+CREATE TABLE IF NOT EXISTS hsn_masters (
     id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id   uuid NOT NULL,
     hsn_code    text NOT NULL UNIQUE,
@@ -197,12 +197,12 @@ CREATE TABLE hsn_masters (
 );
 -- TO CONFIRM: rates at implementation
 COMMENT ON TABLE hsn_masters IS 'HSN codes with their descriptions and GST rates.';
-CREATE INDEX idx_hsn_masters_tenant_id ON hsn_masters (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_hsn_masters_tenant_id ON hsn_masters (tenant_id);
 
 -- ------------------------------------------------------------
 -- outbox_events (transactional outbox)
 -- ------------------------------------------------------------
-CREATE TABLE outbox_events (
+CREATE TABLE IF NOT EXISTS outbox_events (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     aggregate_type  text NOT NULL,
@@ -214,14 +214,14 @@ CREATE TABLE outbox_events (
     status          text NOT NULL CHECK (status IN ('PENDING', 'PUBLISHED', 'FAILED'))
 );
 COMMENT ON TABLE outbox_events IS 'Events waiting to be published to other services; written in the same transaction as the change.';
-CREATE INDEX idx_outbox_events_tenant_id ON outbox_events (tenant_id);
-CREATE INDEX idx_outbox_events_status ON outbox_events (status);
-CREATE INDEX idx_outbox_events_aggregate ON outbox_events (aggregate_type, aggregate_id);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_tenant_id ON outbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_status ON outbox_events (status);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_aggregate ON outbox_events (aggregate_type, aggregate_id);
 
 -- ------------------------------------------------------------
 -- inbox_events (idempotent consumer log)
 -- ------------------------------------------------------------
-CREATE TABLE inbox_events (
+CREATE TABLE IF NOT EXISTS inbox_events (
     event_id     text PRIMARY KEY,
     tenant_id    uuid NOT NULL,
     received_at  timestamptz NOT NULL DEFAULT now(),
@@ -229,8 +229,8 @@ CREATE TABLE inbox_events (
     status       text NOT NULL CHECK (status IN ('RECEIVED', 'PROCESSED', 'FAILED'))
 );
 COMMENT ON TABLE inbox_events IS 'Events received from other services, kept so each one is processed only once.';
-CREATE INDEX idx_inbox_events_tenant_id ON inbox_events (tenant_id);
-CREATE INDEX idx_inbox_events_status ON inbox_events (status);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_tenant_id ON inbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_status ON inbox_events (status);
 
 -- Slice 4 (S-E2.13): PLU key + exact barcode/PLU lookup indexes.
 -- Existing databases: run these three statements once.

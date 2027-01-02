@@ -22,7 +22,7 @@ SET search_path TO exceptions;
 --   margin-breaking price change, payment failure/duplicate, loyalty abuse,
 --   SLA meta-rule.
 -- ---------------------------------------------------------------------------
-CREATE TABLE anomaly_events (
+CREATE TABLE IF NOT EXISTS anomaly_events (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     rule_code text NOT NULL,
@@ -40,14 +40,14 @@ CREATE TABLE anomaly_events (
 );
 COMMENT ON TABLE anomaly_events IS 'Detected anomalies, one per rule hit, with severity and status.';
 
-CREATE INDEX idx_anomaly_events_tenant_id ON anomaly_events (tenant_id);
-CREATE INDEX idx_anomaly_events_rule_code ON anomaly_events (rule_code);
-CREATE INDEX idx_anomaly_events_entity_id ON anomaly_events (entity_id);
+CREATE INDEX IF NOT EXISTS idx_anomaly_events_tenant_id ON anomaly_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_anomaly_events_rule_code ON anomaly_events (rule_code);
+CREATE INDEX IF NOT EXISTS idx_anomaly_events_entity_id ON anomaly_events (entity_id);
 
 -- ---------------------------------------------------------------------------
 -- exception_cases: human-owned cases opened from anomalies or failures.
 -- ---------------------------------------------------------------------------
-CREATE TABLE exception_cases (
+CREATE TABLE IF NOT EXISTS exception_cases (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     case_number text NOT NULL,
@@ -67,15 +67,15 @@ CREATE TABLE exception_cases (
 );
 COMMENT ON TABLE exception_cases IS 'Human-owned cases opened from anomalies or failures.';
 
-CREATE INDEX idx_exception_cases_tenant_id ON exception_cases (tenant_id);
-CREATE INDEX idx_exception_cases_source_id ON exception_cases (source_id);
-CREATE INDEX idx_exception_cases_assigned_to ON exception_cases (assigned_to);
+CREATE INDEX IF NOT EXISTS idx_exception_cases_tenant_id ON exception_cases (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_exception_cases_source_id ON exception_cases (source_id);
+CREATE INDEX IF NOT EXISTS idx_exception_cases_assigned_to ON exception_cases (assigned_to);
 
 -- ---------------------------------------------------------------------------
 -- case_notes: notes on an exception case (junction-style table: id + FKs +
 -- tenant_id + created_at).
 -- ---------------------------------------------------------------------------
-CREATE TABLE case_notes (
+CREATE TABLE IF NOT EXISTS case_notes (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     case_id uuid NOT NULL REFERENCES exception_cases (id),
@@ -85,15 +85,15 @@ CREATE TABLE case_notes (
 );
 COMMENT ON TABLE case_notes IS 'Notes written on an exception case.';
 
-CREATE INDEX idx_case_notes_tenant_id ON case_notes (tenant_id);
-CREATE INDEX idx_case_notes_case_id ON case_notes (case_id);
+CREATE INDEX IF NOT EXISTS idx_case_notes_tenant_id ON case_notes (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_case_notes_case_id ON case_notes (case_id);
 
 -- ---------------------------------------------------------------------------
 -- ai_recommendations: AI recommendations that change stock, price, payment
 -- or financial records. AI never posts directly; human approval creates a
 -- follow-on document only.
 -- ---------------------------------------------------------------------------
-CREATE TABLE ai_recommendations (
+CREATE TABLE IF NOT EXISTS ai_recommendations (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     recommendation_type text NOT NULL CHECK (recommendation_type IN ('STOCK', 'PRICE', 'PAYMENT', 'FINANCE')),
@@ -109,13 +109,13 @@ CREATE TABLE ai_recommendations (
 );
 COMMENT ON TABLE ai_recommendations IS 'AI recommendations on stock, price, payment or finance, awaiting human approval.';
 
-CREATE INDEX idx_ai_recommendations_tenant_id ON ai_recommendations (tenant_id);
-CREATE INDEX idx_ai_recommendations_entity_id ON ai_recommendations (entity_id);
+CREATE INDEX IF NOT EXISTS idx_ai_recommendations_tenant_id ON ai_recommendations (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_ai_recommendations_entity_id ON ai_recommendations (entity_id);
 
 -- ---------------------------------------------------------------------------
 -- ai_approvals: human approval decisions on AI recommendations.
 -- ---------------------------------------------------------------------------
-CREATE TABLE ai_approvals (
+CREATE TABLE IF NOT EXISTS ai_approvals (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     recommendation_id uuid NOT NULL REFERENCES ai_recommendations (id),
@@ -130,15 +130,15 @@ CREATE TABLE ai_approvals (
 );
 COMMENT ON TABLE ai_approvals IS 'Human approval decisions on AI recommendations.';
 
-CREATE INDEX idx_ai_approvals_tenant_id ON ai_approvals (tenant_id);
-CREATE INDEX idx_ai_approvals_recommendation_id ON ai_approvals (recommendation_id);
-CREATE INDEX idx_ai_approvals_approver ON ai_approvals (approver);
+CREATE INDEX IF NOT EXISTS idx_ai_approvals_tenant_id ON ai_approvals (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_ai_approvals_recommendation_id ON ai_approvals (recommendation_id);
+CREATE INDEX IF NOT EXISTS idx_ai_approvals_approver ON ai_approvals (approver);
 
 -- ---------------------------------------------------------------------------
 -- audit_events: append-only audit trail (RQ-53). No updated_at, no
 -- updated_by, no version: rows are never changed, only added.
 -- ---------------------------------------------------------------------------
-CREATE TABLE audit_events (
+CREATE TABLE IF NOT EXISTS audit_events (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     actor_id uuid NOT NULL,
@@ -151,14 +151,14 @@ CREATE TABLE audit_events (
 );
 COMMENT ON TABLE audit_events IS 'Append-only audit trail of who did what to which record.';
 
-CREATE INDEX idx_audit_events_tenant_id ON audit_events (tenant_id);
-CREATE INDEX idx_audit_events_entity_id ON audit_events (entity_id);
-CREATE INDEX idx_audit_events_actor_id ON audit_events (actor_id);
+CREATE INDEX IF NOT EXISTS idx_audit_events_tenant_id ON audit_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_audit_events_entity_id ON audit_events (entity_id);
+CREATE INDEX IF NOT EXISTS idx_audit_events_actor_id ON audit_events (actor_id);
 
 -- ---------------------------------------------------------------------------
 -- outbox_events: transactional outbox; events published to other services.
 -- ---------------------------------------------------------------------------
-CREATE TABLE outbox_events (
+CREATE TABLE IF NOT EXISTS outbox_events (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     aggregate_type text NOT NULL,
@@ -176,13 +176,13 @@ CREATE TABLE outbox_events (
 );
 COMMENT ON TABLE outbox_events IS 'Events this service publishes to other services.';
 
-CREATE INDEX idx_outbox_events_tenant_id ON outbox_events (tenant_id);
-CREATE INDEX idx_outbox_events_status ON outbox_events (status);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_tenant_id ON outbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_status ON outbox_events (status);
 
 -- ---------------------------------------------------------------------------
 -- inbox_events: received events, processed exactly once.
 -- ---------------------------------------------------------------------------
-CREATE TABLE inbox_events (
+CREATE TABLE IF NOT EXISTS inbox_events (
     event_id text PRIMARY KEY,
     tenant_id uuid NOT NULL,
     aggregate_type text,
@@ -200,8 +200,8 @@ CREATE TABLE inbox_events (
 );
 COMMENT ON TABLE inbox_events IS 'Events received from other services, processed exactly once.';
 
-CREATE INDEX idx_inbox_events_tenant_id ON inbox_events (tenant_id);
-CREATE INDEX idx_inbox_events_status ON inbox_events (status);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_tenant_id ON inbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_status ON inbox_events (status);
 
 -- Slice 13 (S-E14.5-S-E14.8): deterministic detection + human gate + audit chain.
 SET search_path TO exceptions;

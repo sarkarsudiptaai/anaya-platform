@@ -21,7 +21,7 @@ SET search_path TO production;
 -- ------------------------------------------------------------
 -- boms
 -- ------------------------------------------------------------
-CREATE TABLE boms (
+CREATE TABLE IF NOT EXISTS boms (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     fg_sku_id uuid NOT NULL, -- references catalog.skus, no FK across services
@@ -35,13 +35,13 @@ CREATE TABLE boms (
     UNIQUE (tenant_id, fg_sku_id, version)
 );
 COMMENT ON TABLE boms IS 'Bill of materials for a finished product. The version column is the bill version, so there is no separate row version column.';
-CREATE INDEX idx_boms_tenant_id ON boms (tenant_id);
-CREATE INDEX idx_boms_fg_sku_id ON boms (fg_sku_id);
+CREATE INDEX IF NOT EXISTS idx_boms_tenant_id ON boms (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_boms_fg_sku_id ON boms (fg_sku_id);
 
 -- ------------------------------------------------------------
 -- bom_lines
 -- ------------------------------------------------------------
-CREATE TABLE bom_lines (
+CREATE TABLE IF NOT EXISTS bom_lines (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     bom_id uuid NOT NULL REFERENCES boms (id),
@@ -57,14 +57,14 @@ CREATE TABLE bom_lines (
 );
 COMMENT ON TABLE bom_lines IS 'One line per raw material in a bill of materials, with the quantity needed for one finished unit.';
 -- TO CONFIRM: Component A/B/C names, scrap %
-CREATE INDEX idx_bom_lines_tenant_id ON bom_lines (tenant_id);
-CREATE INDEX idx_bom_lines_bom_id ON bom_lines (bom_id);
-CREATE INDEX idx_bom_lines_raw_sku_id ON bom_lines (raw_sku_id);
+CREATE INDEX IF NOT EXISTS idx_bom_lines_tenant_id ON bom_lines (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_bom_lines_bom_id ON bom_lines (bom_id);
+CREATE INDEX IF NOT EXISTS idx_bom_lines_raw_sku_id ON bom_lines (raw_sku_id);
 
 -- ------------------------------------------------------------
 -- work_centres
 -- ------------------------------------------------------------
-CREATE TABLE work_centres (
+CREATE TABLE IF NOT EXISTS work_centres (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     code text NOT NULL,
@@ -79,12 +79,12 @@ CREATE TABLE work_centres (
     UNIQUE (tenant_id, code)
 );
 COMMENT ON TABLE work_centres IS 'Work centres where manufacturing happens, with daily capacity and a working calendar.';
-CREATE INDEX idx_work_centres_tenant_id ON work_centres (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_work_centres_tenant_id ON work_centres (tenant_id);
 
 -- ------------------------------------------------------------
 -- work_orders
 -- ------------------------------------------------------------
-CREATE TABLE work_orders (
+CREATE TABLE IF NOT EXISTS work_orders (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     wo_number text NOT NULL UNIQUE,
@@ -104,14 +104,14 @@ CREATE TABLE work_orders (
     version integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE work_orders IS 'Work orders to make a finished product from a bill of materials. Finished goods are received only after quality check.';
-CREATE INDEX idx_work_orders_tenant_id ON work_orders (tenant_id);
-CREATE INDEX idx_work_orders_bom_id ON work_orders (bom_id);
-CREATE INDEX idx_work_orders_status ON work_orders (tenant_id, status);
+CREATE INDEX IF NOT EXISTS idx_work_orders_tenant_id ON work_orders (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_work_orders_bom_id ON work_orders (bom_id);
+CREATE INDEX IF NOT EXISTS idx_work_orders_status ON work_orders (tenant_id, status);
 
 -- ------------------------------------------------------------
 -- raw_material_issues
 -- ------------------------------------------------------------
-CREATE TABLE raw_material_issues (
+CREATE TABLE IF NOT EXISTS raw_material_issues (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     wo_id uuid NOT NULL REFERENCES work_orders (id),
@@ -125,13 +125,13 @@ CREATE TABLE raw_material_issues (
     version integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE raw_material_issues IS 'Raw materials issued from stock to a work order for manufacturing.';
-CREATE INDEX idx_raw_material_issues_tenant_id ON raw_material_issues (tenant_id);
-CREATE INDEX idx_raw_material_issues_wo_id ON raw_material_issues (wo_id);
+CREATE INDEX IF NOT EXISTS idx_raw_material_issues_tenant_id ON raw_material_issues (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_raw_material_issues_wo_id ON raw_material_issues (wo_id);
 
 -- ------------------------------------------------------------
 -- production_receipts
 -- ------------------------------------------------------------
-CREATE TABLE production_receipts (
+CREATE TABLE IF NOT EXISTS production_receipts (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     wo_id uuid NOT NULL REFERENCES work_orders (id),
@@ -145,13 +145,13 @@ CREATE TABLE production_receipts (
     version integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE production_receipts IS 'Finished goods received into stock from a work order.';
-CREATE INDEX idx_production_receipts_tenant_id ON production_receipts (tenant_id);
-CREATE INDEX idx_production_receipts_wo_id ON production_receipts (wo_id);
+CREATE INDEX IF NOT EXISTS idx_production_receipts_tenant_id ON production_receipts (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_production_receipts_wo_id ON production_receipts (wo_id);
 
 -- ------------------------------------------------------------
 -- qc_inspections
 -- ------------------------------------------------------------
-CREATE TABLE qc_inspections (
+CREATE TABLE IF NOT EXISTS qc_inspections (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     reference_type text NOT NULL,
@@ -166,13 +166,13 @@ CREATE TABLE qc_inspections (
     version integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE qc_inspections IS 'Quality check results against a work order, goods receipt or other document. The reference is a plain id, not a foreign key.';
-CREATE INDEX idx_qc_inspections_tenant_id ON qc_inspections (tenant_id);
-CREATE INDEX idx_qc_inspections_reference ON qc_inspections (reference_type, reference_id);
+CREATE INDEX IF NOT EXISTS idx_qc_inspections_tenant_id ON qc_inspections (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_qc_inspections_reference ON qc_inspections (reference_type, reference_id);
 
 -- ------------------------------------------------------------
 -- by_products
 -- ------------------------------------------------------------
-CREATE TABLE by_products (
+CREATE TABLE IF NOT EXISTS by_products (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     wo_id uuid NOT NULL REFERENCES work_orders (id),
@@ -186,13 +186,13 @@ CREATE TABLE by_products (
     version integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE by_products IS 'By-products made alongside the main finished product, with what happens to each one.';
-CREATE INDEX idx_by_products_tenant_id ON by_products (tenant_id);
-CREATE INDEX idx_by_products_wo_id ON by_products (wo_id);
+CREATE INDEX IF NOT EXISTS idx_by_products_tenant_id ON by_products (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_by_products_wo_id ON by_products (wo_id);
 
 -- ------------------------------------------------------------
 -- scrap_records
 -- ------------------------------------------------------------
-CREATE TABLE scrap_records (
+CREATE TABLE IF NOT EXISTS scrap_records (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     wo_id uuid NOT NULL REFERENCES work_orders (id),
@@ -206,13 +206,13 @@ CREATE TABLE scrap_records (
     version integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE scrap_records IS 'Material scrapped during manufacturing, with a reason code for each record.';
-CREATE INDEX idx_scrap_records_tenant_id ON scrap_records (tenant_id);
-CREATE INDEX idx_scrap_records_wo_id ON scrap_records (wo_id);
+CREATE INDEX IF NOT EXISTS idx_scrap_records_tenant_id ON scrap_records (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_scrap_records_wo_id ON scrap_records (wo_id);
 
 -- ------------------------------------------------------------
 -- subcontractors
 -- ------------------------------------------------------------
-CREATE TABLE subcontractors (
+CREATE TABLE IF NOT EXISTS subcontractors (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     supplier_id uuid NOT NULL, -- references procurement.suppliers, no FK across services
@@ -227,13 +227,13 @@ CREATE TABLE subcontractors (
 );
 COMMENT ON TABLE subcontractors IS 'Suppliers who make goods on our behalf. A subcontractor must first exist as a supplier.';
 -- TO CONFIRM (17.8): no subcontractor named in any source
-CREATE INDEX idx_subcontractors_tenant_id ON subcontractors (tenant_id);
-CREATE INDEX idx_subcontractors_supplier_id ON subcontractors (supplier_id);
+CREATE INDEX IF NOT EXISTS idx_subcontractors_tenant_id ON subcontractors (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_subcontractors_supplier_id ON subcontractors (supplier_id);
 
 -- ------------------------------------------------------------
 -- subcontract_orders
 -- ------------------------------------------------------------
-CREATE TABLE subcontract_orders (
+CREATE TABLE IF NOT EXISTS subcontract_orders (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     subcontractor_id uuid NOT NULL REFERENCES subcontractors (id),
@@ -247,14 +247,14 @@ CREATE TABLE subcontract_orders (
     version integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE subcontract_orders IS 'Orders sent to a subcontractor to make goods against a work order.';
-CREATE INDEX idx_subcontract_orders_tenant_id ON subcontract_orders (tenant_id);
-CREATE INDEX idx_subcontract_orders_subcontractor_id ON subcontract_orders (subcontractor_id);
-CREATE INDEX idx_subcontract_orders_wo_id ON subcontract_orders (wo_id);
+CREATE INDEX IF NOT EXISTS idx_subcontract_orders_tenant_id ON subcontract_orders (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_subcontract_orders_subcontractor_id ON subcontract_orders (subcontractor_id);
+CREATE INDEX IF NOT EXISTS idx_subcontract_orders_wo_id ON subcontract_orders (wo_id);
 
 -- ------------------------------------------------------------
 -- production_costs
 -- ------------------------------------------------------------
-CREATE TABLE production_costs (
+CREATE TABLE IF NOT EXISTS production_costs (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     wo_id uuid NOT NULL UNIQUE REFERENCES work_orders (id),
@@ -271,12 +271,12 @@ CREATE TABLE production_costs (
 );
 COMMENT ON TABLE production_costs IS 'Cost of one work order split into material, labour and overhead. One cost record per work order.';
 -- G1: weighted-average valuation
-CREATE INDEX idx_production_costs_tenant_id ON production_costs (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_production_costs_tenant_id ON production_costs (tenant_id);
 
 -- ------------------------------------------------------------
 -- outbox_events (transactional outbox for reliable event publishing)
 -- ------------------------------------------------------------
-CREATE TABLE outbox_events (
+CREATE TABLE IF NOT EXISTS outbox_events (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     aggregate_type text NOT NULL,
@@ -288,13 +288,13 @@ CREATE TABLE outbox_events (
     status text NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'PUBLISHED', 'FAILED'))
 );
 COMMENT ON TABLE outbox_events IS 'Outbox for reliable events. A relay publishes pending rows to the event bus.';
-CREATE INDEX idx_outbox_events_tenant_id ON outbox_events (tenant_id);
-CREATE INDEX idx_outbox_events_status ON outbox_events (tenant_id, status, occurred_at);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_tenant_id ON outbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_status ON outbox_events (tenant_id, status, occurred_at);
 
 -- ------------------------------------------------------------
 -- inbox_events (inbox for idempotent event consumption)
 -- ------------------------------------------------------------
-CREATE TABLE inbox_events (
+CREATE TABLE IF NOT EXISTS inbox_events (
     event_id text PRIMARY KEY,
     tenant_id uuid NOT NULL,
     received_at timestamptz NOT NULL DEFAULT now(),
@@ -302,8 +302,8 @@ CREATE TABLE inbox_events (
     status text NOT NULL DEFAULT 'RECEIVED' CHECK (status IN ('RECEIVED', 'PROCESSED', 'FAILED'))
 );
 COMMENT ON TABLE inbox_events IS 'Inbox of events received from other services. An event id is processed only once.';
-CREATE INDEX idx_inbox_events_tenant_id ON inbox_events (tenant_id);
-CREATE INDEX idx_inbox_events_status ON inbox_events (tenant_id, status);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_tenant_id ON inbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_status ON inbox_events (tenant_id, status);
 
 -- Slice 13 (S-E16.1-S-E16.4): routing/WIP, subcontract legs (17.8
 -- unconfirmed, standard shape), production actuals. Run once on existing DBs.

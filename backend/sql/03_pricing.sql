@@ -15,7 +15,7 @@ SET search_path TO pricing;
 -- ------------------------------------------------------------
 -- price_lists
 -- ------------------------------------------------------------
-CREATE TABLE price_lists (
+CREATE TABLE IF NOT EXISTS price_lists (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     code            text NOT NULL,
@@ -35,13 +35,13 @@ CREATE TABLE price_lists (
 );
 -- store_id references identity.stores, no FK across services
 COMMENT ON TABLE price_lists IS 'A set of prices, either central for all stores or for one store.';
-CREATE INDEX idx_price_lists_tenant_id ON price_lists (tenant_id);
-CREATE INDEX idx_price_lists_store_id ON price_lists (store_id);
+CREATE INDEX IF NOT EXISTS idx_price_lists_tenant_id ON price_lists (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_price_lists_store_id ON price_lists (store_id);
 
 -- ------------------------------------------------------------
 -- price_list_items
 -- ------------------------------------------------------------
-CREATE TABLE price_list_items (
+CREATE TABLE IF NOT EXISTS price_list_items (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     price_list_id   uuid NOT NULL REFERENCES price_lists (id),
@@ -59,14 +59,14 @@ CREATE TABLE price_list_items (
 );
 -- sku_id references catalog.skus, no FK across services
 COMMENT ON TABLE price_list_items IS 'One product price inside one price list, with the dates it is valid for.';
-CREATE INDEX idx_price_list_items_tenant_id ON price_list_items (tenant_id);
-CREATE INDEX idx_price_list_items_price_list_id ON price_list_items (price_list_id);
-CREATE INDEX idx_price_list_items_sku_id ON price_list_items (sku_id);
+CREATE INDEX IF NOT EXISTS idx_price_list_items_tenant_id ON price_list_items (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_price_list_items_price_list_id ON price_list_items (price_list_id);
+CREATE INDEX IF NOT EXISTS idx_price_list_items_sku_id ON price_list_items (sku_id);
 
 -- ------------------------------------------------------------
 -- discount_rules
 -- ------------------------------------------------------------
-CREATE TABLE discount_rules (
+CREATE TABLE IF NOT EXISTS discount_rules (
     id                    uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id             uuid NOT NULL,
     code                  text NOT NULL,
@@ -85,12 +85,12 @@ CREATE TABLE discount_rules (
     UNIQUE (tenant_id, code)
 );
 COMMENT ON TABLE discount_rules IS 'A standing discount rule, either a percentage or a flat amount, with a cap.';
-CREATE INDEX idx_discount_rules_tenant_id ON discount_rules (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_discount_rules_tenant_id ON discount_rules (tenant_id);
 
 -- ------------------------------------------------------------
 -- promotions
 -- ------------------------------------------------------------
-CREATE TABLE promotions (
+CREATE TABLE IF NOT EXISTS promotions (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     code            text NOT NULL,
@@ -107,12 +107,12 @@ CREATE TABLE promotions (
     UNIQUE (tenant_id, code)
 );
 COMMENT ON TABLE promotions IS 'A time-limited offer running across chosen products.';
-CREATE INDEX idx_promotions_tenant_id ON promotions (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_promotions_tenant_id ON promotions (tenant_id);
 
 -- ------------------------------------------------------------
 -- promotion_skus (junction)
 -- ------------------------------------------------------------
-CREATE TABLE promotion_skus (
+CREATE TABLE IF NOT EXISTS promotion_skus (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     promotion_id    uuid NOT NULL REFERENCES promotions (id),
@@ -123,14 +123,14 @@ CREATE TABLE promotion_skus (
 );
 -- sku_id references catalog.skus, no FK across services
 COMMENT ON TABLE promotion_skus IS 'Which products a promotion applies to, and the discount on each.';
-CREATE INDEX idx_promotion_skus_tenant_id ON promotion_skus (tenant_id);
-CREATE INDEX idx_promotion_skus_promotion_id ON promotion_skus (promotion_id);
-CREATE INDEX idx_promotion_skus_sku_id ON promotion_skus (sku_id);
+CREATE INDEX IF NOT EXISTS idx_promotion_skus_tenant_id ON promotion_skus (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_promotion_skus_promotion_id ON promotion_skus (promotion_id);
+CREATE INDEX IF NOT EXISTS idx_promotion_skus_sku_id ON promotion_skus (sku_id);
 
 -- ------------------------------------------------------------
 -- price_change_requests
 -- ------------------------------------------------------------
-CREATE TABLE price_change_requests (
+CREATE TABLE IF NOT EXISTS price_change_requests (
     id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id           uuid NOT NULL,
     sku_id              uuid NOT NULL,
@@ -150,14 +150,14 @@ CREATE TABLE price_change_requests (
 -- sku_id references catalog.skus, no FK across services
 -- A06 margin-breaking price change needs dual approval + margin check
 COMMENT ON TABLE price_change_requests IS 'A proposed price change that must be approved before it takes effect.';
-CREATE INDEX idx_price_change_requests_tenant_id ON price_change_requests (tenant_id);
-CREATE INDEX idx_price_change_requests_sku_id ON price_change_requests (sku_id);
-CREATE INDEX idx_price_change_requests_status ON price_change_requests (status);
+CREATE INDEX IF NOT EXISTS idx_price_change_requests_tenant_id ON price_change_requests (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_price_change_requests_sku_id ON price_change_requests (sku_id);
+CREATE INDEX IF NOT EXISTS idx_price_change_requests_status ON price_change_requests (status);
 
 -- ------------------------------------------------------------
 -- price_history (append-only)
 -- ------------------------------------------------------------
-CREATE TABLE price_history (
+CREATE TABLE IF NOT EXISTS price_history (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     sku_id          uuid NOT NULL,
@@ -170,14 +170,14 @@ CREATE TABLE price_history (
 );
 -- sku_id references catalog.skus, no FK across services
 COMMENT ON TABLE price_history IS 'A permanent record of every price change; rows are never edited or deleted.';
-CREATE INDEX idx_price_history_tenant_id ON price_history (tenant_id);
-CREATE INDEX idx_price_history_sku_id ON price_history (sku_id);
-CREATE INDEX idx_price_history_price_list_id ON price_history (price_list_id);
+CREATE INDEX IF NOT EXISTS idx_price_history_tenant_id ON price_history (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_price_history_sku_id ON price_history (sku_id);
+CREATE INDEX IF NOT EXISTS idx_price_history_price_list_id ON price_history (price_list_id);
 
 -- ------------------------------------------------------------
 -- outbox_events (transactional outbox)
 -- ------------------------------------------------------------
-CREATE TABLE outbox_events (
+CREATE TABLE IF NOT EXISTS outbox_events (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     aggregate_type  text NOT NULL,
@@ -189,14 +189,14 @@ CREATE TABLE outbox_events (
     status          text NOT NULL CHECK (status IN ('PENDING', 'PUBLISHED', 'FAILED'))
 );
 COMMENT ON TABLE outbox_events IS 'Events waiting to be published to other services; written in the same transaction as the change.';
-CREATE INDEX idx_outbox_events_tenant_id ON outbox_events (tenant_id);
-CREATE INDEX idx_outbox_events_status ON outbox_events (status);
-CREATE INDEX idx_outbox_events_aggregate ON outbox_events (aggregate_type, aggregate_id);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_tenant_id ON outbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_status ON outbox_events (status);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_aggregate ON outbox_events (aggregate_type, aggregate_id);
 
 -- ------------------------------------------------------------
 -- inbox_events (idempotent consumer log)
 -- ------------------------------------------------------------
-CREATE TABLE inbox_events (
+CREATE TABLE IF NOT EXISTS inbox_events (
     event_id     text PRIMARY KEY,
     tenant_id    uuid NOT NULL,
     received_at  timestamptz NOT NULL DEFAULT now(),
@@ -204,8 +204,8 @@ CREATE TABLE inbox_events (
     status       text NOT NULL CHECK (status IN ('RECEIVED', 'PROCESSED', 'FAILED'))
 );
 COMMENT ON TABLE inbox_events IS 'Events received from other services, kept so each one is processed only once.';
-CREATE INDEX idx_inbox_events_tenant_id ON inbox_events (tenant_id);
-CREATE INDEX idx_inbox_events_status ON inbox_events (status);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_tenant_id ON inbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_status ON inbox_events (status);
 
 -- ============================================================
 -- Slice 11 (2026-12-20) pricing rules engine (S-E9.7) + promotion rule

@@ -23,7 +23,7 @@ SET search_path TO identity;
 -- Links a local user to one identity at an external OAuth provider.
 -- The provider's subject is the stable key (emails can change at the
 -- provider); a user may link more than one provider over time.
-CREATE TABLE user_identities (
+CREATE TABLE IF NOT EXISTS user_identities (
     id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id   uuid NOT NULL,
     user_id     uuid NOT NULL REFERENCES users (id),
@@ -34,8 +34,8 @@ CREATE TABLE user_identities (
     UNIQUE (user_id, provider)
 );
 COMMENT ON TABLE user_identities IS 'Which external OAuth identity belongs to which local user; the provider subject is the stable key, emails can change.';
-CREATE INDEX idx_user_identities_tenant_id ON user_identities (tenant_id);
-CREATE INDEX idx_user_identities_user_id ON user_identities (user_id);
+CREATE INDEX IF NOT EXISTS idx_user_identities_tenant_id ON user_identities (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_user_identities_user_id ON user_identities (user_id);
 
 -- ------------------------------------------------------------
 -- refresh_tokens
@@ -46,7 +46,7 @@ CREATE INDEX idx_user_identities_user_id ON user_identities (user_id);
 -- row revoked and points it at the new row (replaced_by_token_id);
 -- presenting an already-rotated token means possible theft and revokes
 -- every token for that user.
-CREATE TABLE refresh_tokens (
+CREATE TABLE IF NOT EXISTS refresh_tokens (
     id                   uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id            uuid NOT NULL,
     user_id              uuid NOT NULL REFERENCES users (id),
@@ -57,8 +57,8 @@ CREATE TABLE refresh_tokens (
     created_at           timestamptz NOT NULL DEFAULT now()
 );
 COMMENT ON TABLE refresh_tokens IS 'Refresh tokens for the custom JWT auth; only token hashes are stored, never raw tokens.';
-CREATE INDEX idx_refresh_tokens_tenant_id ON refresh_tokens (tenant_id);
-CREATE INDEX idx_refresh_tokens_user_id ON refresh_tokens (user_id);
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_tenant_id ON refresh_tokens (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id ON refresh_tokens (user_id);
 
 -- ------------------------------------------------------------
 -- permissions.code: global UNIQUE -> per-tenant UNIQUE
@@ -68,4 +68,5 @@ CREATE INDEX idx_refresh_tokens_user_id ON refresh_tokens (user_id);
 -- (each tenant seeds its own set from the platform catalog), so the
 -- uniqueness must be scoped to the tenant, like roles.code already is.
 ALTER TABLE permissions DROP CONSTRAINT IF EXISTS permissions_code_key;
+ALTER TABLE permissions DROP CONSTRAINT IF EXISTS uq_permissions_tenant_code;
 ALTER TABLE permissions ADD CONSTRAINT uq_permissions_tenant_code UNIQUE (tenant_id, code);

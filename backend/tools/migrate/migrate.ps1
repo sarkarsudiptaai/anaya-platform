@@ -2,6 +2,12 @@
 # migrate.sh. Applies backend/sql files per database IN MANIFEST ORDER,
 # records each in public.schema_version with SHA-256, skips recorded files,
 # FAILS on checksum drift. Safe to re-run.
+# Existing databases (schema created before this runner): all SQL DDL is
+# idempotent (CREATE TABLE/INDEX IF NOT EXISTS, ADD COLUMN IF NOT EXISTS,
+# constraint swaps drop-if-exists first), so an unrecorded file on a
+# populated DB is adopted as baseline - existing objects are left untouched,
+# only missing appends (tables/columns/indexes) are created, then the file
+# is recorded with its checksum. It never drops or recreates data.
 #
 # Usage (from backend folder):
 #   $env:PGPASSWORD = "..."   # never hard-code; or use .pgpass
@@ -74,6 +80,8 @@ foreach ($db in $Manifest.Keys) {
       Invoke-Psql "postgres" @("-c", "CREATE DATABASE $db") | Out-Null
     }
     Invoke-Psql $db @("-f", (Join-Path $SqlDir "00_schema_version.sql")) | Out-Null
+    $existingTables = Invoke-Psql $db @("-c", "SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema') AND table_name <> 'schema_version'")
+    if ([int]$existingTables -gt 0) { Write-Host "  existing schema detected ($existingTables tables) - unrecorded files will be baseline-adopted (idempotent DDL, appends only)" }
   }
   foreach ($file in $Manifest[$db]) {
     $path = Join-Path $SqlDir $file
@@ -93,7 +101,7 @@ foreach ($db in $Manifest.Keys) {
       Write-Host "  skip $file (recorded)"; continue
     }
     if ($DryRun) { Write-Host "  would apply $file sha256=$sum"; continue }
-    Write-Host "  apply $file"
+    if ([int]$existingTables -gt 0) { Write-Host "  baseline-adopt $file (existing objects untouched, missing appends created)" } else { Write-Host "  apply $file" }
     $null | & $Psql -X -w -v ON_ERROR_STOP=1 -h $env:PGHOST -p $env:PGPORT -U $env:PGUSER -d $db --single-transaction -f $path `
       -c "INSERT INTO public.schema_version (file_name, checksum) VALUES ('$file','$sum') ON CONFLICT (file_name) DO UPDATE SET checksum=EXCLUDED.checksum, applied_at=now()" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "apply failed: $db $file" }

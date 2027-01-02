@@ -21,7 +21,7 @@ SET search_path TO integration;
 -- -- TO CONFIRM: vendor names, base URLs and credentials come from the
 --    integration setup; no vendor is named or configured here.
 -- ---------------------------------------------------------------------------
-CREATE TABLE external_systems (
+CREATE TABLE IF NOT EXISTS external_systems (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     code text NOT NULL,
@@ -38,13 +38,13 @@ CREATE TABLE external_systems (
 );
 COMMENT ON TABLE external_systems IS 'Third-party systems this platform talks to.';
 
-CREATE INDEX idx_external_systems_tenant_id ON external_systems (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_external_systems_tenant_id ON external_systems (tenant_id);
 
 -- ---------------------------------------------------------------------------
 -- integration_configs: configuration for an external system.
 -- Secrets are stored as secret references only, never as raw secret values.
 -- ---------------------------------------------------------------------------
-CREATE TABLE integration_configs (
+CREATE TABLE IF NOT EXISTS integration_configs (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     external_system_id uuid NOT NULL REFERENCES external_systems (id),
@@ -60,13 +60,13 @@ CREATE TABLE integration_configs (
 );
 COMMENT ON TABLE integration_configs IS 'Configuration for an external system; secrets as references only.';
 
-CREATE INDEX idx_integration_configs_tenant_id ON integration_configs (tenant_id);
-CREATE INDEX idx_integration_configs_external_system_id ON integration_configs (external_system_id);
+CREATE INDEX IF NOT EXISTS idx_integration_configs_tenant_id ON integration_configs (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_integration_configs_external_system_id ON integration_configs (external_system_id);
 
 -- ---------------------------------------------------------------------------
 -- webhooks: outbound webhook subscriptions per external system.
 -- ---------------------------------------------------------------------------
-CREATE TABLE webhooks (
+CREATE TABLE IF NOT EXISTS webhooks (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     external_system_id uuid NOT NULL REFERENCES external_systems (id),
@@ -81,13 +81,13 @@ CREATE TABLE webhooks (
 );
 COMMENT ON TABLE webhooks IS 'Outbound webhook subscriptions per external system.';
 
-CREATE INDEX idx_webhooks_tenant_id ON webhooks (tenant_id);
-CREATE INDEX idx_webhooks_external_system_id ON webhooks (external_system_id);
+CREATE INDEX IF NOT EXISTS idx_webhooks_tenant_id ON webhooks (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_webhooks_external_system_id ON webhooks (external_system_id);
 
 -- ---------------------------------------------------------------------------
 -- webhook_deliveries: delivery attempts for a webhook.
 -- ---------------------------------------------------------------------------
-CREATE TABLE webhook_deliveries (
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     webhook_id uuid NOT NULL REFERENCES webhooks (id),
@@ -104,14 +104,14 @@ CREATE TABLE webhook_deliveries (
 );
 COMMENT ON TABLE webhook_deliveries IS 'Delivery attempts for a webhook, with retry count and last error.';
 
-CREATE INDEX idx_webhook_deliveries_tenant_id ON webhook_deliveries (tenant_id);
-CREATE INDEX idx_webhook_deliveries_webhook_id ON webhook_deliveries (webhook_id);
-CREATE INDEX idx_webhook_deliveries_status ON webhook_deliveries (status);
+CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_tenant_id ON webhook_deliveries (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_webhook_id ON webhook_deliveries (webhook_id);
+CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_status ON webhook_deliveries (status);
 
 -- ---------------------------------------------------------------------------
 -- import_jobs: bulk import jobs (masters or transactions from a file).
 -- ---------------------------------------------------------------------------
-CREATE TABLE import_jobs (
+CREATE TABLE IF NOT EXISTS import_jobs (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     source text NOT NULL,
@@ -128,12 +128,12 @@ CREATE TABLE import_jobs (
 );
 COMMENT ON TABLE import_jobs IS 'Bulk import jobs, with row counts by outcome.';
 
-CREATE INDEX idx_import_jobs_tenant_id ON import_jobs (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_import_jobs_tenant_id ON import_jobs (tenant_id);
 
 -- ---------------------------------------------------------------------------
 -- export_jobs: bulk export jobs (masters or reports to a file).
 -- ---------------------------------------------------------------------------
-CREATE TABLE export_jobs (
+CREATE TABLE IF NOT EXISTS export_jobs (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     entity_type text NOT NULL,
@@ -147,12 +147,12 @@ CREATE TABLE export_jobs (
 );
 COMMENT ON TABLE export_jobs IS 'Bulk export jobs, with the file location when done.';
 
-CREATE INDEX idx_export_jobs_tenant_id ON export_jobs (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_export_jobs_tenant_id ON export_jobs (tenant_id);
 
 -- ---------------------------------------------------------------------------
 -- outbox_events: transactional outbox; events published to other services.
 -- ---------------------------------------------------------------------------
-CREATE TABLE outbox_events (
+CREATE TABLE IF NOT EXISTS outbox_events (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     aggregate_type text NOT NULL,
@@ -170,13 +170,13 @@ CREATE TABLE outbox_events (
 );
 COMMENT ON TABLE outbox_events IS 'Events this service publishes to other services.';
 
-CREATE INDEX idx_outbox_events_tenant_id ON outbox_events (tenant_id);
-CREATE INDEX idx_outbox_events_status ON outbox_events (status);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_tenant_id ON outbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_status ON outbox_events (status);
 
 -- ---------------------------------------------------------------------------
 -- inbox_events: received events, processed exactly once.
 -- ---------------------------------------------------------------------------
-CREATE TABLE inbox_events (
+CREATE TABLE IF NOT EXISTS inbox_events (
     event_id text PRIMARY KEY,
     tenant_id uuid NOT NULL,
     aggregate_type text,
@@ -194,8 +194,8 @@ CREATE TABLE inbox_events (
 );
 COMMENT ON TABLE inbox_events IS 'Events received from other services, processed exactly once.';
 
-CREATE INDEX idx_inbox_events_tenant_id ON inbox_events (tenant_id);
-CREATE INDEX idx_inbox_events_status ON inbox_events (status);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_tenant_id ON inbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_status ON inbox_events (status);
 
 -- ============================================================================
 -- Slice 14 (2026-12-20) — integration dispatcher/adapters + import/export

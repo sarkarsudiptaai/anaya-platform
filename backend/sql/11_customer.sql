@@ -21,7 +21,7 @@ SET search_path TO customer;
 -- Customers: one row per customer. Prototype demo names are NOT seeded here.
 -- -- TO CONFIRM: customer names (M01: customer master freezes in Phase 5).
 -- ----------------------------------------------------------------------------
-CREATE TABLE customers (
+CREATE TABLE IF NOT EXISTS customers (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     code            text NOT NULL,
@@ -39,15 +39,15 @@ CREATE TABLE customers (
 );
 COMMENT ON TABLE customers IS 'One customer, identified by normalised mobile (D-3 phone-first, frozen 2026-12-20).';
 
-CREATE INDEX idx_customers_tenant ON customers (tenant_id);
-CREATE INDEX idx_customers_phone ON customers (phone);
-CREATE INDEX idx_customers_email ON customers (email);
-CREATE INDEX idx_customers_status ON customers (status);
+CREATE INDEX IF NOT EXISTS idx_customers_tenant ON customers (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_customers_phone ON customers (phone);
+CREATE INDEX IF NOT EXISTS idx_customers_email ON customers (email);
+CREATE INDEX IF NOT EXISTS idx_customers_status ON customers (status);
 
 -- ----------------------------------------------------------------------------
 -- Loyalty accounts: one account per customer, holding the points balance.
 -- ----------------------------------------------------------------------------
-CREATE TABLE loyalty_accounts (
+CREATE TABLE IF NOT EXISTS loyalty_accounts (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     customer_id     uuid NOT NULL UNIQUE REFERENCES customers (id),
@@ -62,13 +62,13 @@ CREATE TABLE loyalty_accounts (
 );
 COMMENT ON TABLE loyalty_accounts IS 'One loyalty account per customer, holding the points balance.';
 
-CREATE INDEX idx_loyalty_accounts_tenant ON loyalty_accounts (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_loyalty_accounts_tenant ON loyalty_accounts (tenant_id);
 
 -- ----------------------------------------------------------------------------
 -- Loyalty transactions: append-only points history. Points are earned,
 -- redeemed or adjusted; history is never edited, only added to.
 -- ----------------------------------------------------------------------------
-CREATE TABLE loyalty_transactions (
+CREATE TABLE IF NOT EXISTS loyalty_transactions (
     id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id           uuid NOT NULL,
     loyalty_account_id  uuid NOT NULL REFERENCES loyalty_accounts (id),
@@ -79,15 +79,15 @@ CREATE TABLE loyalty_transactions (
 );
 COMMENT ON TABLE loyalty_transactions IS 'Append-only history of loyalty points earned, redeemed or adjusted.';
 
-CREATE INDEX idx_loyalty_transactions_tenant ON loyalty_transactions (tenant_id);
-CREATE INDEX idx_loyalty_transactions_account ON loyalty_transactions (loyalty_account_id);
-CREATE INDEX idx_loyalty_transactions_sale ON loyalty_transactions (sale_id);
+CREATE INDEX IF NOT EXISTS idx_loyalty_transactions_tenant ON loyalty_transactions (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_loyalty_transactions_account ON loyalty_transactions (loyalty_account_id);
+CREATE INDEX IF NOT EXISTS idx_loyalty_transactions_sale ON loyalty_transactions (sale_id);
 
 -- ----------------------------------------------------------------------------
 -- Loyalty tiers: points thresholds and earn multipliers per tier.
 -- -- TO CONFIRM: tier names, minimum points and multipliers at Phase 5.
 -- ----------------------------------------------------------------------------
-CREATE TABLE loyalty_tiers (
+CREATE TABLE IF NOT EXISTS loyalty_tiers (
     id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id   uuid NOT NULL,
     name        text NOT NULL, -- TO CONFIRM: tier names at Phase 5
@@ -101,13 +101,13 @@ CREATE TABLE loyalty_tiers (
 );
 COMMENT ON TABLE loyalty_tiers IS 'Loyalty tiers with points thresholds and earn multipliers.';
 
-CREATE INDEX idx_loyalty_tiers_tenant ON loyalty_tiers (tenant_id);
-CREATE INDEX idx_loyalty_tiers_name ON loyalty_tiers (name);
+CREATE INDEX IF NOT EXISTS idx_loyalty_tiers_tenant ON loyalty_tiers (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_loyalty_tiers_name ON loyalty_tiers (name);
 
 -- ----------------------------------------------------------------------------
 -- Customer addresses: one or more addresses per customer, one default.
 -- ----------------------------------------------------------------------------
-CREATE TABLE customer_addresses (
+CREATE TABLE IF NOT EXISTS customer_addresses (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     customer_id     uuid NOT NULL REFERENCES customers (id),
@@ -122,14 +122,14 @@ CREATE TABLE customer_addresses (
 );
 COMMENT ON TABLE customer_addresses IS 'Addresses for a customer, one marked as the default.';
 
-CREATE INDEX idx_customer_addresses_tenant ON customer_addresses (tenant_id);
-CREATE INDEX idx_customer_addresses_customer ON customer_addresses (customer_id);
+CREATE INDEX IF NOT EXISTS idx_customer_addresses_tenant ON customer_addresses (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_customer_addresses_customer ON customer_addresses (customer_id);
 
 -- ----------------------------------------------------------------------------
 -- Outbox: events this service publishes to other services (transactional
 -- outbox pattern). A relay reads PENDING rows and publishes them.
 -- ----------------------------------------------------------------------------
-CREATE TABLE outbox_events (
+CREATE TABLE IF NOT EXISTS outbox_events (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     aggregate_type  text NOT NULL,
@@ -142,15 +142,15 @@ CREATE TABLE outbox_events (
 );
 COMMENT ON TABLE outbox_events IS 'Events this service has to publish to other services.';
 
-CREATE INDEX idx_outbox_events_tenant ON outbox_events (tenant_id);
-CREATE INDEX idx_outbox_events_status ON outbox_events (status);
-CREATE INDEX idx_outbox_events_aggregate ON outbox_events (aggregate_type, aggregate_id);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_tenant ON outbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_status ON outbox_events (status);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_aggregate ON outbox_events (aggregate_type, aggregate_id);
 
 -- ----------------------------------------------------------------------------
 -- Inbox: events received from other services, processed once (event_id is
 -- the idempotency key for incoming events).
 -- ----------------------------------------------------------------------------
-CREATE TABLE inbox_events (
+CREATE TABLE IF NOT EXISTS inbox_events (
     event_id    text PRIMARY KEY,
     tenant_id   uuid NOT NULL,
     received_at timestamptz NOT NULL DEFAULT now(),
@@ -159,8 +159,8 @@ CREATE TABLE inbox_events (
 );
 COMMENT ON TABLE inbox_events IS 'Events received from other services, each processed once.';
 
-CREATE INDEX idx_inbox_events_tenant ON inbox_events (tenant_id);
-CREATE INDEX idx_inbox_events_status ON inbox_events (status);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_tenant ON inbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_status ON inbox_events (status);
 
 -- ============================================================================
 -- Slice 10 Part A (2026-12-20) — Customer/loyalty backend core.

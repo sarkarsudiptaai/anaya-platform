@@ -3,6 +3,9 @@
 # Applies backend/sql files per database IN MANIFEST ORDER, records each in
 # public.schema_version with its SHA-256, skips recorded files, and FAILS on
 # checksum drift (a recorded file whose content changed). Safe to re-run.
+# Existing databases: all SQL DDL is idempotent, so an unrecorded file on a
+# populated DB is baseline-adopted - existing objects untouched, only
+# missing appends created, then recorded with checksum. Never drops data.
 #
 # Usage:
 #   PGPASSWORD=... ./migrate.sh [--dry-run] [--only anaya_identity]
@@ -65,6 +68,10 @@ for line in $MANIFEST; do
     exists="$(psql_db postgres -c "SELECT 1 FROM pg_database WHERE datname='$db'")"
     [ "$exists" = "1" ] || { echo "  creating database $db"; psql_db postgres -c "CREATE DATABASE $db" >/dev/null; }
     psql_db "$db" -f "$SQL_DIR/00_schema_version.sql" >/dev/null
+    existing_tables="$(psql_db "$db" -c "SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema') AND table_name <> 'schema_version'")"
+    [ "$existing_tables" -gt 0 ] && echo "  existing schema detected ($existing_tables tables) - unrecorded files will be baseline-adopted (idempotent DDL, appends only)"
+  else
+    existing_tables=0
   fi
   IFS=',' read -ra list <<< "$files"
   for file in "${list[@]}"; do
@@ -89,7 +96,7 @@ for line in $MANIFEST; do
       continue
     fi
     if [ "$DRY_RUN" = 1 ]; then echo "  would apply $file sha256=$sum"; continue; fi
-    echo "  apply $file"
+    if [ "$existing_tables" -gt 0 ]; then echo "  baseline-adopt $file (existing objects untouched, missing appends created)"; else echo "  apply $file"; fi
     # File + version record in one transaction where the DDL allows it.
     psql -X -w -v ON_ERROR_STOP=1 -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$db" --single-transaction -f "$path" \
       -c "INSERT INTO public.schema_version (file_name, checksum) VALUES ('$file','$sum')

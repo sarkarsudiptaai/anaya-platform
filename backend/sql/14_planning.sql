@@ -21,7 +21,7 @@ SET search_path TO planning;
 -- -- TO CONFIRM: period naming and store list come from the master-data
 --    freeze; nothing is seeded here.
 -- ---------------------------------------------------------------------------
-CREATE TABLE plans (
+CREATE TABLE IF NOT EXISTS plans (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     plan_type text NOT NULL CHECK (plan_type IN ('SALES', 'OTB', 'ASSORTMENT')),
@@ -36,13 +36,13 @@ CREATE TABLE plans (
 );
 COMMENT ON TABLE plans IS 'Sales, OTB and assortment plans per period.';
 
-CREATE INDEX idx_plans_tenant_id ON plans (tenant_id);
-CREATE INDEX idx_plans_store_id ON plans (store_id);
+CREATE INDEX IF NOT EXISTS idx_plans_tenant_id ON plans (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_plans_store_id ON plans (store_id);
 
 -- ---------------------------------------------------------------------------
 -- forecasts: forecast and actual quantity per SKU, store and period.
 -- ---------------------------------------------------------------------------
-CREATE TABLE forecasts (
+CREATE TABLE IF NOT EXISTS forecasts (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     sku_id uuid NOT NULL, -- references master_data.skus, no FK across services
@@ -59,9 +59,9 @@ CREATE TABLE forecasts (
 );
 COMMENT ON TABLE forecasts IS 'Forecast and actual quantity per SKU, store and period.';
 
-CREATE INDEX idx_forecasts_tenant_id ON forecasts (tenant_id);
-CREATE INDEX idx_forecasts_sku_id ON forecasts (sku_id);
-CREATE INDEX idx_forecasts_store_id ON forecasts (store_id);
+CREATE INDEX IF NOT EXISTS idx_forecasts_tenant_id ON forecasts (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_forecasts_sku_id ON forecasts (sku_id);
+CREATE INDEX IF NOT EXISTS idx_forecasts_store_id ON forecasts (store_id);
 
 -- ---------------------------------------------------------------------------
 -- forecast_evaluations: accuracy of a forecast, per K47.
@@ -69,7 +69,7 @@ CREATE INDEX idx_forecasts_store_id ON forecasts (store_id);
 --      Bias = SUM(forecast - actual) / SUM(actual) * 100.
 -- Never MAPE alone on near-zero sellers.
 -- ---------------------------------------------------------------------------
-CREATE TABLE forecast_evaluations (
+CREATE TABLE IF NOT EXISTS forecast_evaluations (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     forecast_id uuid NOT NULL REFERENCES forecasts (id),
@@ -84,15 +84,15 @@ CREATE TABLE forecast_evaluations (
 );
 COMMENT ON TABLE forecast_evaluations IS 'Forecast accuracy per K47: WAPE and Bias, never MAPE alone.';
 
-CREATE INDEX idx_forecast_evaluations_tenant_id ON forecast_evaluations (tenant_id);
-CREATE INDEX idx_forecast_evaluations_forecast_id ON forecast_evaluations (forecast_id);
+CREATE INDEX IF NOT EXISTS idx_forecast_evaluations_tenant_id ON forecast_evaluations (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_forecast_evaluations_forecast_id ON forecast_evaluations (forecast_id);
 
 -- ---------------------------------------------------------------------------
 -- replenishment_suggestions: system-suggested replenishment quantities.
 -- Approval creates a follow-on purchase order; suggestions never order
 -- stock by themselves.
 -- ---------------------------------------------------------------------------
-CREATE TABLE replenishment_suggestions (
+CREATE TABLE IF NOT EXISTS replenishment_suggestions (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     sku_id uuid NOT NULL, -- references master_data.skus, no FK across services
@@ -109,14 +109,14 @@ CREATE TABLE replenishment_suggestions (
 );
 COMMENT ON TABLE replenishment_suggestions IS 'Suggested replenishment quantities, approved or rejected by a person.';
 
-CREATE INDEX idx_replenishment_suggestions_tenant_id ON replenishment_suggestions (tenant_id);
-CREATE INDEX idx_replenishment_suggestions_sku_id ON replenishment_suggestions (sku_id);
-CREATE INDEX idx_replenishment_suggestions_store_id ON replenishment_suggestions (store_id);
+CREATE INDEX IF NOT EXISTS idx_replenishment_suggestions_tenant_id ON replenishment_suggestions (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_replenishment_suggestions_sku_id ON replenishment_suggestions (sku_id);
+CREATE INDEX IF NOT EXISTS idx_replenishment_suggestions_store_id ON replenishment_suggestions (store_id);
 
 -- ---------------------------------------------------------------------------
 -- otb_budgets: open-to-buy budgets per period and category.
 -- ---------------------------------------------------------------------------
-CREATE TABLE otb_budgets (
+CREATE TABLE IF NOT EXISTS otb_budgets (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     period text NOT NULL,
@@ -131,13 +131,13 @@ CREATE TABLE otb_budgets (
 );
 COMMENT ON TABLE otb_budgets IS 'Open-to-buy budgets per period and category.';
 
-CREATE INDEX idx_otb_budgets_tenant_id ON otb_budgets (tenant_id);
-CREATE INDEX idx_otb_budgets_category_id ON otb_budgets (category_id);
+CREATE INDEX IF NOT EXISTS idx_otb_budgets_tenant_id ON otb_budgets (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_otb_budgets_category_id ON otb_budgets (category_id);
 
 -- ---------------------------------------------------------------------------
 -- assortments: which SKUs are listed at which store, and from when.
 -- ---------------------------------------------------------------------------
-CREATE TABLE assortments (
+CREATE TABLE IF NOT EXISTS assortments (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     store_id uuid NOT NULL, -- references master_data.stores, no FK across services
@@ -153,14 +153,14 @@ CREATE TABLE assortments (
 );
 COMMENT ON TABLE assortments IS 'Which SKUs are listed at which store, and from when.';
 
-CREATE INDEX idx_assortments_tenant_id ON assortments (tenant_id);
-CREATE INDEX idx_assortments_store_id ON assortments (store_id);
-CREATE INDEX idx_assortments_sku_id ON assortments (sku_id);
+CREATE INDEX IF NOT EXISTS idx_assortments_tenant_id ON assortments (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_assortments_store_id ON assortments (store_id);
+CREATE INDEX IF NOT EXISTS idx_assortments_sku_id ON assortments (sku_id);
 
 -- ---------------------------------------------------------------------------
 -- outbox_events: transactional outbox; events published to other services.
 -- ---------------------------------------------------------------------------
-CREATE TABLE outbox_events (
+CREATE TABLE IF NOT EXISTS outbox_events (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     aggregate_type text NOT NULL,
@@ -178,13 +178,13 @@ CREATE TABLE outbox_events (
 );
 COMMENT ON TABLE outbox_events IS 'Events this service publishes to other services.';
 
-CREATE INDEX idx_outbox_events_tenant_id ON outbox_events (tenant_id);
-CREATE INDEX idx_outbox_events_status ON outbox_events (status);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_tenant_id ON outbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_status ON outbox_events (status);
 
 -- ---------------------------------------------------------------------------
 -- inbox_events: received events, processed exactly once.
 -- ---------------------------------------------------------------------------
-CREATE TABLE inbox_events (
+CREATE TABLE IF NOT EXISTS inbox_events (
     event_id text PRIMARY KEY,
     tenant_id uuid NOT NULL,
     aggregate_type text,
@@ -202,8 +202,8 @@ CREATE TABLE inbox_events (
 );
 COMMENT ON TABLE inbox_events IS 'Events received from other services, processed exactly once.';
 
-CREATE INDEX idx_inbox_events_tenant_id ON inbox_events (tenant_id);
-CREATE INDEX idx_inbox_events_status ON inbox_events (status);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_tenant_id ON inbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_status ON inbox_events (status);
 
 -- Slice 8 (2026-12-20): replenishment parameters + suggestion linkage. Run once on existing DBs.
 CREATE TABLE IF NOT EXISTS replenishment_parameters (

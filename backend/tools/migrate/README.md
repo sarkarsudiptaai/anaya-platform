@@ -42,3 +42,14 @@ checksums; the runner accepts them (skip) — drift detection starts from
 the first runner-applied file. To backfill checksums, delete the
 `schema_version` row only if you are certain the file was applied as-is;
 the idempotent DDL will simply re-apply.
+
+## Existing databases (baseline adoption)
+
+Databases created before this runner (e.g. Babi's local stack, where
+`01_identity.sql` failed with `relation "tenants" already exists`): every
+SQL file's DDL is idempotent (`CREATE TABLE/INDEX IF NOT EXISTS`,
+`ADD COLUMN IF NOT EXISTS`, constraint swaps drop-if-exists first, guarded
+backfills). The runner detects existing tables and prints
+`baseline-adopt <file>`: existing objects/data are untouched, only missing
+append tables/columns/indexes are created, and the file is then recorded
+with its checksum. Re-running prints `skip <file> (recorded)` for all.

@@ -23,7 +23,7 @@ SET search_path TO inventory;
 -- ------------------------------------------------------------
 -- batches
 -- ------------------------------------------------------------
-CREATE TABLE batches (
+CREATE TABLE IF NOT EXISTS batches (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     sku_id uuid NOT NULL, -- references catalog.skus, no FK across services
@@ -39,14 +39,14 @@ CREATE TABLE batches (
     UNIQUE (tenant_id, sku_id, batch_code)
 );
 COMMENT ON TABLE batches IS 'Product batches for traceability, with manufacturing and expiry dates where the product needs them.';
-CREATE INDEX idx_batches_tenant_id ON batches (tenant_id);
-CREATE INDEX idx_batches_sku_id ON batches (sku_id);
-CREATE INDEX idx_batches_status ON batches (tenant_id, status);
+CREATE INDEX IF NOT EXISTS idx_batches_tenant_id ON batches (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_batches_sku_id ON batches (sku_id);
+CREATE INDEX IF NOT EXISTS idx_batches_status ON batches (tenant_id, status);
 
 -- ------------------------------------------------------------
 -- inventory_ledger (append-only)
 -- ------------------------------------------------------------
-CREATE TABLE inventory_ledger (
+CREATE TABLE IF NOT EXISTS inventory_ledger (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     sku_id uuid NOT NULL, -- references catalog.skus, no FK across services
@@ -62,15 +62,15 @@ CREATE TABLE inventory_ledger (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 COMMENT ON TABLE inventory_ledger IS 'Append-only ledger of every stock movement. Quantities only, never money columns. Rows are never updated or deleted; a correction is a new reversing movement.';
-CREATE INDEX idx_inventory_ledger_tenant_id ON inventory_ledger (tenant_id);
-CREATE INDEX idx_inventory_ledger_sku_store ON inventory_ledger (sku_id, store_id);
-CREATE INDEX idx_inventory_ledger_document ON inventory_ledger (document_type, document_id);
-CREATE INDEX idx_inventory_ledger_batch_id ON inventory_ledger (batch_id);
+CREATE INDEX IF NOT EXISTS idx_inventory_ledger_tenant_id ON inventory_ledger (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_inventory_ledger_sku_store ON inventory_ledger (sku_id, store_id);
+CREATE INDEX IF NOT EXISTS idx_inventory_ledger_document ON inventory_ledger (document_type, document_id);
+CREATE INDEX IF NOT EXISTS idx_inventory_ledger_batch_id ON inventory_ledger (batch_id);
 
 -- ------------------------------------------------------------
 -- stock_balances
 -- ------------------------------------------------------------
-CREATE TABLE stock_balances (
+CREATE TABLE IF NOT EXISTS stock_balances (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     sku_id uuid NOT NULL, -- references catalog.skus, no FK across services
@@ -88,13 +88,13 @@ CREATE TABLE stock_balances (
     UNIQUE (tenant_id, sku_id, store_id)
 );
 COMMENT ON TABLE stock_balances IS 'Current stock per product per store, projected from the ledger. Available stock is physical stock less reserved, allocated and quarantined stock.';
-CREATE INDEX idx_stock_balances_tenant_id ON stock_balances (tenant_id);
-CREATE INDEX idx_stock_balances_sku_id ON stock_balances (sku_id);
+CREATE INDEX IF NOT EXISTS idx_stock_balances_tenant_id ON stock_balances (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_stock_balances_sku_id ON stock_balances (sku_id);
 
 -- ------------------------------------------------------------
 -- stock_reservations
 -- ------------------------------------------------------------
-CREATE TABLE stock_reservations (
+CREATE TABLE IF NOT EXISTS stock_reservations (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     sku_id uuid NOT NULL, -- references catalog.skus, no FK across services
@@ -112,15 +112,15 @@ CREATE TABLE stock_reservations (
     version integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE stock_reservations IS 'Stock held for a sale or order until it is completed or the hold runs out. First confirmed reservation wins.';
-CREATE INDEX idx_stock_reservations_tenant_id ON stock_reservations (tenant_id);
-CREATE INDEX idx_stock_reservations_sku_store ON stock_reservations (sku_id, store_id);
-CREATE INDEX idx_stock_reservations_source ON stock_reservations (source_type, source_id);
-CREATE INDEX idx_stock_reservations_status ON stock_reservations (tenant_id, status);
+CREATE INDEX IF NOT EXISTS idx_stock_reservations_tenant_id ON stock_reservations (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_stock_reservations_sku_store ON stock_reservations (sku_id, store_id);
+CREATE INDEX IF NOT EXISTS idx_stock_reservations_source ON stock_reservations (source_type, source_id);
+CREATE INDEX IF NOT EXISTS idx_stock_reservations_status ON stock_reservations (tenant_id, status);
 
 -- ------------------------------------------------------------
 -- stock_allocations
 -- ------------------------------------------------------------
-CREATE TABLE stock_allocations (
+CREATE TABLE IF NOT EXISTS stock_allocations (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     sku_id uuid NOT NULL, -- references catalog.skus, no FK across services
@@ -137,14 +137,14 @@ CREATE TABLE stock_allocations (
     version integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE stock_allocations IS 'Stock allocated from one store or warehouse to another store or sales channel, checked against available stock.';
-CREATE INDEX idx_stock_allocations_tenant_id ON stock_allocations (tenant_id);
-CREATE INDEX idx_stock_allocations_sku_id ON stock_allocations (sku_id);
-CREATE INDEX idx_stock_allocations_status ON stock_allocations (tenant_id, status);
+CREATE INDEX IF NOT EXISTS idx_stock_allocations_tenant_id ON stock_allocations (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_stock_allocations_sku_id ON stock_allocations (sku_id);
+CREATE INDEX IF NOT EXISTS idx_stock_allocations_status ON stock_allocations (tenant_id, status);
 
 -- ------------------------------------------------------------
 -- stock_adjustments
 -- ------------------------------------------------------------
-CREATE TABLE stock_adjustments (
+CREATE TABLE IF NOT EXISTS stock_adjustments (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     sku_id uuid NOT NULL, -- references catalog.skus, no FK across services
@@ -160,14 +160,14 @@ CREATE TABLE stock_adjustments (
     version integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE stock_adjustments IS 'Manual stock corrections. Adjustments need approval and post to the ledger, they never edit past ledger rows.';
-CREATE INDEX idx_stock_adjustments_tenant_id ON stock_adjustments (tenant_id);
-CREATE INDEX idx_stock_adjustments_sku_store ON stock_adjustments (sku_id, store_id);
-CREATE INDEX idx_stock_adjustments_status ON stock_adjustments (tenant_id, status);
+CREATE INDEX IF NOT EXISTS idx_stock_adjustments_tenant_id ON stock_adjustments (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_stock_adjustments_sku_store ON stock_adjustments (sku_id, store_id);
+CREATE INDEX IF NOT EXISTS idx_stock_adjustments_status ON stock_adjustments (tenant_id, status);
 
 -- ------------------------------------------------------------
 -- cycle_counts
 -- ------------------------------------------------------------
-CREATE TABLE cycle_counts (
+CREATE TABLE IF NOT EXISTS cycle_counts (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     store_id uuid NOT NULL, -- references identity.stores, no FK across services
@@ -181,14 +181,14 @@ CREATE TABLE cycle_counts (
     version integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE cycle_counts IS 'Planned physical stock counts for a store on a date.';
-CREATE INDEX idx_cycle_counts_tenant_id ON cycle_counts (tenant_id);
-CREATE INDEX idx_cycle_counts_store_id ON cycle_counts (store_id);
-CREATE INDEX idx_cycle_counts_status ON cycle_counts (tenant_id, status);
+CREATE INDEX IF NOT EXISTS idx_cycle_counts_tenant_id ON cycle_counts (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_cycle_counts_store_id ON cycle_counts (store_id);
+CREATE INDEX IF NOT EXISTS idx_cycle_counts_status ON cycle_counts (tenant_id, status);
 
 -- ------------------------------------------------------------
 -- cycle_count_lines
 -- ------------------------------------------------------------
-CREATE TABLE cycle_count_lines (
+CREATE TABLE IF NOT EXISTS cycle_count_lines (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     cycle_count_id uuid NOT NULL REFERENCES cycle_counts (id),
@@ -203,14 +203,14 @@ CREATE TABLE cycle_count_lines (
     version integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE cycle_count_lines IS 'One line per product in a physical stock count, comparing counted stock with system stock.';
-CREATE INDEX idx_cycle_count_lines_tenant_id ON cycle_count_lines (tenant_id);
-CREATE INDEX idx_cycle_count_lines_cycle_count_id ON cycle_count_lines (cycle_count_id);
-CREATE INDEX idx_cycle_count_lines_sku_id ON cycle_count_lines (sku_id);
+CREATE INDEX IF NOT EXISTS idx_cycle_count_lines_tenant_id ON cycle_count_lines (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_cycle_count_lines_cycle_count_id ON cycle_count_lines (cycle_count_id);
+CREATE INDEX IF NOT EXISTS idx_cycle_count_lines_sku_id ON cycle_count_lines (sku_id);
 
 -- ------------------------------------------------------------
 -- reason_codes
 -- ------------------------------------------------------------
-CREATE TABLE reason_codes (
+CREATE TABLE IF NOT EXISTS reason_codes (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     code text NOT NULL,
@@ -224,13 +224,13 @@ CREATE TABLE reason_codes (
     UNIQUE (tenant_id, code)
 );
 COMMENT ON TABLE reason_codes IS 'Reason codes used on returns, adjustments, scrap and damage so every stock change has a stated reason.';
-CREATE INDEX idx_reason_codes_tenant_id ON reason_codes (tenant_id);
-CREATE INDEX idx_reason_codes_category ON reason_codes (tenant_id, category);
+CREATE INDEX IF NOT EXISTS idx_reason_codes_tenant_id ON reason_codes (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_reason_codes_category ON reason_codes (tenant_id, category);
 
 -- ------------------------------------------------------------
 -- outbox_events (transactional outbox for reliable event publishing)
 -- ------------------------------------------------------------
-CREATE TABLE outbox_events (
+CREATE TABLE IF NOT EXISTS outbox_events (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     aggregate_type text NOT NULL,
@@ -242,13 +242,13 @@ CREATE TABLE outbox_events (
     status text NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'PUBLISHED', 'FAILED'))
 );
 COMMENT ON TABLE outbox_events IS 'Outbox for reliable events. A relay publishes pending rows to the event bus.';
-CREATE INDEX idx_outbox_events_tenant_id ON outbox_events (tenant_id);
-CREATE INDEX idx_outbox_events_status ON outbox_events (tenant_id, status, occurred_at);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_tenant_id ON outbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_status ON outbox_events (tenant_id, status, occurred_at);
 
 -- ------------------------------------------------------------
 -- inbox_events (inbox for idempotent event consumption)
 -- ------------------------------------------------------------
-CREATE TABLE inbox_events (
+CREATE TABLE IF NOT EXISTS inbox_events (
     event_id text PRIMARY KEY,
     tenant_id uuid NOT NULL,
     received_at timestamptz NOT NULL DEFAULT now(),
@@ -256,8 +256,8 @@ CREATE TABLE inbox_events (
     status text NOT NULL DEFAULT 'RECEIVED' CHECK (status IN ('RECEIVED', 'PROCESSED', 'FAILED'))
 );
 COMMENT ON TABLE inbox_events IS 'Inbox of events received from other services. An event id is processed only once.';
-CREATE INDEX idx_inbox_events_tenant_id ON inbox_events (tenant_id);
-CREATE INDEX idx_inbox_events_status ON inbox_events (tenant_id, status);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_tenant_id ON inbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_status ON inbox_events (tenant_id, status);
 
 -- ============================================================
 -- Slice 8 (2026-12-20) inventory depth — run once on existing DBs.

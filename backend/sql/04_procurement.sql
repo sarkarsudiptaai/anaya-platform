@@ -21,7 +21,7 @@ SET search_path TO procurement;
 -- ------------------------------------------------------------
 -- suppliers
 -- ------------------------------------------------------------
-CREATE TABLE suppliers (
+CREATE TABLE IF NOT EXISTS suppliers (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     code text NOT NULL,
@@ -39,12 +39,12 @@ CREATE TABLE suppliers (
 );
 COMMENT ON TABLE suppliers IS 'Suppliers a store can buy from. Only Anaya Wholesale is named in the sources so far.';
 -- TO CONFIRM: Supplier 2/3 names; only Anaya Wholesale named in sources
-CREATE INDEX idx_suppliers_tenant_id ON suppliers (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_suppliers_tenant_id ON suppliers (tenant_id);
 
 -- ------------------------------------------------------------
 -- purchase_orders
 -- ------------------------------------------------------------
-CREATE TABLE purchase_orders (
+CREATE TABLE IF NOT EXISTS purchase_orders (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     po_number text NOT NULL UNIQUE,
@@ -63,14 +63,14 @@ CREATE TABLE purchase_orders (
     version integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE purchase_orders IS 'Purchase orders raised against a supplier for a store.';
-CREATE INDEX idx_purchase_orders_tenant_id ON purchase_orders (tenant_id);
-CREATE INDEX idx_purchase_orders_supplier_id ON purchase_orders (supplier_id);
-CREATE INDEX idx_purchase_orders_status ON purchase_orders (tenant_id, status);
+CREATE INDEX IF NOT EXISTS idx_purchase_orders_tenant_id ON purchase_orders (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_purchase_orders_supplier_id ON purchase_orders (supplier_id);
+CREATE INDEX IF NOT EXISTS idx_purchase_orders_status ON purchase_orders (tenant_id, status);
 
 -- ------------------------------------------------------------
 -- purchase_order_lines
 -- ------------------------------------------------------------
-CREATE TABLE purchase_order_lines (
+CREATE TABLE IF NOT EXISTS purchase_order_lines (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     po_id uuid NOT NULL REFERENCES purchase_orders (id),
@@ -87,14 +87,14 @@ CREATE TABLE purchase_order_lines (
     version integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE purchase_order_lines IS 'One line per product on a purchase order, with ordered and received quantities.';
-CREATE INDEX idx_purchase_order_lines_tenant_id ON purchase_order_lines (tenant_id);
-CREATE INDEX idx_purchase_order_lines_po_id ON purchase_order_lines (po_id);
-CREATE INDEX idx_purchase_order_lines_sku_id ON purchase_order_lines (sku_id);
+CREATE INDEX IF NOT EXISTS idx_purchase_order_lines_tenant_id ON purchase_order_lines (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_purchase_order_lines_po_id ON purchase_order_lines (po_id);
+CREATE INDEX IF NOT EXISTS idx_purchase_order_lines_sku_id ON purchase_order_lines (sku_id);
 
 -- ------------------------------------------------------------
 -- goods_receipts
 -- ------------------------------------------------------------
-CREATE TABLE goods_receipts (
+CREATE TABLE IF NOT EXISTS goods_receipts (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     grn_number text NOT NULL UNIQUE,
@@ -110,14 +110,14 @@ CREATE TABLE goods_receipts (
     version integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE goods_receipts IS 'Goods receipt notes recording stock received against a purchase order.';
-CREATE INDEX idx_goods_receipts_tenant_id ON goods_receipts (tenant_id);
-CREATE INDEX idx_goods_receipts_po_id ON goods_receipts (po_id);
-CREATE INDEX idx_goods_receipts_status ON goods_receipts (tenant_id, status);
+CREATE INDEX IF NOT EXISTS idx_goods_receipts_tenant_id ON goods_receipts (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_goods_receipts_po_id ON goods_receipts (po_id);
+CREATE INDEX IF NOT EXISTS idx_goods_receipts_status ON goods_receipts (tenant_id, status);
 
 -- ------------------------------------------------------------
 -- goods_receipt_lines
 -- ------------------------------------------------------------
-CREATE TABLE goods_receipt_lines (
+CREATE TABLE IF NOT EXISTS goods_receipt_lines (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     grn_id uuid NOT NULL REFERENCES goods_receipts (id),
@@ -135,14 +135,14 @@ CREATE TABLE goods_receipt_lines (
     version integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE goods_receipt_lines IS 'One line per product on a goods receipt, with accepted and rejected quantities after quality check.';
-CREATE INDEX idx_goods_receipt_lines_tenant_id ON goods_receipt_lines (tenant_id);
-CREATE INDEX idx_goods_receipt_lines_grn_id ON goods_receipt_lines (grn_id);
-CREATE INDEX idx_goods_receipt_lines_po_line_id ON goods_receipt_lines (po_line_id);
+CREATE INDEX IF NOT EXISTS idx_goods_receipt_lines_tenant_id ON goods_receipt_lines (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_goods_receipt_lines_grn_id ON goods_receipt_lines (grn_id);
+CREATE INDEX IF NOT EXISTS idx_goods_receipt_lines_po_line_id ON goods_receipt_lines (po_line_id);
 
 -- ------------------------------------------------------------
 -- supplier_invoices
 -- ------------------------------------------------------------
-CREATE TABLE supplier_invoices (
+CREATE TABLE IF NOT EXISTS supplier_invoices (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     invoice_number text NOT NULL,
@@ -160,15 +160,15 @@ CREATE TABLE supplier_invoices (
     UNIQUE (tenant_id, invoice_number)
 );
 COMMENT ON TABLE supplier_invoices IS 'Invoices received from suppliers, matched against purchase orders and goods receipts before payment.';
-CREATE INDEX idx_supplier_invoices_tenant_id ON supplier_invoices (tenant_id);
-CREATE INDEX idx_supplier_invoices_supplier_id ON supplier_invoices (supplier_id);
-CREATE INDEX idx_supplier_invoices_po_id ON supplier_invoices (po_id);
-CREATE INDEX idx_supplier_invoices_status ON supplier_invoices (tenant_id, status);
+CREATE INDEX IF NOT EXISTS idx_supplier_invoices_tenant_id ON supplier_invoices (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_supplier_invoices_supplier_id ON supplier_invoices (supplier_id);
+CREATE INDEX IF NOT EXISTS idx_supplier_invoices_po_id ON supplier_invoices (po_id);
+CREATE INDEX IF NOT EXISTS idx_supplier_invoices_status ON supplier_invoices (tenant_id, status);
 
 -- ------------------------------------------------------------
 -- three_way_matches
 -- ------------------------------------------------------------
-CREATE TABLE three_way_matches (
+CREATE TABLE IF NOT EXISTS three_way_matches (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     po_id uuid NOT NULL REFERENCES purchase_orders (id),
@@ -185,9 +185,9 @@ CREATE TABLE three_way_matches (
     UNIQUE (tenant_id, po_id, grn_id, invoice_id)
 );
 COMMENT ON TABLE three_way_matches IS 'Result of matching a purchase order, goods receipt and supplier invoice. A mismatch blocks payment until a person resolves it.';
-CREATE INDEX idx_three_way_matches_tenant_id ON three_way_matches (tenant_id);
-CREATE INDEX idx_three_way_matches_po_id ON three_way_matches (po_id);
-CREATE INDEX idx_three_way_matches_invoice_id ON three_way_matches (invoice_id);
+CREATE INDEX IF NOT EXISTS idx_three_way_matches_tenant_id ON three_way_matches (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_three_way_matches_po_id ON three_way_matches (po_id);
+CREATE INDEX IF NOT EXISTS idx_three_way_matches_invoice_id ON three_way_matches (invoice_id);
 
 -- ------------------------------------------------------------
 -- supplier_returns
@@ -196,7 +196,7 @@ CREATE INDEX idx_three_way_matches_invoice_id ON three_way_matches (invoice_id);
 -- them into, and ProcurementSupplierReturnCompleted carries it so
 -- Inventory posts the stock out of that store.
 -- ------------------------------------------------------------
-CREATE TABLE supplier_returns (
+CREATE TABLE IF NOT EXISTS supplier_returns (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     grn_id uuid NOT NULL REFERENCES goods_receipts (id),
@@ -212,13 +212,13 @@ CREATE TABLE supplier_returns (
     version integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE supplier_returns IS 'Goods sent back to a supplier, for example rejected stock from a goods receipt.';
-CREATE INDEX idx_supplier_returns_tenant_id ON supplier_returns (tenant_id);
-CREATE INDEX idx_supplier_returns_grn_id ON supplier_returns (grn_id);
+CREATE INDEX IF NOT EXISTS idx_supplier_returns_tenant_id ON supplier_returns (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_supplier_returns_grn_id ON supplier_returns (grn_id);
 
 -- ------------------------------------------------------------
 -- outbox_events (transactional outbox for reliable event publishing)
 -- ------------------------------------------------------------
-CREATE TABLE outbox_events (
+CREATE TABLE IF NOT EXISTS outbox_events (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     aggregate_type text NOT NULL,
@@ -230,13 +230,13 @@ CREATE TABLE outbox_events (
     status text NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'PUBLISHED', 'FAILED'))
 );
 COMMENT ON TABLE outbox_events IS 'Outbox for reliable events. A relay publishes pending rows to the event bus.';
-CREATE INDEX idx_outbox_events_tenant_id ON outbox_events (tenant_id);
-CREATE INDEX idx_outbox_events_status ON outbox_events (tenant_id, status, occurred_at);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_tenant_id ON outbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_status ON outbox_events (tenant_id, status, occurred_at);
 
 -- ------------------------------------------------------------
 -- inbox_events (inbox for idempotent event consumption)
 -- ------------------------------------------------------------
-CREATE TABLE inbox_events (
+CREATE TABLE IF NOT EXISTS inbox_events (
     event_id text PRIMARY KEY,
     tenant_id uuid NOT NULL,
     received_at timestamptz NOT NULL DEFAULT now(),
@@ -244,8 +244,8 @@ CREATE TABLE inbox_events (
     status text NOT NULL DEFAULT 'RECEIVED' CHECK (status IN ('RECEIVED', 'PROCESSED', 'FAILED'))
 );
 COMMENT ON TABLE inbox_events IS 'Inbox of events received from other services. An event id is processed only once.';
-CREATE INDEX idx_inbox_events_tenant_id ON inbox_events (tenant_id);
-CREATE INDEX idx_inbox_events_status ON inbox_events (tenant_id, status);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_tenant_id ON inbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_status ON inbox_events (tenant_id, status);
 
 -- Slice 12 (S-E10.14): supplier terms, price terms, match tolerance.
 -- Duplicate-invoice guard rescoped to supplier + invoice number.

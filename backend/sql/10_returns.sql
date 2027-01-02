@@ -21,7 +21,7 @@ SET search_path TO returns;
 -- Returns: one return document, from receipt through inspection to
 -- restock, exchange, refund or disposal (states R-0–R-11).
 -- ----------------------------------------------------------------------------
-CREATE TABLE returns (
+CREATE TABLE IF NOT EXISTS returns (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     return_number   text NOT NULL UNIQUE,
@@ -44,10 +44,10 @@ CREATE TABLE returns (
 );
 COMMENT ON TABLE returns IS 'One return, from receipt through inspection to restock, refund or disposal.';
 
-CREATE INDEX idx_returns_tenant ON returns (tenant_id);
-CREATE INDEX idx_returns_source ON returns (source_type, source_id);
-CREATE INDEX idx_returns_customer ON returns (customer_id);
-CREATE INDEX idx_returns_status ON returns (status);
+CREATE INDEX IF NOT EXISTS idx_returns_tenant ON returns (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_returns_source ON returns (source_type, source_id);
+CREATE INDEX IF NOT EXISTS idx_returns_customer ON returns (customer_id);
+CREATE INDEX IF NOT EXISTS idx_returns_status ON returns (status);
 
 -- ----------------------------------------------------------------------------
 -- Return lines: one SKU per line, with how much was restocked or disposed
@@ -56,7 +56,7 @@ CREATE INDEX idx_returns_status ON returns (status);
 -- the source sale/order at receipt, stored once — D-A9, 2026-12-19); the
 -- refund cap is the sum over the return's lines.
 -- ----------------------------------------------------------------------------
-CREATE TABLE return_lines (
+CREATE TABLE IF NOT EXISTS return_lines (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     return_id       uuid NOT NULL REFERENCES returns (id),
@@ -74,15 +74,15 @@ CREATE TABLE return_lines (
 );
 COMMENT ON TABLE return_lines IS 'Items on one return, with inspected condition and restocked or disposed quantities.';
 
-CREATE INDEX idx_return_lines_tenant ON return_lines (tenant_id);
-CREATE INDEX idx_return_lines_return ON return_lines (return_id);
-CREATE INDEX idx_return_lines_sku ON return_lines (sku_id);
+CREATE INDEX IF NOT EXISTS idx_return_lines_tenant ON return_lines (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_return_lines_return ON return_lines (return_id);
+CREATE INDEX IF NOT EXISTS idx_return_lines_sku ON return_lines (sku_id);
 
 -- ----------------------------------------------------------------------------
 -- Inspections: the decision on returned goods — restock, refurbish or
 -- dispose. No restock happens without an inspection row.
 -- ----------------------------------------------------------------------------
-CREATE TABLE inspections (
+CREATE TABLE IF NOT EXISTS inspections (
     id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id   uuid NOT NULL,
     return_id   uuid NOT NULL REFERENCES returns (id),
@@ -97,14 +97,14 @@ CREATE TABLE inspections (
 );
 COMMENT ON TABLE inspections IS 'Inspection decision on returned goods: restock, refurbish or dispose.';
 
-CREATE INDEX idx_inspections_tenant ON inspections (tenant_id);
-CREATE INDEX idx_inspections_return ON inspections (return_id);
+CREATE INDEX IF NOT EXISTS idx_inspections_tenant ON inspections (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_inspections_return ON inspections (return_id);
 
 -- ----------------------------------------------------------------------------
 -- Refunds: money back to the customer. Approval is separate from processing,
 -- so a refund can be held for review (anomaly A03 refund fraud).
 -- ----------------------------------------------------------------------------
-CREATE TABLE refunds (
+CREATE TABLE IF NOT EXISTS refunds (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     return_id       uuid NOT NULL REFERENCES returns (id),
@@ -120,15 +120,15 @@ CREATE TABLE refunds (
 );
 COMMENT ON TABLE refunds IS 'Money refunded for a return, approved separately from processing.';
 
-CREATE INDEX idx_refunds_tenant ON refunds (tenant_id);
-CREATE INDEX idx_refunds_return ON refunds (return_id);
-CREATE INDEX idx_refunds_status ON refunds (status);
+CREATE INDEX IF NOT EXISTS idx_refunds_tenant ON refunds (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_refunds_return ON refunds (return_id);
+CREATE INDEX IF NOT EXISTS idx_refunds_status ON refunds (status);
 
 -- ----------------------------------------------------------------------------
 -- Exchanges: replacement item given for a returned item, with any price
 -- difference owed by either side.
 -- ----------------------------------------------------------------------------
-CREATE TABLE exchanges (
+CREATE TABLE IF NOT EXISTS exchanges (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     return_id       uuid NOT NULL REFERENCES returns (id),
@@ -143,14 +143,14 @@ CREATE TABLE exchanges (
 );
 COMMENT ON TABLE exchanges IS 'Replacement item given for a return, with the price difference.';
 
-CREATE INDEX idx_exchanges_tenant ON exchanges (tenant_id);
-CREATE INDEX idx_exchanges_return ON exchanges (return_id);
+CREATE INDEX IF NOT EXISTS idx_exchanges_tenant ON exchanges (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_exchanges_return ON exchanges (return_id);
 
 -- ----------------------------------------------------------------------------
 -- Outbox: events this service publishes to other services (transactional
 -- outbox pattern). A relay reads PENDING rows and publishes them.
 -- ----------------------------------------------------------------------------
-CREATE TABLE outbox_events (
+CREATE TABLE IF NOT EXISTS outbox_events (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     aggregate_type  text NOT NULL,
@@ -163,15 +163,15 @@ CREATE TABLE outbox_events (
 );
 COMMENT ON TABLE outbox_events IS 'Events this service has to publish to other services.';
 
-CREATE INDEX idx_outbox_events_tenant ON outbox_events (tenant_id);
-CREATE INDEX idx_outbox_events_status ON outbox_events (status);
-CREATE INDEX idx_outbox_events_aggregate ON outbox_events (aggregate_type, aggregate_id);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_tenant ON outbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_status ON outbox_events (status);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_aggregate ON outbox_events (aggregate_type, aggregate_id);
 
 -- ----------------------------------------------------------------------------
 -- Inbox: events received from other services, processed once (event_id is
 -- the idempotency key for incoming events).
 -- ----------------------------------------------------------------------------
-CREATE TABLE inbox_events (
+CREATE TABLE IF NOT EXISTS inbox_events (
     event_id    text PRIMARY KEY,
     tenant_id   uuid NOT NULL,
     received_at timestamptz NOT NULL DEFAULT now(),
@@ -180,8 +180,8 @@ CREATE TABLE inbox_events (
 );
 COMMENT ON TABLE inbox_events IS 'Events received from other services, each processed once.';
 
-CREATE INDEX idx_inbox_events_tenant ON inbox_events (tenant_id);
-CREATE INDEX idx_inbox_events_status ON inbox_events (status);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_tenant ON inbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_status ON inbox_events (status);
 
 -- Slice 10 Part B: customer phone captured at return receipt;
 -- UDHAAR/POINTS refund methods (refund lands in Customer). Existing

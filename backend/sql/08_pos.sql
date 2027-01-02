@@ -17,7 +17,7 @@ SET search_path TO pos;
 -- ----------------------------------------------------------------------------
 -- Day sessions: one open/close cycle per till per day (Process E, day-end G).
 -- ----------------------------------------------------------------------------
-CREATE TABLE day_sessions (
+CREATE TABLE IF NOT EXISTS day_sessions (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     store_id        uuid NOT NULL, -- references master.organisation store, no FK across services
@@ -45,21 +45,21 @@ CREATE TABLE day_sessions (
 );
 COMMENT ON TABLE day_sessions IS 'One till day: open with cash, close with counted cash and variance.';
 
-CREATE INDEX idx_day_sessions_tenant ON day_sessions (tenant_id);
-CREATE INDEX idx_day_sessions_store ON day_sessions (store_id);
-CREATE INDEX idx_day_sessions_till ON day_sessions (till_id);
-CREATE INDEX idx_day_sessions_status ON day_sessions (status);
-CREATE INDEX idx_day_sessions_till_business_date ON day_sessions (till_id, business_date);
+CREATE INDEX IF NOT EXISTS idx_day_sessions_tenant ON day_sessions (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_day_sessions_store ON day_sessions (store_id);
+CREATE INDEX IF NOT EXISTS idx_day_sessions_till ON day_sessions (till_id);
+CREATE INDEX IF NOT EXISTS idx_day_sessions_status ON day_sessions (status);
+CREATE INDEX IF NOT EXISTS idx_day_sessions_till_business_date ON day_sessions (till_id, business_date);
 -- DB-enforced single OPEN session per till (S-E5.1): the race the handler
 -- check alone cannot close.
-CREATE UNIQUE INDEX uq_day_sessions_one_open_per_till
+CREATE UNIQUE INDEX IF NOT EXISTS uq_day_sessions_one_open_per_till
     ON day_sessions (tenant_id, till_id) WHERE status = 'OPEN';
 
 -- ----------------------------------------------------------------------------
 -- Sales: one POS invoice. Charged price stands even if the master price
 -- changes later (R3 OFF-01–OFF-10, server-wins for masters only).
 -- ----------------------------------------------------------------------------
-CREATE TABLE sales (
+CREATE TABLE IF NOT EXISTS sales (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     invoice_number  text NOT NULL UNIQUE,
@@ -83,16 +83,16 @@ CREATE TABLE sales (
 );
 COMMENT ON TABLE sales IS 'One POS sale and its invoice; offline sales sync up with an idempotency key.';
 
-CREATE INDEX idx_sales_tenant ON sales (tenant_id);
-CREATE INDEX idx_sales_store ON sales (store_id);
-CREATE INDEX idx_sales_day_session ON sales (day_session_id);
-CREATE INDEX idx_sales_customer ON sales (customer_id);
-CREATE INDEX idx_sales_status ON sales (status);
+CREATE INDEX IF NOT EXISTS idx_sales_tenant ON sales (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_sales_store ON sales (store_id);
+CREATE INDEX IF NOT EXISTS idx_sales_day_session ON sales (day_session_id);
+CREATE INDEX IF NOT EXISTS idx_sales_customer ON sales (customer_id);
+CREATE INDEX IF NOT EXISTS idx_sales_status ON sales (status);
 
 -- ----------------------------------------------------------------------------
 -- Sale lines: one SKU per line, with batch when the item is batch-tracked.
 -- ----------------------------------------------------------------------------
-CREATE TABLE sale_lines (
+CREATE TABLE IF NOT EXISTS sale_lines (
     id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id   uuid NOT NULL,
     sale_id     uuid NOT NULL REFERENCES sales (id),
@@ -114,14 +114,14 @@ CREATE TABLE sale_lines (
 );
 COMMENT ON TABLE sale_lines IS 'Items sold on one sale, with price, tax and batch where tracked.';
 
-CREATE INDEX idx_sale_lines_tenant ON sale_lines (tenant_id);
-CREATE INDEX idx_sale_lines_sale ON sale_lines (sale_id);
-CREATE INDEX idx_sale_lines_sku ON sale_lines (sku_id);
+CREATE INDEX IF NOT EXISTS idx_sale_lines_tenant ON sale_lines (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_sale_lines_sale ON sale_lines (sale_id);
+CREATE INDEX IF NOT EXISTS idx_sale_lines_sku ON sale_lines (sku_id);
 
 -- ----------------------------------------------------------------------------
 -- Sale payments: one row per payment method used on a sale.
 -- ----------------------------------------------------------------------------
-CREATE TABLE sale_payments (
+CREATE TABLE IF NOT EXISTS sale_payments (
     id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id   uuid NOT NULL,
     sale_id     uuid NOT NULL REFERENCES sales (id),
@@ -137,14 +137,14 @@ CREATE TABLE sale_payments (
 );
 COMMENT ON TABLE sale_payments IS 'How a sale was paid, one row per payment method.';
 
-CREATE INDEX idx_sale_payments_tenant ON sale_payments (tenant_id);
-CREATE INDEX idx_sale_payments_sale ON sale_payments (sale_id);
+CREATE INDEX IF NOT EXISTS idx_sale_payments_tenant ON sale_payments (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_sale_payments_sale ON sale_payments (sale_id);
 
 -- ----------------------------------------------------------------------------
 -- Voids: a voided sale is recorded, never deleted.
 -- A02 void/discount abuse: a void needs approval (approved_by).
 -- ----------------------------------------------------------------------------
-CREATE TABLE voids (
+CREATE TABLE IF NOT EXISTS voids (
     id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id   uuid NOT NULL,
     sale_id     uuid NOT NULL REFERENCES sales (id),
@@ -160,14 +160,14 @@ CREATE TABLE voids (
 );
 COMMENT ON TABLE voids IS 'Record of a voided sale, with who voided it and who approved it.';
 
-CREATE INDEX idx_voids_tenant ON voids (tenant_id);
-CREATE INDEX idx_voids_sale ON voids (sale_id);
+CREATE INDEX IF NOT EXISTS idx_voids_tenant ON voids (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_voids_sale ON voids (sale_id);
 
 -- ----------------------------------------------------------------------------
 -- Offline sync queue: documents created offline wait here until the
 -- store is back online (R3 OFF-01–OFF-10).
 -- ----------------------------------------------------------------------------
-CREATE TABLE offline_sync_queue (
+CREATE TABLE IF NOT EXISTS offline_sync_queue (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     document_type   text NOT NULL,
@@ -184,15 +184,15 @@ CREATE TABLE offline_sync_queue (
 );
 COMMENT ON TABLE offline_sync_queue IS 'Offline documents waiting to sync up to head office.';
 
-CREATE INDEX idx_offline_sync_queue_tenant ON offline_sync_queue (tenant_id);
-CREATE INDEX idx_offline_sync_queue_status ON offline_sync_queue (status);
-CREATE INDEX idx_offline_sync_queue_document ON offline_sync_queue (document_type, document_id);
+CREATE INDEX IF NOT EXISTS idx_offline_sync_queue_tenant ON offline_sync_queue (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_offline_sync_queue_status ON offline_sync_queue (status);
+CREATE INDEX IF NOT EXISTS idx_offline_sync_queue_document ON offline_sync_queue (document_type, document_id);
 
 -- ----------------------------------------------------------------------------
 -- Sync conflicts: where local and server copies disagree, a person decides.
 -- Server wins for masters; the charged price on a bill never changes.
 -- ----------------------------------------------------------------------------
-CREATE TABLE sync_conflicts (
+CREATE TABLE IF NOT EXISTS sync_conflicts (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     document_type   text NOT NULL,
@@ -210,16 +210,16 @@ CREATE TABLE sync_conflicts (
 );
 COMMENT ON TABLE sync_conflicts IS 'Sync disagreements between till and server, resolved by a person.';
 
-CREATE INDEX idx_sync_conflicts_tenant ON sync_conflicts (tenant_id);
-CREATE INDEX idx_sync_conflicts_status ON sync_conflicts (status);
-CREATE INDEX idx_sync_conflicts_document ON sync_conflicts (document_type, document_id);
+CREATE INDEX IF NOT EXISTS idx_sync_conflicts_tenant ON sync_conflicts (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_sync_conflicts_status ON sync_conflicts (status);
+CREATE INDEX IF NOT EXISTS idx_sync_conflicts_document ON sync_conflicts (document_type, document_id);
 
 -- ----------------------------------------------------------------------------
 -- POS audit log: append-only sensitive-action record (Slice 3 S-E2.2).
 -- Day open/re-open/close/override, voids, conflict resolutions; both actors
 -- recorded for manager overrides. No update/delete path in the API.
 -- ----------------------------------------------------------------------------
-CREATE TABLE pos_audit_log (
+CREATE TABLE IF NOT EXISTS pos_audit_log (
     id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id   uuid NOT NULL,
     store_id    uuid,
@@ -235,16 +235,16 @@ CREATE TABLE pos_audit_log (
 );
 COMMENT ON TABLE pos_audit_log IS 'Append-only POS sensitive-action audit (actor + approver).';
 
-CREATE INDEX idx_pos_audit_log_store_created ON pos_audit_log (store_id, created_at);
-CREATE INDEX idx_pos_audit_log_actor_created ON pos_audit_log (actor_id, created_at);
-CREATE INDEX idx_pos_audit_log_action ON pos_audit_log (action);
-CREATE INDEX idx_pos_audit_log_tenant ON pos_audit_log (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_pos_audit_log_store_created ON pos_audit_log (store_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_pos_audit_log_actor_created ON pos_audit_log (actor_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_pos_audit_log_action ON pos_audit_log (action);
+CREATE INDEX IF NOT EXISTS idx_pos_audit_log_tenant ON pos_audit_log (tenant_id);
 
 -- ----------------------------------------------------------------------------
 -- Outbox: events this service publishes to other services (transactional
 -- outbox pattern). A relay reads PENDING rows and publishes them.
 -- ----------------------------------------------------------------------------
-CREATE TABLE outbox_events (
+CREATE TABLE IF NOT EXISTS outbox_events (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     aggregate_type  text NOT NULL,
@@ -257,15 +257,15 @@ CREATE TABLE outbox_events (
 );
 COMMENT ON TABLE outbox_events IS 'Events this service has to publish to other services.';
 
-CREATE INDEX idx_outbox_events_tenant ON outbox_events (tenant_id);
-CREATE INDEX idx_outbox_events_status ON outbox_events (status);
-CREATE INDEX idx_outbox_events_aggregate ON outbox_events (aggregate_type, aggregate_id);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_tenant ON outbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_status ON outbox_events (status);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_aggregate ON outbox_events (aggregate_type, aggregate_id);
 
 -- ----------------------------------------------------------------------------
 -- Inbox: events received from other services, processed once (event_id is
 -- the idempotency key for incoming events).
 -- ----------------------------------------------------------------------------
-CREATE TABLE inbox_events (
+CREATE TABLE IF NOT EXISTS inbox_events (
     event_id    text PRIMARY KEY,
     tenant_id   uuid NOT NULL,
     received_at timestamptz NOT NULL DEFAULT now(),
@@ -274,15 +274,15 @@ CREATE TABLE inbox_events (
 );
 COMMENT ON TABLE inbox_events IS 'Events received from other services, each processed once.';
 
-CREATE INDEX idx_inbox_events_tenant ON inbox_events (tenant_id);
-CREATE INDEX idx_inbox_events_status ON inbox_events (status);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_tenant ON inbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_status ON inbox_events (status);
 
 -- ----------------------------------------------------------------------------
 -- Slice 4 (2026-12-19): device provisioning + master sync (S-E3.1-S-E3.4).
 -- Existing databases: run this whole block once (all statements are new
 -- tables/indexes; no ALTER of existing tables).
 -- ----------------------------------------------------------------------------
-CREATE TABLE enrolled_devices (
+CREATE TABLE IF NOT EXISTS enrolled_devices (
     id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id           uuid NOT NULL,
     store_id            uuid NOT NULL, -- references identity.stores, no FK across services
@@ -316,12 +316,12 @@ CREATE TABLE enrolled_devices (
     UNIQUE (tenant_id, code)
 );
 COMMENT ON TABLE enrolled_devices IS 'Enrolled till/handheld devices bound to a store (and register for tills); hashes only, never plaintext secrets.';
-CREATE UNIQUE INDEX uq_enrolled_devices_one_live_per_till
+CREATE UNIQUE INDEX IF NOT EXISTS uq_enrolled_devices_one_live_per_till
     ON enrolled_devices (tenant_id, till_id)
     WHERE till_id IS NOT NULL AND status <> 'REVOKED';
-CREATE INDEX idx_enrolled_devices_store_status ON enrolled_devices (store_id, status);
+CREATE INDEX IF NOT EXISTS idx_enrolled_devices_store_status ON enrolled_devices (store_id, status);
 
-CREATE TABLE store_assortments (
+CREATE TABLE IF NOT EXISTS store_assortments (
     id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id  uuid NOT NULL,
     store_id   uuid NOT NULL,
@@ -336,9 +336,9 @@ CREATE TABLE store_assortments (
     UNIQUE (tenant_id, store_id, sku_id)
 );
 COMMENT ON TABLE store_assortments IS 'Per-store SKU listing; BLOCKED/RECALLED is a forced pack update and blocks sale.';
-CREATE INDEX idx_store_assortments_store_status ON store_assortments (store_id, status);
+CREATE INDEX IF NOT EXISTS idx_store_assortments_store_status ON store_assortments (store_id, status);
 
-CREATE TABLE store_price_list_assignments (
+CREATE TABLE IF NOT EXISTS store_price_list_assignments (
     id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id      uuid NOT NULL,
     store_id       uuid NOT NULL,
@@ -353,7 +353,7 @@ CREATE TABLE store_price_list_assignments (
 );
 COMMENT ON TABLE store_price_list_assignments IS 'Which price list a store sells from; devices inherit unless overridden.';
 
-CREATE TABLE master_pack_items (
+CREATE TABLE IF NOT EXISTS master_pack_items (
     id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id    uuid NOT NULL,
     scope_key    text NOT NULL, -- ALL | STORE:{storeId} | PRICELIST:{priceListId}
@@ -372,9 +372,9 @@ CREATE TABLE master_pack_items (
     UNIQUE (tenant_id, scope_key, entity_type, entity_id)
 );
 COMMENT ON TABLE master_pack_items IS 'Current master pack projection as tills should hold it; non-sellable rows are tombstones.';
-CREATE INDEX idx_master_pack_items_sku ON master_pack_items (sku_id);
+CREATE INDEX IF NOT EXISTS idx_master_pack_items_sku ON master_pack_items (sku_id);
 
-CREATE TABLE master_changes (
+CREATE TABLE IF NOT EXISTS master_changes (
     id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id      uuid NOT NULL,
     pack_version   bigint GENERATED ALWAYS AS IDENTITY,
@@ -389,10 +389,10 @@ CREATE TABLE master_changes (
     created_at     timestamptz NOT NULL DEFAULT now()
 );
 COMMENT ON TABLE master_changes IS 'Append-only versioned master change feed; devices delta-pull since their acked version.';
-CREATE UNIQUE INDEX uq_master_changes_pack_version ON master_changes (pack_version);
-CREATE INDEX idx_master_changes_scope_version ON master_changes (tenant_id, scope_key, pack_version);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_master_changes_pack_version ON master_changes (pack_version);
+CREATE INDEX IF NOT EXISTS idx_master_changes_scope_version ON master_changes (tenant_id, scope_key, pack_version);
 
-CREATE TABLE device_sync_acks (
+CREATE TABLE IF NOT EXISTS device_sync_acks (
     id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id    uuid NOT NULL,
     device_id    uuid NOT NULL REFERENCES enrolled_devices (id),
@@ -401,7 +401,7 @@ CREATE TABLE device_sync_acks (
     created_at   timestamptz NOT NULL DEFAULT now()
 );
 COMMENT ON TABLE device_sync_acks IS 'Per-device pack acknowledgement history (till on price book vN acked at T).';
-CREATE INDEX idx_device_sync_acks_device_version ON device_sync_acks (device_id, pack_version);
+CREATE INDEX IF NOT EXISTS idx_device_sync_acks_device_version ON device_sync_acks (device_id, pack_version);
 
 -- ----------------------------------------------------------------------------
 -- Slice 5 (2026-12-19): offline-first POS + ingestion (S-E4.1-S-E4.6).
@@ -409,7 +409,7 @@ CREATE INDEX idx_device_sync_acks_device_version ON device_sync_acks (device_id,
 -- offline_ingestions + nullable columns on sales / sync_conflicts /
 -- enrolled_devices. No existing row is rewritten.
 -- ----------------------------------------------------------------------------
-CREATE TABLE offline_ingestions (
+CREATE TABLE IF NOT EXISTS offline_ingestions (
     id                    uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id             uuid NOT NULL,
     device_id             uuid NOT NULL REFERENCES enrolled_devices (id),
@@ -444,33 +444,33 @@ CREATE TABLE offline_ingestions (
     version               integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE offline_ingestions IS 'Server ingestion ledger for offline documents: one row per device document, ack/reject with reasons, duplicate detection by payload hash.';
-CREATE UNIQUE INDEX uq_offline_ingestions_device_document
+CREATE UNIQUE INDEX IF NOT EXISTS uq_offline_ingestions_device_document
     ON offline_ingestions (tenant_id, device_id, client_document_id);
-CREATE UNIQUE INDEX uq_offline_ingestions_device_sequence
+CREATE UNIQUE INDEX IF NOT EXISTS uq_offline_ingestions_device_sequence
     ON offline_ingestions (tenant_id, device_id, device_sequence);
-CREATE INDEX idx_offline_ingestions_device_status
+CREATE INDEX IF NOT EXISTS idx_offline_ingestions_device_status
     ON offline_ingestions (device_id, status);
-CREATE INDEX idx_offline_ingestions_server_sale
+CREATE INDEX IF NOT EXISTS idx_offline_ingestions_server_sale
     ON offline_ingestions (server_sale_id);
-CREATE INDEX idx_offline_ingestions_tenant ON offline_ingestions (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_offline_ingestions_tenant ON offline_ingestions (tenant_id);
 
-ALTER TABLE sales ADD COLUMN device_id uuid;
-ALTER TABLE sales ADD COLUMN client_document_id uuid;
-ALTER TABLE sales ADD COLUMN device_sequence bigint;
-ALTER TABLE sales ADD COLUMN business_date date;
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS device_id uuid;
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS client_document_id uuid;
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS device_sequence bigint;
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS business_date date;
 COMMENT ON COLUMN sales.business_date IS 'Server-assigned business date for ingested offline sales; null for online sales (session carries the date).';
 
-ALTER TABLE sync_conflicts ADD COLUMN conflict_type text NOT NULL DEFAULT 'MANUAL';
-ALTER TABLE sync_conflicts ADD COLUMN device_id uuid;
-ALTER TABLE sync_conflicts ADD COLUMN ingestion_id uuid;
-ALTER TABLE sync_conflicts ADD COLUMN detail text;
-ALTER TABLE sync_conflicts ADD COLUMN executed_action text;
-ALTER TABLE sync_conflicts ADD COLUMN executed_at timestamptz;
-CREATE INDEX idx_sync_conflicts_device_status
+ALTER TABLE sync_conflicts ADD COLUMN IF NOT EXISTS conflict_type text NOT NULL DEFAULT 'MANUAL';
+ALTER TABLE sync_conflicts ADD COLUMN IF NOT EXISTS device_id uuid;
+ALTER TABLE sync_conflicts ADD COLUMN IF NOT EXISTS ingestion_id uuid;
+ALTER TABLE sync_conflicts ADD COLUMN IF NOT EXISTS detail text;
+ALTER TABLE sync_conflicts ADD COLUMN IF NOT EXISTS executed_action text;
+ALTER TABLE sync_conflicts ADD COLUMN IF NOT EXISTS executed_at timestamptz;
+CREATE INDEX IF NOT EXISTS idx_sync_conflicts_device_status
     ON sync_conflicts (device_id, status);
 
-ALTER TABLE enrolled_devices ADD COLUMN last_ingested_sequence bigint NOT NULL DEFAULT 0;
-ALTER TABLE enrolled_devices ADD COLUMN last_ingested_at timestamptz;
+ALTER TABLE enrolled_devices ADD COLUMN IF NOT EXISTS last_ingested_sequence bigint NOT NULL DEFAULT 0;
+ALTER TABLE enrolled_devices ADD COLUMN IF NOT EXISTS last_ingested_at timestamptz;
 
 -- ============================================================================
 -- Slice 6 — POS money authority + lifecycle/cash (2026-12-19)
@@ -482,66 +482,66 @@ ALTER TABLE enrolled_devices ADD COLUMN last_ingested_at timestamptz;
 ALTER TABLE sales DROP CONSTRAINT IF EXISTS sales_status_check;
 ALTER TABLE sales ADD CONSTRAINT sales_status_check
     CHECK (status IN ('DRAFT', 'HELD', 'COMPLETED', 'VOIDED', 'RETURNED'));
-ALTER TABLE sales ADD COLUMN cashier_id uuid;
-ALTER TABLE sales ADD COLUMN shift_id uuid;
-ALTER TABLE sales ADD COLUMN is_training boolean NOT NULL DEFAULT false;
-ALTER TABLE sales ADD COLUMN hold_reason text;
-ALTER TABLE sales ADD COLUMN recall_code text;
-ALTER TABLE sales ADD COLUMN held_at timestamptz;
-ALTER TABLE sales ADD COLUMN held_by uuid;
-ALTER TABLE sales ADD COLUMN hold_expires_at timestamptz;
-ALTER TABLE sales ADD COLUMN invoice_series text;
-ALTER TABLE sales ADD COLUMN invoice_serial bigint;
-ALTER TABLE sales ADD COLUMN receipt_print_count integer NOT NULL DEFAULT 0;
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS cashier_id uuid;
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS shift_id uuid;
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS is_training boolean NOT NULL DEFAULT false;
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS hold_reason text;
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS recall_code text;
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS held_at timestamptz;
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS held_by uuid;
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS hold_expires_at timestamptz;
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS invoice_series text;
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS invoice_serial bigint;
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS receipt_print_count integer NOT NULL DEFAULT 0;
 -- Invoice uniqueness scoped tenant+store+series (S-E2.7): two stores may
 -- bill the same serial in their own series.
 ALTER TABLE sales DROP CONSTRAINT IF EXISTS sales_invoice_number_key;
-CREATE UNIQUE INDEX uq_sales_tenant_store_invoice
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sales_tenant_store_invoice
     ON sales (tenant_id, store_id, invoice_number);
-CREATE UNIQUE INDEX uq_sales_invoice_serial
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sales_invoice_serial
     ON sales (tenant_id, store_id, invoice_series, invoice_serial)
     WHERE invoice_serial IS NOT NULL;
-CREATE INDEX idx_sales_held ON sales (store_id, status) WHERE status = 'HELD';
-CREATE INDEX idx_sales_shift ON sales (shift_id);
+CREATE INDEX IF NOT EXISTS idx_sales_held ON sales (store_id, status) WHERE status = 'HELD';
+CREATE INDEX IF NOT EXISTS idx_sales_shift ON sales (shift_id);
 
 -- Line money-authority snapshot (S-E2.3 price, S-E2.4 tax split,
 -- S-E2.5 discount reason, S-E2.6 promotion, S-E2.14 UoM/serial/expiry).
-ALTER TABLE sale_lines ADD COLUMN hsn_code text;
-ALTER TABLE sale_lines ADD COLUMN taxable_value numeric(18,2) NOT NULL DEFAULT 0;
-ALTER TABLE sale_lines ADD COLUMN cgst_amount numeric(18,2) NOT NULL DEFAULT 0;
-ALTER TABLE sale_lines ADD COLUMN sgst_amount numeric(18,2) NOT NULL DEFAULT 0;
-ALTER TABLE sale_lines ADD COLUMN igst_amount numeric(18,2) NOT NULL DEFAULT 0;
-ALTER TABLE sale_lines ADD COLUMN cess_amount numeric(18,2) NOT NULL DEFAULT 0;
-ALTER TABLE sale_lines ADD COLUMN cess_rate numeric(5,2) NOT NULL DEFAULT 0;
-ALTER TABLE sale_lines ADD COLUMN tax_inclusive boolean NOT NULL DEFAULT false;
-ALTER TABLE sale_lines ADD COLUMN price_source text NOT NULL DEFAULT 'CLIENT';
-ALTER TABLE sale_lines ADD COLUMN price_list_id uuid;
-ALTER TABLE sale_lines ADD COLUMN pack_version bigint;
-ALTER TABLE sale_lines ADD COLUMN client_unit_price numeric(18,2);
-ALTER TABLE sale_lines ADD COLUMN discount_reason_code text;
-ALTER TABLE sale_lines ADD COLUMN promotion_code text;
-ALTER TABLE sale_lines ADD COLUMN sell_uom_id uuid;
-ALTER TABLE sale_lines ADD COLUMN pack_multiplier numeric(18,4) NOT NULL DEFAULT 1;
-ALTER TABLE sale_lines ADD COLUMN serial_number text;
-ALTER TABLE sale_lines ADD COLUMN expiry_date date;
+ALTER TABLE sale_lines ADD COLUMN IF NOT EXISTS hsn_code text;
+ALTER TABLE sale_lines ADD COLUMN IF NOT EXISTS taxable_value numeric(18,2) NOT NULL DEFAULT 0;
+ALTER TABLE sale_lines ADD COLUMN IF NOT EXISTS cgst_amount numeric(18,2) NOT NULL DEFAULT 0;
+ALTER TABLE sale_lines ADD COLUMN IF NOT EXISTS sgst_amount numeric(18,2) NOT NULL DEFAULT 0;
+ALTER TABLE sale_lines ADD COLUMN IF NOT EXISTS igst_amount numeric(18,2) NOT NULL DEFAULT 0;
+ALTER TABLE sale_lines ADD COLUMN IF NOT EXISTS cess_amount numeric(18,2) NOT NULL DEFAULT 0;
+ALTER TABLE sale_lines ADD COLUMN IF NOT EXISTS cess_rate numeric(5,2) NOT NULL DEFAULT 0;
+ALTER TABLE sale_lines ADD COLUMN IF NOT EXISTS tax_inclusive boolean NOT NULL DEFAULT false;
+ALTER TABLE sale_lines ADD COLUMN IF NOT EXISTS price_source text NOT NULL DEFAULT 'CLIENT';
+ALTER TABLE sale_lines ADD COLUMN IF NOT EXISTS price_list_id uuid;
+ALTER TABLE sale_lines ADD COLUMN IF NOT EXISTS pack_version bigint;
+ALTER TABLE sale_lines ADD COLUMN IF NOT EXISTS client_unit_price numeric(18,2);
+ALTER TABLE sale_lines ADD COLUMN IF NOT EXISTS discount_reason_code text;
+ALTER TABLE sale_lines ADD COLUMN IF NOT EXISTS promotion_code text;
+ALTER TABLE sale_lines ADD COLUMN IF NOT EXISTS sell_uom_id uuid;
+ALTER TABLE sale_lines ADD COLUMN IF NOT EXISTS pack_multiplier numeric(18,4) NOT NULL DEFAULT 1;
+ALTER TABLE sale_lines ADD COLUMN IF NOT EXISTS serial_number text;
+ALTER TABLE sale_lines ADD COLUMN IF NOT EXISTS expiry_date date;
 
 -- Tender rules (S-E2.8/S-E2.9): credit due date, authorisation time,
 -- electronic reference spends once.
-ALTER TABLE sale_payments ADD COLUMN due_date date;
-ALTER TABLE sale_payments ADD COLUMN authorised_at timestamptz;
-CREATE UNIQUE INDEX uq_sale_payments_tender_reference
+ALTER TABLE sale_payments ADD COLUMN IF NOT EXISTS due_date date;
+ALTER TABLE sale_payments ADD COLUMN IF NOT EXISTS authorised_at timestamptz;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sale_payments_tender_reference
     ON sale_payments (tenant_id, method, reference)
     WHERE reference IS NOT NULL AND method <> 'CASH' AND status <> 'FAILED';
 
 -- Blind close (S-E5.6/S-E5.7).
-ALTER TABLE day_sessions ADD COLUMN denomination_count jsonb;
-ALTER TABLE day_sessions ADD COLUMN variance_reason text;
-ALTER TABLE day_sessions ADD COLUMN variance_approved_by uuid;
-ALTER TABLE day_sessions ADD COLUMN z_number bigint;
-ALTER TABLE day_sessions ADD COLUMN z_print_count integer NOT NULL DEFAULT 0;
+ALTER TABLE day_sessions ADD COLUMN IF NOT EXISTS denomination_count jsonb;
+ALTER TABLE day_sessions ADD COLUMN IF NOT EXISTS variance_reason text;
+ALTER TABLE day_sessions ADD COLUMN IF NOT EXISTS variance_approved_by uuid;
+ALTER TABLE day_sessions ADD COLUMN IF NOT EXISTS z_number bigint;
+ALTER TABLE day_sessions ADD COLUMN IF NOT EXISTS z_print_count integer NOT NULL DEFAULT 0;
 
 -- Cashier shifts inside the day (S-E5.3).
-CREATE TABLE shift_sessions (
+CREATE TABLE IF NOT EXISTS shift_sessions (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     day_session_id  uuid NOT NULL REFERENCES day_sessions (id),
@@ -562,13 +562,13 @@ CREATE TABLE shift_sessions (
     version         integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE shift_sessions IS 'Cashier shift inside a day session: sign-on/off, float, blind handover.';
-CREATE UNIQUE INDEX uq_shift_sessions_one_open_per_till
+CREATE UNIQUE INDEX IF NOT EXISTS uq_shift_sessions_one_open_per_till
     ON shift_sessions (tenant_id, till_id) WHERE status = 'OPEN';
-CREATE INDEX idx_shift_sessions_day_cashier
+CREATE INDEX IF NOT EXISTS idx_shift_sessions_day_cashier
     ON shift_sessions (day_session_id, cashier_id);
 
 -- Drawer ledger (S-E5.5): every legitimate cash movement, signed.
-CREATE TABLE cash_movements (
+CREATE TABLE IF NOT EXISTS cash_movements (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     day_session_id  uuid NOT NULL REFERENCES day_sessions (id),
@@ -592,11 +592,11 @@ CREATE TABLE cash_movements (
     version         integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE cash_movements IS 'Drawer cash ledger: paid-in/out, petty, supplier, drop/pickup/safe, cash refunds, void cash-back. Expected cash includes these.';
-CREATE INDEX idx_cash_movements_session_type
+CREATE INDEX IF NOT EXISTS idx_cash_movements_session_type
     ON cash_movements (day_session_id, movement_type);
 
 -- Immutable Z snapshot (S-E5.7).
-CREATE TABLE day_close_reports (
+CREATE TABLE IF NOT EXISTS day_close_reports (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     day_session_id  uuid NOT NULL UNIQUE REFERENCES day_sessions (id),
@@ -617,11 +617,11 @@ CREATE TABLE day_close_reports (
     version         integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE day_close_reports IS 'Sequential Z report frozen at day close; late sync/void cannot drift it.';
-CREATE UNIQUE INDEX uq_day_close_reports_z
+CREATE UNIQUE INDEX IF NOT EXISTS uq_day_close_reports_z
     ON day_close_reports (tenant_id, till_id, z_number);
 
 -- Server invoice series counters (S-E2.7).
-CREATE TABLE invoice_series (
+CREATE TABLE IF NOT EXISTS invoice_series (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     store_id        uuid NOT NULL,
@@ -635,11 +635,11 @@ CREATE TABLE invoice_series (
     version         integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE invoice_series IS 'Invoice serial counter per store+FY+series; allocated at completion, blocks reservable for offline tills.';
-CREATE UNIQUE INDEX uq_invoice_series_store_fy
+CREATE UNIQUE INDEX IF NOT EXISTS uq_invoice_series_store_fy
     ON invoice_series (tenant_id, store_id, financial_year, series_code);
 
 -- Retained line-void evidence (S-E2.10).
-CREATE TABLE sale_line_voids (
+CREATE TABLE IF NOT EXISTS sale_line_voids (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid NOT NULL,
     sale_id         uuid NOT NULL REFERENCES sales (id),
@@ -658,7 +658,7 @@ CREATE TABLE sale_line_voids (
     version         integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE sale_line_voids IS 'Removed draft lines retained as evidence (item/qty/value/reason/actor).';
-CREATE INDEX idx_sale_line_voids_sale ON sale_line_voids (sale_id);
+CREATE INDEX IF NOT EXISTS idx_sale_line_voids_sale ON sale_line_voids (sale_id);
 
 -- Slice 7 (S-E6.7/S-E6.8/S-E6.9): handheld task inbox + label print
 -- queue; SCAN_DEDUCT offline document type. Existing DBs: run once.
@@ -738,6 +738,6 @@ ALTER TABLE sale_payments ADD CONSTRAINT sale_payments_method_check
 -- Gift cards are multi-use until balance exhausted (Finance redeem is the
 -- atomic balance guard), so the single-use tender-reference index exempts them.
 DROP INDEX IF EXISTS uq_sale_payments_tender_reference;
-CREATE UNIQUE INDEX uq_sale_payments_tender_reference
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sale_payments_tender_reference
     ON sale_payments (tenant_id, method, reference)
     WHERE reference IS NOT NULL AND method NOT IN ('CASH','GIFT_CARD') AND status <> 'FAILED';

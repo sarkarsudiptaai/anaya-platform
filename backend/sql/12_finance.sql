@@ -20,7 +20,7 @@ SET search_path TO finance;
 -- D-4: built-in GL vs external accounting deferred to Phase 6 entry.
 -- This file defines the structure only; the decision is not made here.
 -- ---------------------------------------------------------------------------
-CREATE TABLE gl_accounts (
+CREATE TABLE IF NOT EXISTS gl_accounts (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     code text NOT NULL,
@@ -37,13 +37,13 @@ CREATE TABLE gl_accounts (
 );
 COMMENT ON TABLE gl_accounts IS 'Chart of accounts; money only, no stock quantities.';
 
-CREATE INDEX idx_gl_accounts_tenant_id ON gl_accounts (tenant_id);
-CREATE INDEX idx_gl_accounts_parent_id ON gl_accounts (parent_id);
+CREATE INDEX IF NOT EXISTS idx_gl_accounts_tenant_id ON gl_accounts (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_gl_accounts_parent_id ON gl_accounts (parent_id);
 
 -- ---------------------------------------------------------------------------
 -- journal_entries: header of a journal entry (double-entry posting).
 -- ---------------------------------------------------------------------------
-CREATE TABLE journal_entries (
+CREATE TABLE IF NOT EXISTS journal_entries (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     entry_number text NOT NULL,
@@ -62,13 +62,13 @@ CREATE TABLE journal_entries (
 );
 COMMENT ON TABLE journal_entries IS 'Journal entry header; one entry per posted document.';
 
-CREATE INDEX idx_journal_entries_tenant_id ON journal_entries (tenant_id);
-CREATE INDEX idx_journal_entries_source_id ON journal_entries (source_id);
+CREATE INDEX IF NOT EXISTS idx_journal_entries_tenant_id ON journal_entries (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_journal_entries_source_id ON journal_entries (source_id);
 
 -- ---------------------------------------------------------------------------
 -- journal_lines: debit/credit lines of a journal entry.
 -- ---------------------------------------------------------------------------
-CREATE TABLE journal_lines (
+CREATE TABLE IF NOT EXISTS journal_lines (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     journal_entry_id uuid NOT NULL REFERENCES journal_entries (id),
@@ -84,15 +84,15 @@ CREATE TABLE journal_lines (
 );
 COMMENT ON TABLE journal_lines IS 'Debit or credit line of a journal entry; a line is never both.';
 
-CREATE INDEX idx_journal_lines_tenant_id ON journal_lines (tenant_id);
-CREATE INDEX idx_journal_lines_journal_entry_id ON journal_lines (journal_entry_id);
-CREATE INDEX idx_journal_lines_gl_account_id ON journal_lines (gl_account_id);
+CREATE INDEX IF NOT EXISTS idx_journal_lines_tenant_id ON journal_lines (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_journal_lines_journal_entry_id ON journal_lines (journal_entry_id);
+CREATE INDEX IF NOT EXISTS idx_journal_lines_gl_account_id ON journal_lines (gl_account_id);
 
 -- ---------------------------------------------------------------------------
 -- payables: amounts owed to suppliers (supplier_id / invoice_id live in
 -- the procurement service; no FK across services).
 -- ---------------------------------------------------------------------------
-CREATE TABLE payables (
+CREATE TABLE IF NOT EXISTS payables (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     supplier_id uuid NOT NULL, -- references procurement.suppliers, no FK across services
@@ -108,15 +108,15 @@ CREATE TABLE payables (
 );
 COMMENT ON TABLE payables IS 'Amounts owed to suppliers, with due date and payment status.';
 
-CREATE INDEX idx_payables_tenant_id ON payables (tenant_id);
-CREATE INDEX idx_payables_supplier_id ON payables (supplier_id);
-CREATE INDEX idx_payables_invoice_id ON payables (invoice_id);
+CREATE INDEX IF NOT EXISTS idx_payables_tenant_id ON payables (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_payables_supplier_id ON payables (supplier_id);
+CREATE INDEX IF NOT EXISTS idx_payables_invoice_id ON payables (invoice_id);
 
 -- ---------------------------------------------------------------------------
 -- receivables: amounts owed by B2B customers (customer / order live in
 -- the sales service; no FK across services).
 -- ---------------------------------------------------------------------------
-CREATE TABLE receivables (
+CREATE TABLE IF NOT EXISTS receivables (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     b2b_customer_id uuid, -- references sales.b2b_customers, no FK across services
@@ -132,14 +132,14 @@ CREATE TABLE receivables (
 );
 COMMENT ON TABLE receivables IS 'Amounts owed by B2B customers, with due date and payment status.';
 
-CREATE INDEX idx_receivables_tenant_id ON receivables (tenant_id);
-CREATE INDEX idx_receivables_b2b_customer_id ON receivables (b2b_customer_id);
-CREATE INDEX idx_receivables_order_id ON receivables (order_id);
+CREATE INDEX IF NOT EXISTS idx_receivables_tenant_id ON receivables (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_receivables_b2b_customer_id ON receivables (b2b_customer_id);
+CREATE INDEX IF NOT EXISTS idx_receivables_order_id ON receivables (order_id);
 
 -- ---------------------------------------------------------------------------
 -- payments: a payment against one payable or one receivable.
 -- ---------------------------------------------------------------------------
-CREATE TABLE payments (
+CREATE TABLE IF NOT EXISTS payments (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     payable_id uuid REFERENCES payables (id),
@@ -157,14 +157,14 @@ CREATE TABLE payments (
 );
 COMMENT ON TABLE payments IS 'A payment against one payable or one receivable.';
 
-CREATE INDEX idx_payments_tenant_id ON payments (tenant_id);
-CREATE INDEX idx_payments_payable_id ON payments (payable_id);
-CREATE INDEX idx_payments_receivable_id ON payments (receivable_id);
+CREATE INDEX IF NOT EXISTS idx_payments_tenant_id ON payments (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_payments_payable_id ON payments (payable_id);
+CREATE INDEX IF NOT EXISTS idx_payments_receivable_id ON payments (receivable_id);
 
 -- ---------------------------------------------------------------------------
 -- settlements: day-end / payment settlement runs.
 -- ---------------------------------------------------------------------------
-CREATE TABLE settlements (
+CREATE TABLE IF NOT EXISTS settlements (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     settlement_date date NOT NULL,
@@ -180,14 +180,14 @@ CREATE TABLE settlements (
 );
 COMMENT ON TABLE settlements IS 'Day-end or payment settlement runs and their outcome.';
 
-CREATE INDEX idx_settlements_tenant_id ON settlements (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_settlements_tenant_id ON settlements (tenant_id);
 
 -- ---------------------------------------------------------------------------
 -- bank_accounts: bank accounts used for settlement and reconciliation.
 -- -- TO CONFIRM: bank names, account numbers and IFSC values come from the
 --    master-data freeze; nothing is seeded here.
 -- ---------------------------------------------------------------------------
-CREATE TABLE bank_accounts (
+CREATE TABLE IF NOT EXISTS bank_accounts (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     bank_name text NOT NULL,
@@ -202,14 +202,14 @@ CREATE TABLE bank_accounts (
 );
 COMMENT ON TABLE bank_accounts IS 'Bank accounts used for settlement and reconciliation.';
 
-CREATE INDEX idx_bank_accounts_tenant_id ON bank_accounts (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_bank_accounts_tenant_id ON bank_accounts (tenant_id);
 
 -- ---------------------------------------------------------------------------
 -- budgets: approved or draft budgets per fiscal year and module.
 -- -- TO CONFIRM: fiscal year naming and module list come from the
 --    master-data freeze; nothing is seeded here.
 -- ---------------------------------------------------------------------------
-CREATE TABLE budgets (
+CREATE TABLE IF NOT EXISTS budgets (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     fiscal_year text NOT NULL,
@@ -224,12 +224,12 @@ CREATE TABLE budgets (
 );
 COMMENT ON TABLE budgets IS 'Budgets per fiscal year and module.';
 
-CREATE INDEX idx_budgets_tenant_id ON budgets (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_budgets_tenant_id ON budgets (tenant_id);
 
 -- ---------------------------------------------------------------------------
 -- outbox_events: transactional outbox; events published to other services.
 -- ---------------------------------------------------------------------------
-CREATE TABLE outbox_events (
+CREATE TABLE IF NOT EXISTS outbox_events (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     aggregate_type text NOT NULL,
@@ -247,13 +247,13 @@ CREATE TABLE outbox_events (
 );
 COMMENT ON TABLE outbox_events IS 'Events this service publishes to other services.';
 
-CREATE INDEX idx_outbox_events_tenant_id ON outbox_events (tenant_id);
-CREATE INDEX idx_outbox_events_status ON outbox_events (status);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_tenant_id ON outbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_status ON outbox_events (status);
 
 -- ---------------------------------------------------------------------------
 -- inbox_events: received events, processed exactly once.
 -- ---------------------------------------------------------------------------
-CREATE TABLE inbox_events (
+CREATE TABLE IF NOT EXISTS inbox_events (
     event_id text PRIMARY KEY,
     tenant_id uuid NOT NULL,
     aggregate_type text,
@@ -271,8 +271,8 @@ CREATE TABLE inbox_events (
 );
 COMMENT ON TABLE inbox_events IS 'Events received from other services, processed exactly once.';
 
-CREATE INDEX idx_inbox_events_tenant_id ON inbox_events (tenant_id);
-CREATE INDEX idx_inbox_events_status ON inbox_events (status);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_tenant_id ON inbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_status ON inbox_events (status);
 
 -- ============================================================================
 -- Slice 12 (E10) — SIMPLE TRADITIONAL finance, not accounting software.

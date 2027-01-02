@@ -21,7 +21,7 @@ SET search_path TO warehouse;
 -- ------------------------------------------------------------
 -- warehouses
 -- ------------------------------------------------------------
-CREATE TABLE warehouses (
+CREATE TABLE IF NOT EXISTS warehouses (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     code text NOT NULL,
@@ -36,12 +36,12 @@ CREATE TABLE warehouses (
     UNIQUE (tenant_id, code)
 );
 COMMENT ON TABLE warehouses IS 'Warehouses that hold stock for the stores they serve.';
-CREATE INDEX idx_warehouses_tenant_id ON warehouses (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_warehouses_tenant_id ON warehouses (tenant_id);
 
 -- ------------------------------------------------------------
 -- storage_locations
 -- ------------------------------------------------------------
-CREATE TABLE storage_locations (
+CREATE TABLE IF NOT EXISTS storage_locations (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     warehouse_id uuid NOT NULL REFERENCES warehouses (id),
@@ -56,13 +56,13 @@ CREATE TABLE storage_locations (
     UNIQUE (tenant_id, warehouse_id, code)
 );
 COMMENT ON TABLE storage_locations IS 'Storage locations inside a warehouse, grouped by zone, where stock is kept.';
-CREATE INDEX idx_storage_locations_tenant_id ON storage_locations (tenant_id);
-CREATE INDEX idx_storage_locations_warehouse_id ON storage_locations (warehouse_id);
+CREATE INDEX IF NOT EXISTS idx_storage_locations_tenant_id ON storage_locations (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_storage_locations_warehouse_id ON storage_locations (warehouse_id);
 
 -- ------------------------------------------------------------
 -- putaways
 -- ------------------------------------------------------------
-CREATE TABLE putaways (
+CREATE TABLE IF NOT EXISTS putaways (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     grn_id uuid NOT NULL, -- references procurement.goods_receipts, no FK across services
@@ -76,15 +76,15 @@ CREATE TABLE putaways (
     version integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE putaways IS 'Putaway work to move received goods from the dock into storage locations.';
-CREATE INDEX idx_putaways_tenant_id ON putaways (tenant_id);
-CREATE INDEX idx_putaways_warehouse_id ON putaways (warehouse_id);
-CREATE INDEX idx_putaways_grn_id ON putaways (grn_id);
-CREATE INDEX idx_putaways_status ON putaways (tenant_id, status);
+CREATE INDEX IF NOT EXISTS idx_putaways_tenant_id ON putaways (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_putaways_warehouse_id ON putaways (warehouse_id);
+CREATE INDEX IF NOT EXISTS idx_putaways_grn_id ON putaways (grn_id);
+CREATE INDEX IF NOT EXISTS idx_putaways_status ON putaways (tenant_id, status);
 
 -- ------------------------------------------------------------
 -- putaway_lines
 -- ------------------------------------------------------------
-CREATE TABLE putaway_lines (
+CREATE TABLE IF NOT EXISTS putaway_lines (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     putaway_id uuid NOT NULL REFERENCES putaways (id),
@@ -98,14 +98,14 @@ CREATE TABLE putaway_lines (
     version integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE putaway_lines IS 'One line per product in a putaway, saying which storage location it goes to.';
-CREATE INDEX idx_putaway_lines_tenant_id ON putaway_lines (tenant_id);
-CREATE INDEX idx_putaway_lines_putaway_id ON putaway_lines (putaway_id);
-CREATE INDEX idx_putaway_lines_location_id ON putaway_lines (location_id);
+CREATE INDEX IF NOT EXISTS idx_putaway_lines_tenant_id ON putaway_lines (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_putaway_lines_putaway_id ON putaway_lines (putaway_id);
+CREATE INDEX IF NOT EXISTS idx_putaway_lines_location_id ON putaway_lines (location_id);
 
 -- ------------------------------------------------------------
 -- picks
 -- ------------------------------------------------------------
-CREATE TABLE picks (
+CREATE TABLE IF NOT EXISTS picks (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     order_id uuid NOT NULL, -- references sales.orders, no FK across services
@@ -119,15 +119,15 @@ CREATE TABLE picks (
     version integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE picks IS 'Picking work to collect ordered goods from storage locations for dispatch.';
-CREATE INDEX idx_picks_tenant_id ON picks (tenant_id);
-CREATE INDEX idx_picks_warehouse_id ON picks (warehouse_id);
-CREATE INDEX idx_picks_order_id ON picks (order_id);
-CREATE INDEX idx_picks_status ON picks (tenant_id, status);
+CREATE INDEX IF NOT EXISTS idx_picks_tenant_id ON picks (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_picks_warehouse_id ON picks (warehouse_id);
+CREATE INDEX IF NOT EXISTS idx_picks_order_id ON picks (order_id);
+CREATE INDEX IF NOT EXISTS idx_picks_status ON picks (tenant_id, status);
 
 -- ------------------------------------------------------------
 -- pick_lines
 -- ------------------------------------------------------------
-CREATE TABLE pick_lines (
+CREATE TABLE IF NOT EXISTS pick_lines (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     pick_id uuid NOT NULL REFERENCES picks (id),
@@ -141,14 +141,14 @@ CREATE TABLE pick_lines (
     version integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE pick_lines IS 'One line per product in a pick, saying which storage location it was picked from.';
-CREATE INDEX idx_pick_lines_tenant_id ON pick_lines (tenant_id);
-CREATE INDEX idx_pick_lines_pick_id ON pick_lines (pick_id);
-CREATE INDEX idx_pick_lines_location_id ON pick_lines (location_id);
+CREATE INDEX IF NOT EXISTS idx_pick_lines_tenant_id ON pick_lines (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_pick_lines_pick_id ON pick_lines (pick_id);
+CREATE INDEX IF NOT EXISTS idx_pick_lines_location_id ON pick_lines (location_id);
 
 -- ------------------------------------------------------------
 -- stock_transfers
 -- ------------------------------------------------------------
-CREATE TABLE stock_transfers (
+CREATE TABLE IF NOT EXISTS stock_transfers (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     transfer_number text NOT NULL UNIQUE,
@@ -163,13 +163,13 @@ CREATE TABLE stock_transfers (
     version integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE stock_transfers IS 'Stock transfers between stores. Stock leaves the source only when the transfer is received at the destination.';
-CREATE INDEX idx_stock_transfers_tenant_id ON stock_transfers (tenant_id);
-CREATE INDEX idx_stock_transfers_status ON stock_transfers (tenant_id, status);
+CREATE INDEX IF NOT EXISTS idx_stock_transfers_tenant_id ON stock_transfers (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_stock_transfers_status ON stock_transfers (tenant_id, status);
 
 -- ------------------------------------------------------------
 -- stock_transfer_lines
 -- ------------------------------------------------------------
-CREATE TABLE stock_transfer_lines (
+CREATE TABLE IF NOT EXISTS stock_transfer_lines (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     transfer_id uuid NOT NULL REFERENCES stock_transfers (id),
@@ -183,14 +183,14 @@ CREATE TABLE stock_transfer_lines (
     version integer NOT NULL DEFAULT 1
 );
 COMMENT ON TABLE stock_transfer_lines IS 'One line per product in a stock transfer, with sent and received quantities.';
-CREATE INDEX idx_stock_transfer_lines_tenant_id ON stock_transfer_lines (tenant_id);
-CREATE INDEX idx_stock_transfer_lines_transfer_id ON stock_transfer_lines (transfer_id);
-CREATE INDEX idx_stock_transfer_lines_sku_id ON stock_transfer_lines (sku_id);
+CREATE INDEX IF NOT EXISTS idx_stock_transfer_lines_tenant_id ON stock_transfer_lines (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_stock_transfer_lines_transfer_id ON stock_transfer_lines (transfer_id);
+CREATE INDEX IF NOT EXISTS idx_stock_transfer_lines_sku_id ON stock_transfer_lines (sku_id);
 
 -- ------------------------------------------------------------
 -- outbox_events (transactional outbox for reliable event publishing)
 -- ------------------------------------------------------------
-CREATE TABLE outbox_events (
+CREATE TABLE IF NOT EXISTS outbox_events (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
     aggregate_type text NOT NULL,
@@ -202,13 +202,13 @@ CREATE TABLE outbox_events (
     status text NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'PUBLISHED', 'FAILED'))
 );
 COMMENT ON TABLE outbox_events IS 'Outbox for reliable events. A relay publishes pending rows to the event bus.';
-CREATE INDEX idx_outbox_events_tenant_id ON outbox_events (tenant_id);
-CREATE INDEX idx_outbox_events_status ON outbox_events (tenant_id, status, occurred_at);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_tenant_id ON outbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_status ON outbox_events (tenant_id, status, occurred_at);
 
 -- ------------------------------------------------------------
 -- inbox_events (inbox for idempotent event consumption)
 -- ------------------------------------------------------------
-CREATE TABLE inbox_events (
+CREATE TABLE IF NOT EXISTS inbox_events (
     event_id text PRIMARY KEY,
     tenant_id uuid NOT NULL,
     received_at timestamptz NOT NULL DEFAULT now(),
@@ -216,8 +216,8 @@ CREATE TABLE inbox_events (
     status text NOT NULL DEFAULT 'RECEIVED' CHECK (status IN ('RECEIVED', 'PROCESSED', 'FAILED'))
 );
 COMMENT ON TABLE inbox_events IS 'Inbox of events received from other services. An event id is processed only once.';
-CREATE INDEX idx_inbox_events_tenant_id ON inbox_events (tenant_id);
-CREATE INDEX idx_inbox_events_status ON inbox_events (tenant_id, status);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_tenant_id ON inbox_events (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_inbox_events_status ON inbox_events (tenant_id, status);
 
 -- Slice 7 (S-E6.5): pick-line ordered qty (short-pick visibility) +
 -- tote/carton identity. Existing databases: run once.
