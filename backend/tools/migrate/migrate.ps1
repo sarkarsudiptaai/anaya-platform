@@ -1,4 +1,4 @@
-# Anaya schema migration runner (2027-01-02 GTM slice) — PowerShell twin of
+# Anaya schema migration runner (2027-01-02 GTM slice) - PowerShell twin of
 # migrate.sh. Applies backend/sql files per database IN MANIFEST ORDER,
 # records each in public.schema_version with SHA-256, skips recorded files,
 # FAILS on checksum drift. Safe to re-run.
@@ -6,12 +6,12 @@
 # Usage (from backend folder):
 #   $env:PGPASSWORD = "..."   # never hard-code; or use .pgpass
 #   .\tools\migrate\migrate.ps1 [-DryRun] [-Only anaya_identity]
-# Env: PGHOST (127.0.0.1 — NOT localhost: on Windows localhost can resolve
+# Env: PGHOST (127.0.0.1 - NOT localhost: on Windows localhost can resolve
 #      to IPv6 ::1 first and psql then hangs/prompts where 127.0.0.1 works)
 #      PGPORT (5432) PGUSER (anaya) PGPASSWORD (required: psql runs with
-#      -w, it never prompts — a missing/wrong password fails fast),
+#      -w, it never prompts - a missing/wrong password fails fast),
 #      ANAYA_SQL_DIR (default ..\..\sql relative to this script),
-#      PSQL (path to psql.exe if not on PATH — Babi's machine: psql is not
+#      PSQL (path to psql.exe if not on PATH - Babi's machine: psql is not
 #      on PATH, set e.g. $env:PSQL = "C:\Program Files\PostgreSQL\19\bin\psql.exe")
 param([switch]$DryRun, [string]$Only = "")
 $ErrorActionPreference = "Stop"
@@ -47,14 +47,14 @@ $Manifest = [ordered]@{
   anaya_integration = @("00_schema_version.sql","16_integration.sql")
 }
 
-# NOTE: the parameter must NOT be named $Args — PowerShell's automatic
+# NOTE: the parameter must NOT be named $Args - PowerShell's automatic
 # $args variable shadows it, the -c/-f arguments silently vanish, and psql
 # starts interactively waiting on stdin (the 2027-01-02 hang at
 # "== anaya_identity"). -w = never prompt for a password; stdin is closed
 # ($null |) so psql can never block reading the console.
 function Invoke-Psql([string]$Db, [string[]]$PsqlArgs) {
   $out = $null | & $Psql -X -w -v ON_ERROR_STOP=1 -h $env:PGHOST -p $env:PGPORT -U $env:PGUSER -d $Db -t -A @PsqlArgs
-  if ($LASTEXITCODE -ne 0) { throw "psql failed ($Db): $($PsqlArgs -join ' ') — check PGPASSWORD/PGHOST ($($env:PGHOST):$($env:PGPORT)) and that PostgreSQL is running" }
+  if ($LASTEXITCODE -ne 0) { throw ("psql failed ({0}): {1} - check PGPASSWORD/PGHOST ({2}:{3}) and that PostgreSQL is running" -f $Db, ($PsqlArgs -join ' '), $env:PGHOST, $env:PGPORT) }
   return ($out | Out-String).Trim()
 }
 

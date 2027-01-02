@@ -1,4 +1,4 @@
-# Anaya backup (2027-01-02 GTM slice) — PowerShell twin of backup.sh.
+# Anaya backup (2027-01-02 GTM slice) - PowerShell twin of backup.sh.
 # pg_dump all 16 PostgreSQL DBs + Mongo dump + manifest (no secret values).
 # Env: PGHOST PGPORT PGUSER PGPASSWORD MONGO_URI ANAYA_BACKUP_DIR,
 #      PG_BIN (folder with pg_dump.exe/psql.exe if not on PATH),

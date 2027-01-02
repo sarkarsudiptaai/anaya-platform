@@ -1,4 +1,4 @@
-# Anaya restore (2027-01-02 GTM slice) — PowerShell twin of restore.sh.
+# Anaya restore (2027-01-02 GTM slice) - PowerShell twin of restore.sh.
 # DESTRUCTIVE. Guarded: -ConfirmRestore switch + refuses while any Anaya
 # service port 5000-5017 answers. Usage:
 #   .\tools\backup\restore.ps1 .\backups\<timestamp> -ConfirmRestore
